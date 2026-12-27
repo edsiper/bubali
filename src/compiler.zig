@@ -379,6 +379,7 @@ const Compiler = struct {
     }
 
     fn emit(self: *Compiler, instruction: Inst) Error!void {
+        if (self.diag.meter) |m| if (self.insts.items.len % 64 == 0) try m.work(64 * 64);
         // Diagnostic builds keep separate per-register representation
         // information. The actual JS value remains an IEEE double throughout.
         if (self.track_smi and @import("intrinsics.zig").tracks(instruction.op)) {
@@ -860,6 +861,7 @@ const Compiler = struct {
                 .named_fn = v.kind == .self,
             };
         }
+        if (self.diag.meter) |m| if (self.outer) |site| try m.work(2 * site.outer.len);
         if (self.outer) |site| for (site.outer, 0..) |item, i| if (eq(item.name, name)) return .{
             .kind = .up,
             .index = @intCast(i),
@@ -877,6 +879,7 @@ const Compiler = struct {
                 parent.boxed.items[outer.index] = true;
             }
             var index: Reg = @intCast(self.captures.items.len);
+            if (self.diag.meter) |m| try m.work(self.captures.items.len);
             for (self.captures.items, 0..) |cap, j| {
                 if (cap.local == local and cap.index == outer.index) {
                     index = @intCast(j);
@@ -1568,12 +1571,8 @@ const Compiler = struct {
         for (class.members) |p| {
             if (p.key.data != .private_name) continue;
             const name = p.key.data.private_name;
-            var seen = false;
-            for (self.vars.items[start..]) |v| if (eq(v.name, name)) {
-                seen = true;
-                break;
-            };
-            if (seen) continue;
+            var seen = self.matches(name);
+            if (seen.next()) |i| if (i >= start) continue;
             try self.declare(name, .constant);
             const value = try self.temp();
             try self.emit(.{ .op = .private_key, .a = value, .b = try self.keyId(name), .c = try self.keyId(if (p.field or std.mem.findScalar(u8, class_name, ':') != null) "" else class_name) });

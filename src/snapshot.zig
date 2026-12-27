@@ -84,7 +84,13 @@ fn saveRoots(vm: *VM, w: *Writer, programs: *const Programs) Error!void {
 fn shellFeatures(shell: ?*Shell) u8 {
     const s = shell orelse return 0;
     return 1 | (if (s.file_dir != null) @as(u8, 2) else 0) | (if (s.allow_write) @as(u8, 4) else 0) |
-        (if (s.expose_gc) @as(u8, 8) else 0) | (if (s.input != null) @as(u8, 16) else 0);
+        (if (s.restricted) @as(u8, 128) else 0) | (if (s.expose_gc) @as(u8, 8) else 0) | (if (s.input != null) @as(u8, 16) else 0);
+}
+
+/// An image still holds the globals that existed when it was saved.
+fn deniedGlobals(options: rt.Options) u8 {
+    const allowed = options.permissions;
+    return (if (!allowed.wasm) @as(u8, 32) else 0) | (if (!allowed.shared_memory) @as(u8, 64) else 0);
 }
 
 pub fn save(vm: *VM, a: Allocator, shell: ?*Shell) Error![]u8 {
@@ -95,11 +101,12 @@ pub fn save(vm: *VM, a: Allocator, shell: ?*Shell) Error![]u8 {
     var w = Writer{ .a = a, .scratch = scratch.allocator() };
     defer w.buf.deinit(a);
     try w.begin();
-    try w.write(shellFeatures(shell));
+    try w.write(shellFeatures(shell) | deniedGlobals(vm.options));
     inline for (compatibility) |field| try w.write(@field(vm.options, field));
+    // Workers have exited, but may have spent part of a shared allowance.
     try w.write(vm.options.max_heap_bytes);
     try w.write(vm.options.fuel);
-    try w.write(vm.fuel);
+    try w.write(vm.fuelLeft());
     try w.write(vm.symbol_counter);
     var programs = Programs{ .scratch = w.scratch };
     try programs.save(vm, &w);
@@ -214,7 +221,7 @@ fn stricter(a: anytype, b: @TypeOf(a)) @TypeOf(a) {
 
 pub fn load(a: Allocator, options: rt.Options, image: Name, shell: ?*Shell) Error!VM {
     var r = try fmt.open(options, image);
-    if (try r.read(u8) != shellFeatures(shell)) return error.SnapshotIncompatible;
+    if (try r.read(u8) != shellFeatures(shell) | deniedGlobals(options)) return error.SnapshotIncompatible;
     inline for (compatibility) |field| {
         if (!std.meta.eql(@field(options, field), try r.read(@FieldType(rt.Options, field)))) return error.SnapshotIncompatible;
     }
@@ -229,7 +236,9 @@ pub fn load(a: Allocator, options: rt.Options, image: Name, shell: ?*Shell) Erro
     errdefer vm.deinit();
     errdefer if (shell) |s| s.deinit(&vm);
     if (shell) |s| try s.install(&vm);
-    vm.fuel = config.fuel -| (fuel - remaining);
+    if (config.group == null) {
+        vm.fuel = config.fuel -| (fuel - remaining);
+    } else vm.work(std.math.lossyCast(usize, (fuel - remaining) *| 64)) catch {};
     decode(&vm, &r, counter, shell) catch |err| switch (err) {
         error.OutOfMemory => return vm.allocationError(error.OutOfMemory),
         error.Exception, error.SyntaxError => return error.InvalidSnapshot,

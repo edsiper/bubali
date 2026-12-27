@@ -1,0 +1,15 @@
+# Measurements and past verification
+
+These reports describe specific builds from the engine's development. They predate the first public commit. Build numbers refer to that period, and "Bump Rust" is a separate engine that served as a reference. The results apply to the named builds, inputs and machines, and none of them covers the sandbox or the later work on limits.
+
+Start with the [comparison of Bubali and V8](bubali-v8-20261227/README.md). It measures time, memory and warmup on the same programs.
+
+The [inlining results](../inlining-results.md) compare Build 819 with Build 220 and standalone V8. Across 33 matched trials, all 15 warmed libraries and Octane cases improved, with a geometric mean speedup of 1.6036× over Build 220. The [interactive chart](inlining/index.html) and [per-program tables](inlining/programs.md) cover those programs, all 59 main workloads, the 35 focused JIT cases and cold startup. See [verification](verified-819/README.md) and the [two-frame recovery example](inlining-cases/README.md#see-one-bailout).
+
+The offline tests include interpreter and native execution, optimized code invalidation, GC, modules, async jobs and shell workers. [Release results](../validation.md) give the exact test revisions, counts and known differences. [Verification and data](../testing.md) describes the external suites, sharding and how to regenerate tables. [The fourth three-engine comparison](../comparison-rc4.md) and [interactive chart](rc4/index.html) cover Bubali, Bump Rust and standalone V8. The [validation report](../validation-rc4.md) covers Test262, developer-shell behavior and WebAssembly on those builds. Earlier results are in the [first](../comparison.md), [second](../comparison-rc2.md) and [third](../comparison-rc3.md) comparisons. [Benchmarking](../benchmarks.md) explains how to run it again on the same inputs.
+
+The [build 236 verification](verified-236/README.md) covers five Test262 runs, 296 of 297 V8 optimization checks, and comparisons of built-ins, weak references and WebAssembly behavior across three engines. Earlier reports cover [build 220](verified-220/README.md), [build 206](verified-206/README.md), [build 200](verified-200/README.md), [build 198](verified-198/README.md), [build 195](verified-195/README.md), [build 189](verified-189/README.md), [build 185](verified-185/README.md), [build 180](verified-180/README.md), [build 173](verified-173/README.md) and [build 150](verified-150/README.md).
+
+A [separate benchmark of 35 operations](guarded/README.md) compares two Zig builds with Rust and V8. The [interactive chart](guarded/index.html) shows the two runs, paired wins and peak memory.
+
+The [array search comparison](searches/README.md) covers five sparse searches and five controls. Its [chart](searches/index.html) includes builds 198 and 195 alongside Rust and V8.

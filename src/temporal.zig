@@ -156,7 +156,7 @@ fn now(vm: *VM, name: Name, first: V) Error!V {
     if (eq(name, "timeZoneId")) return vm.str(zone.local(vm).canonical());
     const exact = eq(name, "instant");
     const tz = if (exact) &zone.utc else if (first.is(V.undef)) zone.local(vm) else try t.timeZone(vm, first);
-    const ns: i128 = std.Io.Clock.real.now(vm.clockIo()).nanoseconds;
+    const ns = try vm.wallClock();
     const r = Record{ .kind = if (exact) .Instant else .ZonedDateTime, .ns = ns, .tz = tz };
     if (exact or eq(name, "zonedDateTimeISO")) return r.create(vm);
     const kind: Kind = if (eq(name, "plainDateISO")) .PlainDate else if (eq(name, "plainTimeISO")) .PlainTime else .PlainDateTime;

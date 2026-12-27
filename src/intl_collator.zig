@@ -59,7 +59,8 @@ pub fn compare(vm: *VM, s: *const State, x: Name, y: Name) Error!V {
             error.OutOfMemory => {},
         }
     }
-    var arena = std.heap.ArenaAllocator.init(vm.a);
+    try vm.work(128 * (x.len + y.len));
+    var arena = std.heap.ArenaAllocator.init(vm.heap.workingAllocator());
     defer arena.deinit();
     return order(arena.allocator(), x, y, options);
 }

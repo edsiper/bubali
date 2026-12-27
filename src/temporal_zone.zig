@@ -21,6 +21,7 @@ pub const Database = struct {
     loaded: std.StringHashMapUnmanaged(*const Zone) = .empty,
 
     pub fn source(db: *Database, vm: *VM) Name {
+        if (!vm.options.permissions.time_zones) return "";
         if (db.data == null) db.data = std.Io.Dir.cwd().readFileAlloc(vm.clockIo(), "/usr/share/zoneinfo/tzdata.zi", vm.storage.allocator(), .limited(4 * 1024 * 1024)) catch "";
         return db.data.?;
     }
@@ -76,6 +77,7 @@ pub fn find(vm: *VM, id: Name) Error!*const Zone {
         return db.save(vm, .{ .id = key, .fallback = .{ .seconds = @intCast(@divTrunc(ns, second)) } });
     }
     if (id.len > 256 or !iso.validZoneName(id)) return vm.rangeError("Invalid time zone");
+    if (!vm.options.permissions.time_zones) return vm.rangeError("Time zone data denied by the host");
     const key = db.lookup(vm, id) orelse return vm.rangeError("Unknown time zone");
     if (db.loaded.get(key.id)) |entry| return entry;
     const a = vm.storage.allocator();

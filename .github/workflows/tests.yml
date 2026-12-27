@@ -1,0 +1,94 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 3 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+# Both architectures use native runners. Emulation cannot test the sandbox,
+# which needs the Landlock and seccomp support of a real kernel.
+jobs:
+  engine:
+    name: Engine (${{ matrix.arch }}, ${{ matrix.mode }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86_64, aarch64]
+        mode: [debug, safe]
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Install Zig
+        run: tools/install_zig.sh "$RUNNER_TEMP/zig" && echo "$RUNNER_TEMP/zig" >> "$GITHUB_PATH"
+      - name: Confirm the architecture
+        run: test "$(uname -m)" = "${{ matrix.arch }}"
+      - name: Engine and tool tests
+        run: zig build test -Doptimize=${{ matrix.mode }} --summary all
+      - name: Compare the interpreter with each JIT mode
+        if: matrix.mode == 'safe'
+        run: zig build differential -Doptimize=safe
+      - name: Embedding example
+        if: matrix.mode == 'safe'
+        run: zig build embed -Doptimize=safe
+
+  sandbox:
+    name: Sandbox (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Install Zig
+        run: tools/install_zig.sh "$RUNNER_TEMP/zig" && echo "$RUNNER_TEMP/zig" >> "$GITHUB_PATH"
+      - name: Confirm the architecture
+        run: test "$(uname -m)" = "${{ matrix.arch }}"
+      - name: Kernel support
+        run: uname -r && cat /sys/kernel/security/lsm
+      - name: Isolation, limits and attack probes
+        run: zig build test-sandbox
+      - name: Fuzzing
+        env:
+          SECONDS_TO_RUN: ${{ github.event_name == 'schedule' && 2400 || 120 }}
+        run: zig build fuzz-sandbox -- --seconds="$SECONDS_TO_RUN" --jobs=4
+      - name: Show findings
+        if: failure()
+        run: if [ -d fuzz-findings ]; then head -c 20000 fuzz-findings/*; fi
+
+  format:
+    name: Formatting
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Install Zig
+        run: tools/install_zig.sh "$RUNNER_TEMP/zig" && echo "$RUNNER_TEMP/zig" >> "$GITHUB_PATH"
+      - run: zig fmt --check build.zig src tools examples

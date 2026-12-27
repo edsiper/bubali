@@ -7,6 +7,7 @@ const std = @import("std");
 const re = @import("pattern.zig");
 const text = @import("text.zig");
 const match = @import("pattern_match.zig");
+const Meter = @import("limits.zig").Meter;
 const Allocator = std.mem.Allocator;
 const Inst = re.Instruction;
 const none = re.none;
@@ -268,7 +269,7 @@ pub const Program = struct {
     slots: usize,
     entry: Id,
 
-    pub fn search(p: *const Program, a: Allocator, s: []const u8, start: usize, sticky: bool, fuel: ?*u64) RunError!?[]const usize {
+    pub fn search(p: *const Program, a: Allocator, s: []const u8, start: usize, sticky: bool, meter: ?Meter) RunError!?[]const usize {
         const size = p.slots + p.looks.len;
         const result = try a.alloc(usize, size);
         var arena = std.heap.ArenaAllocator.init(a);
@@ -281,7 +282,7 @@ pub const Program = struct {
             .a = scratch,
             .program = p,
             .s = s,
-            .fuel = fuel,
+            .meter = meter,
             .stride = stride,
             .valid = try scratch.alloc(u8, bytes),
             .regs = try scratch.alloc(usize, size),
@@ -315,7 +316,7 @@ const Runner = struct {
     a: Allocator,
     program: *const Program,
     s: []const u8,
-    fuel: ?*u64,
+    meter: ?Meter,
     valid: []u8,
     stride: usize,
     regs: []usize,
@@ -325,10 +326,7 @@ const Runner = struct {
     next: Queue = .{},
 
     fn charge(r: *Runner, cost: usize) RunError!void {
-        if (r.fuel) |f| {
-            if (f.* < cost) return error.ExecutionLimit;
-            f.* -= cost;
-        }
+        if (r.meter) |meter| try meter.work(cost *| @import("limits.zig").work_per_fuel);
     }
     fn assertion(r: *Runner, i: usize, pos: usize) bool {
         const mask = @as(u8, 1) << @intCast(pos & 7);
@@ -501,10 +499,18 @@ test "linear patterns respect opt-in, complexity, advances, fuel and captures" {
     const hard = try re.compileWith(a, "^(a|aa)*b$", "l", dialect);
     const input = try a.alloc(u8, 50000);
     @memset(input, 'a');
+    const Tank = struct {
+        fn charge(ptr: *anyopaque, units: usize) error{ExecutionLimit}!void {
+            const left: *u64 = @ptrCast(@alignCast(ptr));
+            const cost = units / @import("limits.zig").work_per_fuel;
+            if (left.* < cost) return error.ExecutionLimit;
+            left.* -= cost;
+        }
+    };
     var short: u64 = 300;
-    try std.testing.expectError(error.ExecutionLimit, match.search(a, hard, input, 0, false, &short));
+    try std.testing.expectError(error.ExecutionLimit, match.search(a, hard, input, 0, false, .{ .engine = &short, .charge = Tank.charge }));
     var fuel: u64 = 30 * input.len;
-    try std.testing.expect(try match.search(a, hard, input, 0, false, &fuel) == null);
+    try std.testing.expect(try match.search(a, hard, input, 0, false, .{ .engine = &fuel, .charge = Tank.charge }) == null);
     input[input.len - 1] = 'b';
     const hits = (try match.search(a, hard, input, 0, false, null)).?;
     try std.testing.expectEqualSlices(usize, &.{ 0, input.len, input.len - 2, input.len - 1 }, hits);

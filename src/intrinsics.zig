@@ -74,7 +74,7 @@ fn repl(vm: *VM, input: V) Error!V {
     var arena = std.heap.ArenaAllocator.init(vm.heap.payloadAllocator());
     defer arena.deinit();
     const a = arena.allocator();
-    vm.diagnostic = .{};
+    vm.freshDiagnostic();
     const source = try a.dupe(u8, try text.wtf8(vm.temp(), input.bytes()));
     const code = @import("compiler.zig").compileScript(vm.syntax.allocator(), a, source, "<repl>", &vm.diagnostic, false, vm.options.dialect, true) catch |err| {
         try vm.keepDiagnostic();

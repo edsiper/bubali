@@ -3,3 +3,4 @@ zig-cache/
 zig-out/
 test262/
 *.out
+fuzz-findings/

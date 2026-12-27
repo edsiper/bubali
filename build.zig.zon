@@ -2,6 +2,6 @@
     .name = .bubali,
     .version = "0.0.1",
     .minimum_zig_version = "0.17.1",
-    .paths = .{ "build.zig", "build.zig.zon", "src", "benchmarks", "examples", "tests", "tools", "docs", "README.md", "FINISHED.md", "LICENSE" },
+    .paths = .{ "build.zig", "build.zig.zon", "src", "benchmarks", "examples", "tests", "tools", "docs", "README.md", "SECURITY.md", "FINISHED.md", "LICENSE" },
     .fingerprint = 0xe0d00385ac0cf28f,
 }

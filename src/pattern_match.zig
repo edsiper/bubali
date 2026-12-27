@@ -9,6 +9,8 @@ const Name = []const u8;
 const Inst = re.Instruction;
 const none = re.none;
 const Allocator = std.mem.Allocator;
+const Meter = @import("limits.zig").Meter;
+const work_per_fuel = @import("limits.zig").work_per_fuel;
 pub const Error = error{ OutOfMemory, ExecutionLimit, PatternLimit };
 const Choice = struct {
     pc: ?*const Inst,
@@ -122,7 +124,7 @@ const Matcher = struct {
     steps: usize = 0,
     leading: ?*const Inst = null,
     retry_after: usize = 0,
-    fuel: ?*u64,
+    meter: ?Meter,
 
     ascii: ?bool = null,
     fn allAscii(m: *Matcher) bool {
@@ -139,10 +141,7 @@ const Matcher = struct {
         m.steps += 1;
         if (m.steps & 1023 == 0) {
             if (m.steps >= 100 * 1024 * 1024) return error.PatternLimit;
-            if (m.fuel) |f| {
-                if (f.* == 0) return error.ExecutionLimit;
-                f.* -= 1;
-            }
+            if (m.meter) |meter| try meter.work(work_per_fuel);
         }
     }
 
@@ -324,12 +323,12 @@ const Matcher = struct {
 
 /// Returns pairs of byte offsets for the entire match and each capture.
 /// An absent capture has both offsets set to none.
-pub fn search(a: Allocator, program: *const re.Program, s: Name, start: usize, sticky: bool, fuel: ?*u64) Error!?[]const usize {
+pub fn search(a: Allocator, program: *const re.Program, s: Name, start: usize, sticky: bool, meter: ?Meter) Error!?[]const usize {
     if (start > s.len) return null;
-    if (program.ordered) |nfa| return nfa.search(a, s, start, sticky, fuel);
+    if (program.ordered) |nfa| return nfa.search(a, s, start, sticky, meter);
     const slots = try a.alloc(usize, program.slots);
     @memset(slots, none);
-    var m = Matcher{ .a = a, .program = program, .s = s, .slots = slots, .fuel = fuel, .leading = if (sticky) null else leadingRun(program.entry) };
+    var m = Matcher{ .a = a, .program = program, .s = s, .slots = slots, .meter = meter, .leading = if (sticky) null else leadingRun(program.entry) };
     if (program.entry.requires_non_ascii and m.allAscii()) return null;
     defer m.undo.deinit(a);
     defer m.choices.deinit(a);

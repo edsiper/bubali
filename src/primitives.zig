@@ -134,6 +134,7 @@ pub fn invoke(vm: *VM, n: mem.Native, this: V, args: []const V) Error!V {
 }
 
 pub fn dynamicFunction(vm: *VM, args: []const V, name: mem.Name, target: V) Error!V {
+    try vm.requireEval();
     const gen = eq(name, "GeneratorFunction") or eq(name, "AsyncGeneratorFunction");
     const async_fn = eq(name, "AsyncFunction") or eq(name, "AsyncGeneratorFunction");
     const prefix: mem.Name = if (async_fn) (if (gen) "async function*" else "async function") else if (gen) "function*" else "function";
@@ -155,7 +156,7 @@ pub fn dynamicFunction(vm: *VM, args: []const V, name: mem.Name, target: V) Erro
     defer arena.deinit();
     const storage = arena.allocator();
     const source = try storage.dupe(u8, try text.wtf8(a, src.items));
-    vm.diagnostic = .{};
+    vm.freshDiagnostic();
     const code = @import("compiler.zig").compileDynamic(vm.syntax.allocator(), storage, source, params_end, &vm.diagnostic, vm.options.dialect) catch |err| {
         try vm.keepDiagnostic();
         if (err == error.SyntaxError) return vm.fail(.syntax_error, vm.diagnostic.message);

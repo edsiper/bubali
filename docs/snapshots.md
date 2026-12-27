@@ -2,13 +2,13 @@
 
 ## Live memory
 
-Set `Options.max_heap_bytes` or pass `--max-heap-bytes=N`. Zero disables accounting. With a limit, `Engine.liveHeapBytes()` returns the current charge in bytes and `--jit-stats` reports it on stderr. With accounting disabled the API returns `null`. Each worker inherits the limit and has its own heap.
+Set `Options.max_heap_bytes` or pass `--max-heap-bytes=N`. Zero disables accounting. With a limit, `Engine.liveHeapBytes()` returns the current charge in bytes and `--jit-stats` reports it on stderr. With accounting disabled the API returns `null`. Each worker has its own heap and shares the limit with the engine that started it. Messages in transit count too.
 
-The initial realm, built-ins and shell consume part of the budget. Charges include occupied pool slots, property and element capacity, string backing stores and indexes, BigInt limbs, closures, suspended registers, queued jobs, collections, retained program arenas, and buffer storage. Shared backing stores are charged once per engine. Capacity stays charged while the engine keeps it for reuse. Unreachable objects continue to count until swept. Shrinking or releasing storage refunds the corresponding bytes.
+The initial realm, built-ins and shell consume part of the budget. Charges include occupied pool slots, property and element capacity, string backing stores and indexes, BigInt limbs, closures, suspended registers, queued jobs, collections, retained program arenas, and buffer storage. Temporary storage for parsing, compilation and native operations counts above an allowance of 256 KiB. Shared backing stores are charged once per engine. Capacity stays charged while the engine keeps it for reuse. Unreachable objects continue to count until swept. Shrinking or releasing storage refunds the corresponding bytes.
 
 Under pressure the engine requests a full collection at a safe boundary. A single allocation can exceed the remaining space before the next boundary. The engine refuses the request with `error.MemoryLimit`, including during initialization or restore. This is a host error. Earlier JavaScript side effects remain visible. Once back at an idle boundary, the host can release roots, call `collect()` and reuse the engine.
 
-This limit covers the tracing heap. Process memory also includes unused pool slots, GC metadata, active stacks, compiler and operation scratch space, native JIT images, host services, handles and snapshot buffers. Loading an image needs scratch space and a fresh engine. In-place restore keeps both engines alive until validation succeeds. Use separate process controls for a hard RSS limit.
+This limit covers the tracing heap. Process memory also includes unused pool slots, GC metadata, active stacks, native JIT images, host services, handles and snapshot buffers. Loading an image needs scratch space and a fresh engine. In-place restore keeps both engines alive until validation succeeds. Use separate process controls for a hard limit, such as those of [bubali-sandbox](../SECURITY.md).
 
 ## Zig API
 
@@ -37,7 +37,7 @@ pub fn main(init: std.process.Init) !void {
 - `vm.restoreSnapshot(image)` replaces an idle engine using its allocator and options. Failure leaves the old engine and its handles usable. Success invalidates all old values, code pointers and realm handles. Reacquire values from the new realm. Saved retained roots are available in `vm.retained.items` in their original order.
 - With a shell, use `shell.saveSnapshot(&vm, allocator)` and `fresh_shell.loadSnapshot(allocator, options, image)`. Configure the fresh shell as for `install`. Loading installs the callbacks. On success call `shell.deinit(&vm)` before `vm.deinit()`.
 
-The loader takes the stricter nonzero heap and fuel limits from the image and the caller. It subtracts fuel already spent from the resulting allowance. `run`, `call` and `drainJobs` use the remainder. As in a new engine, a top-level `eval` or `evalModule` starts a new fuel allowance. The CLI runs compiled inputs with `run`.
+The loader takes the stricter nonzero heap and fuel limits from the image and the caller. Permissions come from the caller. An image with a global that the caller denies is incompatible. It subtracts fuel already spent from the resulting allowance. `run`, `call` and `drainJobs` use the remainder. As in a new engine, a top-level `eval` or `evalModule` starts a new fuel allowance. The CLI runs compiled inputs with `run`.
 
 ## Checkpoint boundaries
 
@@ -45,7 +45,7 @@ Save between calls on the engine's owning thread. A single realm can contain cyc
 
 `SnapshotBusy` covers active execution, external waits such as `Atomics.waitAsync`, and shell timers or workers. Let the host finish outstanding work before saving. Version 1 rejects additional realms, SharedArrayBuffers, live WebAssembly state, host and data modules, custom host callbacks or host data, and unsupported host or profiling state with `UnsupportedSnapshotState`. Active native stacks cannot be paused. An ordinary JavaScript promise can remain pending entirely within the realm.
 
-With `--snapshot-out=FILE`, the CLI runs normal script microtasks and skips the shell event loop. It saves after the last script or on a clean REPL exit. A pending host timer therefore fails the save. The shell replaces the output file atomically after successful serialization. `--snapshot-in=FILE` restores before the first input and drains queued microtasks. The saved `arguments` remain available unless new arguments are supplied. See the [CLI example](../README.md#heap-limits-and-snapshots).
+With `--snapshot-out=FILE`, the CLI runs normal script microtasks and skips the shell event loop. It saves after the last script or on a clean REPL exit. A pending host timer therefore fails the save. The shell replaces the output file atomically after successful serialization. `--snapshot-in=FILE` restores before the first input and drains queued microtasks. The saved `arguments` remain available unless new arguments are supplied. See the [CLI example](shell.md#snapshots).
 
 Use matching dialect, strict mode, rejection tracking and exposed built-ins, including shell capabilities such as `--expose-gc` and `--allow-write`. A mismatch returns `SnapshotIncompatible`. IO, directories, time sources, locale and time zone data come from the receiving host. JIT mode can change across the boundary.
 

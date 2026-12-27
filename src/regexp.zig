@@ -461,15 +461,19 @@ fn matchAt(vm: *VM, this: V, subject: V, slots: *native.Slots, last: usize, writ
     const ascii = meta.length == s.len;
     const beyond = start > meta.length;
     const byte = if (ascii) start else meta.offset(start);
-    const fuel = if (vm.options.fuel == 0) null else &vm.fuel;
     const result = if (beyond) null else blk: {
         switch (if (ascii) native.search(vm, program, s, byte, slots) else native.unicodeSearch(vm, program, meta, byte, slots)) {
             .found => |offsets| break :blk offsets,
             .miss => break :blk null,
             .fallback => {},
         }
-        break :blk try matcher.search(vm.temp(), program, s, byte, program.flags.sticky, fuel);
+        break :blk try matcher.search(vm.temp(), program, s, byte, program.flags.sticky, vm.meter());
     };
+    // Compiled programs do not charge for the text they scan. They are fast
+    // where they apply: a run or a prefix search, never repeated attempts.
+    // A Unicode match that starts inside a surrogate pair begins before byte.
+    const scanned = if (result) |r| r[1] -| byte else if (beyond or program.anchored or program.flags.sticky) 0 else s.len -| byte;
+    if (scanned >= 64) try vm.work(12 * scanned);
     const offsets = result orelse {
         if (update) {
             if (writable) |slot| slot.* = V.zero else try lastIndex(vm, this, V.zero);

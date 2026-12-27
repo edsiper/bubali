@@ -60,7 +60,7 @@ fn make(vm: *VM, root: bool) Error!V {
 
 fn timing(vm: *VM, name: Name, args: []const V) Error!V {
     const label = if (args.len == 0) "default" else try vm.string(args[0]);
-    const now = Io.Clock.awake.now(vm.clockIo());
+    const now = try vm.guestTimer();
     const timers = &vm.realm.console.timers;
     const out = vm.options.output;
     if (eq(name, "time")) {
@@ -167,6 +167,7 @@ pub fn invoke(vm: *VM, name: Name, inputs: []const V) Error!V {
                 if (out) |w| if (eq(name, "print") or eq(name, "printErr")) try w.writeByte('\n');
                 return failure;
             };
+            try vm.work(8 * s.len);
             if (out) |w| try w.writeAll(try text.utf8(vm.temp(), s));
         }
         if (out) |w| if (!eq(name, "write")) try w.writeByte('\n');
@@ -183,6 +184,7 @@ pub fn invoke(vm: *VM, name: Name, inputs: []const V) Error!V {
         if (!plain) try w.print("console.{s}: ", .{name});
         for (strings, 0..) |s, i| {
             if (i != 0) try w.writeByte(' ');
+            try vm.work(8 * s.len);
             try w.writeAll(try text.utf8(vm.temp(), s));
         }
         if (!eq(name, "write")) try w.writeByte('\n');

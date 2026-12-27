@@ -44,6 +44,9 @@ pub const Shell = struct {
     expose_gc: bool = false,
     file_dir: ?Io.Dir = null,
     allow_write: bool = false,
+    /// Install only the services covered by Options.permissions: timers with
+    /// a system clock, and workers. No files, standard input, realms or quit.
+    restricted: bool = false,
     debug_previous: ?@import("bytecode.zig").Mode = null,
     os: @import("shell_os.zig").State = .{},
     input: ?*Io.Reader = null,
@@ -87,6 +90,7 @@ pub const Shell = struct {
             .expose_gc = self.expose_gc,
             .file_dir = self.file_dir,
             .allow_write = self.allow_write,
+            .restricted = self.restricted,
             .input = self.input,
         };
         var vm = try @import("snapshot.zig").load(a, options, image, &fresh);
@@ -137,6 +141,18 @@ pub const Shell = struct {
         vm.realm.allow_global_access = cross_access;
         try self.realms.append(vm.a, .{ .realm = vm.realm, .cross_access = cross_access });
         const global = vm.globalObject();
+        if (self.restricted) {
+            const allowed = vm.options.permissions;
+            if (allowed.workers) try workers_api.install(self, vm, global);
+            if (allowed.clock != .system) return;
+            const performance = try vm.object(.object, .ordinary);
+            try method(vm, performance, "now", 0, elapsedMillis);
+            try vm.builtin(global, "performance", performance);
+            try method(vm, global, "setTimeout", 2, setTimeout);
+            try method(vm, global, "setInterval", 2, setInterval);
+            try method(vm, global, "clearTimeout", 1, clearTimer);
+            return method(vm, global, "clearInterval", 1, clearTimer);
+        }
         if (vm.options.dialect.d8) {
             const proto = try vm.object(.object, .ordinary);
             const constructor = try builtins.native(vm, .global_constructor, "", 0, V.undef);
@@ -211,7 +227,7 @@ pub const Shell = struct {
     }
 
     fn elapsedMillis(vm: *VM, _: V, _: []const V) Error!V {
-        return V.num(now(vm));
+        return V.num(try now(vm));
     }
 
     fn timingEntry(vm: *VM, name: V, kind: []const u8, start: f64, end: f64) Error!V {
@@ -223,15 +239,16 @@ pub const Shell = struct {
         return entry;
     }
 
-    fn now(vm: *VM) f64 {
-        const elapsed = Io.Clock.awake.now(vm.clockIo()).nanoseconds - host(vm).started.nanoseconds;
+    fn now(vm: *VM) Error!f64 {
+        if (vm.options.permissions.clock == .fixed) return 0;
+        const elapsed = (try vm.guestTimer()).nanoseconds - host(vm).started.nanoseconds;
         return @as(f64, @floatFromInt(elapsed)) / std.time.ns_per_ms;
     }
 
     fn mark(vm: *VM, _: V, args: []const V) Error!V {
         const name = arg(args, 0);
         if (!name.isString()) return vm.fail(.err, "Invalid 'name' argument");
-        const time = now(vm);
+        const time = try now(vm);
         const marks = &host(vm).marks;
         if (marks.getPtr(name.bytes())) |prev| prev.* = time else {
             const key = try vm.a.dupe(u8, name.bytes());
@@ -250,7 +267,7 @@ pub const Shell = struct {
         if (!name.isString()) return vm.fail(.err, "Invalid 'name' argument");
         const start = arg(args, 1);
         var from: f64 = 0;
-        var end = now(vm);
+        var end = try now(vm);
         if (start.isString()) {
             from = try markTime(vm, start);
             if (args.len > 2) {
@@ -455,6 +472,7 @@ pub const Shell = struct {
     }
 
     fn evaluate(vm: *VM, _: V, args: []const V) Error!V {
+        try vm.requireEval();
         const context = try contextAt(vm, arg(args, 0));
         const source = arg(args, 1);
         if (!source.isString()) return vm.typeError("Expected source string");
@@ -589,7 +607,7 @@ pub const Shell = struct {
         }
         self.active_interval = if (t.interval != null) t.id else null;
         defer self.active_interval = null;
-        const args = if (t.animation) &[_]V{V.num(now(vm))} else t.args;
+        const args = if (t.animation) &[_]V{V.num(try now(vm))} else t.args;
         _ = vm.call(t.callback, if (vm.options.dialect.d8) V.undef else vm.globalObject(), args) catch |err| blk: {
             if (err != error.Exception) return err;
             try reportException(vm);

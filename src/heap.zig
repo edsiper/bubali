@@ -1533,9 +1533,14 @@ pub const Heap = struct {
         return if (self.budget) |b| b.programAllocator() else self.a;
     }
 
+    /// For storage that dies with the current operation or compilation.
+    pub fn workingAllocator(self: *const Heap) Allocator {
+        return if (self.budget) |b| b.workingAllocator() else self.a;
+    }
+
     pub fn pressure(self: *const Heap) bool {
         const b = self.budget orelse return false;
-        return b.used >= b.next_gc;
+        return b.used >= b.next_gc or b.crowded();
     }
 
     // Shared buffers retain the whole reserved block, including through
@@ -1548,6 +1553,7 @@ pub const Heap = struct {
         if (self.budget) |b| {
             std.debug.assert(before <= b.used and after -| before <= b.limit - b.used);
             b.used = b.used - before + after;
+            b.unpaid +|= after -| before;
         }
         self.external_since_gc +|= after -| before;
     }

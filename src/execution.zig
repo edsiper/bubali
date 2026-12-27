@@ -496,7 +496,13 @@ noinline fn image(vm: *VM, code: *bc.Code, tier: bc.Tier) Error!?*const bc.Image
         native_hooks.polymorphic_call = polymorphicCallStub;
     }
     const img = jit.compile(vm.a, code, tier, &native_hooks) catch |err| {
-        if (err == error.OutOfMemory) return error.OutOfMemory;
+        if (err == error.OutOfMemory) {
+            // Native code is optional. Keep interpreting if only the heap
+            // limit stands in the way of compiling this function.
+            const b = vm.heap.budget orelse return error.OutOfMemory;
+            if (!b.denied or vm.options.jit != .auto) return error.OutOfMemory;
+            b.denied = false;
+        }
         if (vm.options.jit != .auto) return error.JitUnavailable;
         vm.stats.fallbacks += 1;
         code.jit_failed = true;
@@ -1459,7 +1465,10 @@ fn invokeOne(vm: *VM, callee: V, receiver: V, args: []const V, target: V, tail: 
             defer if (slot) |p| {
                 p.* = saved;
             };
-            return builtins.invoke(vm, n.*, callee, receiver, args, target);
+            const result = try builtins.invoke(vm, n.*, callee, receiver, args, target);
+            // Pay for what it allocated now rather than at the next call.
+            if (vm.options.fuel != 0) try vm.work(0);
+            return result;
         },
         .bound => |b| {
             vm.gc_block += 1;
@@ -1532,6 +1541,7 @@ pub fn shadowEval(vm: *VM, input: V) Error!V {
 
 fn evalSource(vm: *VM, input: V, caller: ?*Frame, direct: ?*bc.EvalScope, shadow: bool) Error!V {
     if (!input.isString()) return input;
+    try vm.requireEval();
     try vm.tick();
     if (vm.callLimitReached()) return vm.rangeError("Maximum eval depth exceeded");
     vm.call_depth += 1;
@@ -1545,7 +1555,7 @@ fn evalSource(vm: *VM, input: V, caller: ?*Frame, direct: ?*bc.EvalScope, shadow
     const filename = if (vm.frame) |f| f.code.filename else "<eval>";
     const strict = site.strict;
     const code = if (site.cached != null and text.eq(site.cached.?.source, source) and @import("coverage.zig").compatible(vm, site.cached.?)) site.cached.? else blk: {
-        vm.diagnostic = .{};
+        vm.freshDiagnostic();
         const c = @import("compiler.zig").compileEval(vm.syntax.allocator(), a, try a.dupe(u8, source), filename, &vm.diagnostic, strict, site, vm.options.dialect) catch |err| {
             try vm.keepDiagnostic();
             if (!shadow and err == error.SyntaxError) return vm.fail(.syntax_error, vm.diagnostic.message);

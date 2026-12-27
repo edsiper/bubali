@@ -142,6 +142,8 @@ const Parser = struct {
     src: Name,
     i: usize = 0,
     depth: usize = 0,
+    /// Input before this offset has been charged to the engine.
+    paid: usize = 0,
 
     fn diagnostic(p: *Parser, at: usize, description: Name) Error {
         var line: usize = 1;
@@ -291,6 +293,10 @@ const Parser = struct {
     fn parse(p: *Parser, record: ?*Record) Error!V {
         p.skip();
         const start = p.i;
+        if (start - p.paid >= 4096) {
+            try p.vm.work(4 * (start - p.paid));
+            p.paid = start;
+        }
         const value = try p.parseValue(record);
         if (record) |r| {
             r.value = value;
@@ -646,11 +652,15 @@ const Writer = struct {
 
     fn write(w: *Writer, v: V, name: Name, index: bool) Error!void {
         const vm = w.vm;
-        if (v.isString()) return quote(vm.temp(), &w.out, v.bytes());
+        if (v.isString()) {
+            try vm.work(2 * v.bytes().len);
+            return quote(vm.temp(), &w.out, v.bytes());
+        }
         if (v.is(V.undef) or (v.isNumber() and !std.math.isFinite(v.asNum()))) return w.append("null");
         if (!v.isObject()) return w.append(try vm.string(v));
         if (Object.from(v).data == .raw_json) return w.append((try vm.get(v, "rawJSON")).bytes());
         const path: Path = .{ .object = v, .key = name, .index = index };
+        try vm.work(w.stack.items.len);
         for (w.stack.items, 0..) |item, i| if (v.is(item.object)) return w.circular(i, path);
         if (w.stack.items.len > 512) return vm.rangeError("JSON nesting limit exceeded");
         try w.stack.append(vm.temp(), path);
@@ -735,6 +745,7 @@ pub fn invoke(vm: *VM, name: Name, args: []const V) Error!V {
     var root = Record{};
     const result = try parser.parse(if (revive_result) &root else null);
     parser.skip();
+    try vm.work(4 * (parser.i - parser.paid));
     if (parser.i != parser.src.len) return parser.diagnostic(parser.i, "Unexpected non-whitespace character after JSON");
     if (reusable) return cache.save(vm, value, result);
     if (!revive_result) return result;

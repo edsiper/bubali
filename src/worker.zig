@@ -58,6 +58,12 @@ const Packet = union(enum) {
     message: Message,
     out: []u8,
     err: []u8,
+    fn size(p: Packet) usize {
+        return switch (p) {
+            .message => |m| m.bytes.len,
+            .out, .err => |s| s.len,
+        };
+    }
     fn deinit(p: Packet) void {
         switch (p) {
             .message => |m| m.deinit(),
@@ -87,8 +93,13 @@ pub const Handle = struct {
         self.join();
         const ch = self.channel;
         while (ch.outgoing.pop()) |packet| {
+            ch.unload(packet.size());
             packet.forward(vm) catch {};
             packet.deinit();
+        }
+        while (ch.incoming.pop()) |message| {
+            ch.unload(message.bytes.len);
+            message.deinit();
         }
         ch.incoming.deinit();
         ch.outgoing.deinit();
@@ -117,8 +128,20 @@ pub const Endpoint = struct {
     dir: ?Io.Dir,
     allow_write: bool,
     expose_gc: bool,
+    restricted: bool,
     out: Io.Writer.Allocating = .init(a),
     err: Io.Writer.Allocating = .init(a),
+
+    /// Queued messages belong to neither heap. Charge them to the group, so
+    /// that a sender cannot outrun its receiver without limit.
+    fn load(self: *Endpoint, n: usize) Error!void {
+        const g = self.options.group orelse return;
+        if (n != 0 and g.takeMemory(n, n) == 0) return error.MemoryLimit;
+    }
+
+    fn unload(self: *Endpoint, n: usize) void {
+        if (self.options.group) |g| g.giveMemory(n);
+    }
 
     pub fn terminate(self: *Endpoint) void {
         self.stop.store(true, .release);
@@ -130,6 +153,8 @@ pub const Endpoint = struct {
     fn send(self: *Endpoint, item: Packet) Error!void {
         self.mutex.lockUncancelable(self.io);
         defer self.mutex.unlock(self.io);
+        try self.load(item.size());
+        errdefer self.unload(item.size());
         try self.outgoing.push(item);
         self.cond.broadcast(self.io);
     }
@@ -162,7 +187,9 @@ pub const Endpoint = struct {
             if (vm.interrupted()) return error.ExecutionLimit;
             if (vm.options.interrupt == null) self.cond.waitUncancelable(self.io, &self.mutex) else self.cond.waitTimeout(self.io, &self.mutex, .{ .duration = .{ .clock = .awake, .raw = .fromMilliseconds(25) } }) catch {};
         }
-        return self.outgoing.pop();
+        const packet = self.outgoing.pop();
+        if (packet) |p| self.unload(p.size());
+        return packet;
     }
 
     fn pending(self: *Endpoint) bool {
@@ -196,6 +223,7 @@ pub const Endpoint = struct {
             .file_dir = self.dir,
             .allow_write = self.allow_write,
             .expose_gc = self.expose_gc,
+            .restricted = self.restricted,
         };
         defer shell.deinit(&vm);
         try shell.install(&vm);
@@ -234,10 +262,22 @@ fn captureArgs(vm: *VM, opts: V) Error!Message {
     return clone.encode(vm, a, &.{snapshot}, V.undef, true);
 }
 
+/// Every worker gets its own Math.random sequence from the host's seed.
+fn workerPermissions(vm: *VM) @import("limits.zig").Permissions {
+    var p = vm.options.permissions;
+    if (p.entropy == .seed) {
+        var mix = std.Random.SplitMix64.init(vm.random_state);
+        p.entropy = .{ .seed = mix.next() };
+        vm.random_state = @max(1, mix.next());
+    }
+    return p;
+}
+
 fn create(vm: *VM, callee: V, args: []const V, target: V) Error!V {
     if (comptime builtin.single_threaded) return vm.fail(.err, "Workers require threads");
     if (vm.options.io == null) return vm.fail(.err, "Workers require a concurrent I/O implementation");
     if (target.is(V.undef)) return vm.typeError("Worker constructor requires new");
+    if (!vm.options.permissions.workers) return vm.typeError("Workers denied by the host");
     const shell = Shell.host(vm);
     const script = arg(args, 0);
     const opts = arg(args, 1);
@@ -257,12 +297,19 @@ fn create(vm: *VM, callee: V, args: []const V, target: V) Error!V {
         if (std.mem.findScalar(u8, filename, 0) != null) return vm.typeError("Invalid worker file name");
         break :blk dir.readFileAlloc(vm.clockIo(), filename, a, .limited(64 * 1024 * 1024)) catch return vm.fail(.err, "Cannot load worker script");
     } else if (function) blk: {
-        const body = try vm.valueText(vm.temp(), script);
+        // An own toString could return text that was never compiled.
+        if (!vm.options.permissions.eval and Object.from(script).data != .function) return vm.typeError("Expected a script function");
+        const body = if (vm.options.permissions.eval) try vm.valueText(vm.temp(), script) else Object.from(script).data.function.code.source;
         break :blk try std.mem.concat(a, u8, &.{ "(", body, "\n)" });
-    } else try vm.valueText(a, script);
+    } else blk: {
+        try vm.requireEval();
+        break :blk try vm.valueText(a, script);
+    };
     errdefer a.free(source);
     const initial = if (function) try captureArgs(vm, opts) else null;
     errdefer if (initial) |m| m.deinit();
+    const group = try vm.shareLimits();
+    if (group) |g| if (!g.takeWorker()) return vm.rangeError("Worker limit reached");
     const ch = try a.create(Endpoint);
     errdefer a.destroy(ch);
     ch.* = .{
@@ -270,10 +317,11 @@ fn create(vm: *VM, callee: V, args: []const V, target: V) Error!V {
         .source = source,
         .filename = filename,
         .arguments = initial,
-        .options = .{ .dialect = vm.options.dialect, .async_stack_traces = vm.options.async_stack_traces, .expose_async_hooks = vm.options.expose_async_hooks, .expose_fast_api = vm.options.expose_fast_api, .turbo_fast_api_calls = vm.options.turbo_fast_api_calls, .wasm_test_streaming = vm.options.wasm_test_streaming, .experimental_stack_trace_frames = vm.options.experimental_stack_trace_frames, .builtins_in_stack_traces = vm.options.builtins_in_stack_traces, .efficiency_mode = vm.options.efficiency_mode, .battery_saver_mode = vm.options.battery_saver_mode, .io = vm.clockIo(), .time_zone = vm.options.time_zone, .locale = vm.options.locale, .date_compat = vm.options.date_compat, .normalize_wellformed = vm.options.normalize_wellformed, .module_dir = vm.options.module_dir, .jit = vm.options.jit, .inline_counters = vm.options.inline_counters, .threshold = vm.options.threshold, .adaptive_osr = vm.options.adaptive_osr, .fuel = vm.options.fuel, .max_heap_bytes = vm.options.max_heap_bytes, .max_call_depth = vm.options.max_call_depth, .max_managed_stack_bytes = vm.options.max_managed_stack_bytes },
+        .options = .{ .dialect = vm.options.dialect, .async_stack_traces = vm.options.async_stack_traces, .expose_async_hooks = vm.options.expose_async_hooks, .expose_fast_api = vm.options.expose_fast_api, .turbo_fast_api_calls = vm.options.turbo_fast_api_calls, .wasm_test_streaming = vm.options.wasm_test_streaming, .experimental_stack_trace_frames = vm.options.experimental_stack_trace_frames, .builtins_in_stack_traces = vm.options.builtins_in_stack_traces, .efficiency_mode = vm.options.efficiency_mode, .battery_saver_mode = vm.options.battery_saver_mode, .io = vm.clockIo(), .time_zone = vm.options.time_zone, .locale = vm.options.locale, .date_compat = vm.options.date_compat, .normalize_wellformed = vm.options.normalize_wellformed, .module_dir = vm.options.module_dir, .jit = vm.options.jit, .inline_counters = vm.options.inline_counters, .threshold = vm.options.threshold, .adaptive_osr = vm.options.adaptive_osr, .fuel = vm.options.fuel, .max_heap_bytes = vm.options.max_heap_bytes, .max_call_depth = vm.options.max_call_depth, .max_managed_stack_bytes = vm.options.max_managed_stack_bytes, .permissions = workerPermissions(vm), .max_workers = vm.options.max_workers, .group = group, .parent_interrupt = vm.options.parent_interrupt orelse vm.options.interrupt },
         .dir = shell.file_dir,
         .allow_write = shell.allow_write,
         .expose_gc = shell.expose_gc,
+        .restricted = shell.restricted,
     };
     const obj = try vm.heap.object(if (proto.isObject()) proto else fallback, .{ .worker = shell.workers.items.len });
     try Object.from(obj).items.append(vm.heap.payloadAllocator(), V.undef);
@@ -347,6 +395,8 @@ pub fn invoke(vm: *VM, n: mem.Native, callee: V, this: V, args: []const V, targe
         if (ch.done or ch.stop.load(.acquire)) {
             msg.deinit();
         } else {
+            try ch.load(msg.bytes.len);
+            errdefer ch.unload(msg.bytes.len);
             try ch.incoming.push(msg);
             ch.cond.broadcast(ch.io);
         }
@@ -394,6 +444,7 @@ pub fn pump(shell: *Shell, vm: *VM) Error!Pump {
             result.listening = true;
             ch.mutex.lockUncancelable(ch.io);
             const msg = ch.incoming.pop();
+            if (msg) |m| ch.unload(m.bytes.len);
             ch.mutex.unlock(ch.io);
             if (msg) |message| {
                 defer message.deinit();

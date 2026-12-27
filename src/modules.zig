@@ -95,7 +95,7 @@ pub fn compile(vm: *VM, src: Name, filename: Name) Error!*bc.Code {
         return vm.typeError("Module already registered with different source");
     }
     vm.filename = key;
-    vm.diagnostic = .{};
+    vm.freshDiagnostic();
     const m = try a.create(Module);
     m.* = .{ .filename = key };
     var arena = std.heap.ArenaAllocator.init(vm.heap.programAllocator());

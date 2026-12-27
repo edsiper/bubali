@@ -226,6 +226,11 @@ pub fn install(vm: *VM) Error!void {
     try typed.install(vm);
     try @import("wasm.zig").install(vm);
     try @import("json.zig").install(vm);
+    // Install these anyway. The engine refers to their prototypes, and the
+    // numbering of builtins must not depend on what the host allows.
+    const allowed = vm.options.permissions;
+    if (!allowed.wasm) _ = try objects.remove(vm, vm.realm.global, "WebAssembly", true);
+    if (!allowed.shared_memory) _ = try objects.remove(vm, vm.realm.global, "SharedArrayBuffer", true);
     // An intrinsic prototype can have watched names even when no
     // optimized function currently holds a revision watch on it.
     for (vm.realm.prototypes) |value| {

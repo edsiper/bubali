@@ -54,7 +54,7 @@ fn legacy(vm: *VM, n: f64) Error!fields.Value {
     return .{ .ns = @as(i128, @intFromFloat(n)) * 1_000_000 };
 }
 fn toValue(vm: *VM, v: V) Error!V {
-    if (v.is(V.undef)) return V.int(std.Io.Clock.real.now(vm.clockIo()).toMilliseconds());
+    if (v.is(V.undef)) return V.int(@as(i64, @intCast(@divFloor(try vm.wallClock(), std.time.ns_per_ms))));
     if (t.get(v)) |record| if (record.kind != .Duration) return v;
     return V.num(try vm.number(v));
 }

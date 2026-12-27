@@ -25,11 +25,13 @@ const Order = struct {
         // Evaluate both conversions in order, even for identical objects.
         const a = try self.vm.string(x);
         const b = try self.vm.string(y);
+        try self.vm.work(32 + @min(a.len, b.len) / 4);
         return std.mem.lessThan(u8, a, b);
     }
 
     fn numericRightFirst(self: Order, x: V, y: V) Error!bool {
         if (!self.callback.is(V.undef)) return try self.compare(x, y) > 0;
+        try self.vm.work(8);
         if (x.tag() == .bigint) return ops.truthy(try ops.binary(self.vm, .lt, y, x));
         const a = x.asNum();
         const b = y.asNum();

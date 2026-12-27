@@ -52,7 +52,7 @@ pub fn install(vm: *VM) Error!void {
         .{ "log2", 1 },       .{ "max", 2 },    .{ "min", 2 },      .{ "pow", 2 },   .{ "random", 0 }, .{ "round", 1 }, .{ "sign", 1 },  .{ "sin", 1 },
         .{ "sinh", 1 },       .{ "sqrt", 1 },   .{ "tan", 1 },      .{ "tanh", 1 },  .{ "trunc", 1 },
     });
-    if (vm.options.io) |io| vm.random_state ^= @truncate(@as(u96, @bitCast(std.Io.Clock.real.now(io).nanoseconds)));
+    seed(vm);
 }
 
 fn prefixFloat(s: Name) f64 {
@@ -126,6 +126,7 @@ pub fn narrow(vm: *VM, name: Name, args: []const V) Error!V {
     if (n.fitsInTwosComp(sign, width)) return value;
     if (width == 0) return bigint.fromInt(vm, 0);
     if (width > 16 * 1024 * 1024) return vm.rangeError("BigInt too large");
+    try vm.work(2 * width / @bitSizeOf(math.big.Limb) + 2 * n.len());
     var result = try math.big.int.Managed.init(vm.a);
     errdefer result.deinit();
     try result.truncate(n, sign, width);
@@ -133,7 +134,23 @@ pub fn narrow(vm: *VM, name: Name, args: []const V) Error!V {
     return vm.heap.bigint(result);
 }
 
-fn random(vm: *VM) f64 {
+/// Start the Math.random sequence chosen by the host's entropy setting.
+pub fn seed(vm: *VM) void {
+    switch (vm.options.permissions.entropy) {
+        .denied => {},
+        .system => if (vm.options.io) |io| {
+            vm.random_state ^= @truncate(@as(u96, @bitCast(std.Io.Clock.real.now(io).nanoseconds)));
+        },
+        .seed => |n| {
+            // Nearby seeds give unrelated sequences. Zero is a fixed point.
+            var mix = std.Random.SplitMix64.init(n);
+            vm.random_state = @max(1, mix.next());
+        },
+    }
+}
+
+fn random(vm: *VM) Error!f64 {
+    if (vm.options.permissions.entropy == .denied) return vm.typeError("Random numbers denied by the host");
     var x = vm.random_state;
     x ^= x << 13;
     x ^= x >> 7;
@@ -144,7 +161,7 @@ fn random(vm: *VM) f64 {
 
 pub fn mathMethod(vm: *VM, name: Name, args: []const V) Error!V {
     if (eq(name, "sumPrecise")) return @import("sum.zig").precise(vm, arg(args, 0));
-    if (eq(name, "random")) return V.num(random(vm));
+    if (eq(name, "random")) return V.num(try random(vm));
     if (args.len != 2 and (eq(name, "max") or eq(name, "min"))) {
         const max = eq(name, "max");
         var n = if (max) -text.inf else text.inf;

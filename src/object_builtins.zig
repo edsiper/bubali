@@ -176,6 +176,7 @@ pub fn integrity(vm: *VM, value: V, freeze: bool, check: bool) Error!V {
         obj.array_flags.length_writable = false;
     }
     if (obj.props.count() == 0) return value;
+    try vm.work(16 * obj.props.count());
     if (try obj.describeFields(vm.a)) |fields| {
         for (fields) |*d| {
             d.configurable = false;

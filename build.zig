@@ -19,6 +19,60 @@ pub fn build(b: *std.Build) void {
         }),
     });
     b.installArtifact(exe);
+    // Untrusted code always runs with safety checks, whatever the rest of
+    // this build uses.
+    const os = target.result.os.tag;
+    const cpu = target.result.cpu.arch;
+    if (os == .linux and (cpu == .x86_64 or cpu == .aarch64)) {
+        const mode: std.lang.OptimizeMode = .safe;
+        const safe_engine = b.createModule(.{ .root_source_file = b.path("src/root.zig"), .target = target, .optimize = mode });
+        var runners: [2]*std.Build.Step.Compile = undefined;
+        for (&runners, [_][]const u8{ "bubali-sandbox", "bubali-sandbox-probe" }, [_]bool{ false, true }) |*exe_step, name, probe| {
+            const options = b.addOptions();
+            options.addOption(bool, "probes", probe);
+            exe_step.* = b.addExecutable(.{
+                .name = name,
+                .root_module = b.createModule(.{
+                    .root_source_file = b.path("src/sandbox_main.zig"),
+                    .target = target,
+                    .optimize = mode,
+                    .imports = &.{
+                        .{ .name = "bubali", .module = safe_engine },
+                        .{ .name = "sandbox_options", .module = options.createModule() },
+                    },
+                }),
+            });
+        }
+        const sandbox = runners[0];
+        b.step("sandbox", "Build and install the isolated runner for untrusted scripts").dependOn(&b.addInstallArtifact(sandbox, .{}).step);
+        const probes = b.addRunArtifact(b.addExecutable(.{
+            .name = "sandbox-tests",
+            .root_module = b.createModule(.{
+                .root_source_file = b.path("tools/sandbox_tests.zig"),
+                .target = target,
+                .optimize = mode,
+                .imports = &.{.{ .name = "bubali", .module = safe_engine }},
+            }),
+        }));
+        for (runners) |r| probes.addArtifactArg(r);
+        probes.setCwd(b.path("."));
+        probes.has_side_effects = true;
+        const fuzz = b.addRunArtifact(b.addExecutable(.{
+            .name = "sandbox-fuzz",
+            .root_module = b.createModule(.{
+                .root_source_file = b.path("tools/sandbox_fuzz.zig"),
+                .target = target,
+                .optimize = mode,
+                .imports = &.{.{ .name = "bubali", .module = safe_engine }},
+            }),
+        }));
+        for (runners) |r| fuzz.addArtifactArg(r);
+        fuzz.addPassthruArgs();
+        fuzz.setCwd(b.path("."));
+        fuzz.has_side_effects = true;
+        b.step("fuzz-sandbox", "Look for crashes and JIT errors with random scripts (--seconds=N --seed=N)").dependOn(&fuzz.step);
+        b.step("test-sandbox", "Check the isolated runner's limits and system call filter").dependOn(&probes.step);
+    }
     const run = b.addRunArtifact(exe);
     run.addPassthruArgs();
     b.step("run", "Run Bubali").dependOn(&run.step);

@@ -152,7 +152,7 @@ pub fn toString(vm: *VM, v: V) Error!Name {
             var buf: [64]u8 = undefined;
             break :blk vm.temp().dupe(u8, text.number(&buf, v.asNum()));
         },
-        .bigint => bigint.get(v).toConst().toStringAlloc(vm.temp(), 10, .lower),
+        .bigint => bigint.format(vm, v, 10),
         .primitive => if (v.is(V.undef)) "undefined" else if (v.is(V.nil)) "null" else if (v.is(V.yes)) "true" else "false",
         .object => toString(vm, try primitive(vm, v, .string)),
         .cell => unreachable,

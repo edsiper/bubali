@@ -273,7 +273,10 @@ fn materializeName(vm: *VM, obj: *Object, d: Descriptor) Error!Descriptor {
 pub fn has(vm: *VM, v: V, key: Name) Error!bool {
     if (private(key)) return v.isObject() and Object.from(v).props.contains(key);
     var current = v;
+    var hops: usize = 1;
     while (!current.nullish()) : (current = prototype(vm, current)) {
+        if (hops % 64 == 0) try vm.work(64 * 32);
+        hops += 1;
         if (current.isObject() and Object.from(current).data == .proxy)
             return proxy.has(vm, Object.from(current).data.proxy, key);
         if (current.isObject() and Object.from(current).data == .namespace) {
@@ -373,7 +376,10 @@ pub fn get(vm: *VM, v: V, key: Name, receiver: V) Error!V {
         return vm.call(d.get, receiver, &.{});
     }
     var current = v;
+    var hops: usize = 1;
     while (!current.nullish()) : (current = prototype(vm, current)) {
+        if (hops % 64 == 0) try vm.work(64 * 32);
+        hops += 1;
         if (current.isObject() and Object.from(current).data == .proxy)
             return proxy.get(vm, Object.from(current).data.proxy, key, receiver);
         if (typed.numericIndex(current, key)) |i| return typed.get(vm, Object.from(current).data.view.*, i);

@@ -14,6 +14,7 @@ const objects = @import("objects.zig");
 const iterator = @import("iterator.zig");
 const b = @import("builtins.zig");
 const arg = b.arg;
+const Finder = @import("metered_search.zig").Finder;
 const max_size = 128 * 1024 * 1024;
 
 pub fn install(vm: *VM) Error!void {
@@ -104,7 +105,20 @@ fn search(vm: *VM, name: Name, s: Name, value: V, position: V, meta: ?*const Str
     const last = eq(name, "lastIndexOf");
     if (!first and !last and try isRegExp(vm, value)) return vm.typeError(try std.mem.concat(vm.temp(), u8, &.{ "First argument to String.prototype.", name, " must not be a regular expression" }));
     const needle = try vm.string(value);
-    return find(name, s, needle, try vm.number(position), position.is(V.undef), meta);
+    const pos = try vm.number(position);
+    if (vm.metered() and !eq(name, "startsWith") and !eq(name, "endsWith")) {
+        const len = if (meta) |m| m.length else text.len(s);
+        const index = if (last and std.math.isNan(pos)) len else clamp(pos, len);
+        const offset = if (index == 0) 0 else if (meta) |m| m.offset(index) else text.offset(s, index);
+        var finder = Finder{ .needle = needle };
+        const found = if (needle.len == 0) offset else if (last)
+            try Finder.last(vm, s[0..@min(s.len, offset + needle.len)], needle)
+        else
+            try finder.next(vm, s, offset);
+        if (!first and !last) return V.boolean(found != null);
+        return if (found) |i| V.int(if (meta) |m| m.unitsBefore(i) else text.len(s[0..i])) else V.int(-1);
+    }
+    return find(name, s, needle, pos, position.is(V.undef), meta);
 }
 
 fn find(name: Name, s: Name, needle: Name, pos: f64, absent: bool, meta: ?*const String) V {
@@ -206,13 +220,16 @@ fn split(vm: *VM, subject: V, value: V, limit_arg: V) Error!V {
         while (i < s.len and array.length < limit) {
             const start = i;
             _ = text.read(s, &i);
+            try vm.work(16);
             try array.append(&vm.heap, try vm.str(s[start..i]));
         }
     } else {
-        var pieces = std.mem.splitSequence(u8, s, sep);
-        while (pieces.next()) |piece| {
-            try array.append(&vm.heap, try vm.heap.stringSpan(subject, piece));
-            if (array.length == limit) break;
+        var finder = Finder{ .needle = sep };
+        var start: usize = 0;
+        while (array.length < limit) {
+            const end = try finder.next(vm, s, start);
+            try array.append(&vm.heap, try vm.heap.stringSpan(subject, s[start .. end orelse s.len]));
+            start = (end orelse break) + sep.len;
         }
     }
     return result;
@@ -278,8 +295,9 @@ fn replace(vm: *VM, subject: V, value: V, replacement: V, all: bool) Error!V {
     var out: text.Bytes = .empty;
     var cursor: usize = 0;
     var search_pos: usize = 0;
+    var finder = Finder{ .needle = needle };
     while (search_pos <= s.len) {
-        const start = if (needle.len == 0) search_pos else std.mem.findPos(u8, s, search_pos, needle) orelse break;
+        const start = if (needle.len == 0) search_pos else try finder.next(vm, s, search_pos) orelse break;
         const end = start + needle.len;
         if (!callback and !all and repl.len == 0) {
             if (start == 0) return vm.heap.stringSpan(subject, s[end..]);
@@ -287,6 +305,8 @@ fn replace(vm: *VM, subject: V, value: V, replacement: V, all: bool) Error!V {
         }
         try out.appendSlice(vm.temp(), s[cursor..start]);
         if (callback) {
+            // The position is counted from the start for each match.
+            if (vm.metered()) try vm.work(start / 8);
             const result = try vm.call(replacement, V.undef, &.{ try vm.str(needle), V.int(text.len(s[0..start])), subject });
             try out.appendSlice(vm.temp(), try vm.string(result));
         } else try substitute(vm, &out, s, start, end, needle, repl, &.{}, V.undef);
@@ -361,6 +381,9 @@ pub fn invoke(vm: *VM, name: Name, this: V, args: []const V) Error!V {
     if (eq(name, "slice") or eq(name, "substr") or eq(name, "substring")) return slice(vm, name, s, first, second, if (this.isString()) this.ptr(String) else null);
     if (eq(name, "indexOf") or eq(name, "lastIndexOf") or eq(name, "includes") or eq(name, "startsWith") or eq(name, "endsWith"))
         return search(vm, name, s, first, second, if (this.isString()) this.ptr(String) else null);
+    if (vm.metered()) for ([_]Name{ "trim", "trimStart", "trimEnd", "isWellFormed", "toWellFormed", "normalize" }) |scan| {
+        if (eq(name, scan)) try vm.work(if (eq(name, "normalize")) 64 * s.len else 4 * s.len);
+    };
     if (eq(name, "trim") or eq(name, "trimStart") or eq(name, "trimEnd")) return vm.heap.stringSpan(this, text.trim(s, !eq(name, "trimEnd"), !eq(name, "trimStart")));
     if (eq(name, "toLocaleLowerCase") or eq(name, "toLocaleUpperCase")) {
         const locales = try @import("intl_options.zig").canonicalList(vm, first);

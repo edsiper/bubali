@@ -290,11 +290,30 @@ fn decompose(a: Allocator, out: *Points, cp: u21, compat: bool) Allocator.Error!
         return;
     }
     try out.append(a, cp);
-    const cls = combining(cp);
-    if (cls == 0) return;
-    var i = out.items.len - 1;
-    while (i > 0 and combining(out.items[i - 1]) > cls) : (i -= 1) out.items[i] = out.items[i - 1];
-    out.items[i] = cp;
+}
+
+/// Sort each run of combining marks by class. Marks of equal class keep
+/// their order. Real runs are short, but a script can build one of any size.
+fn reorder(points: []u21) void {
+    var i: usize = 0;
+    while (i < points.len) {
+        const start = i;
+        while (i < points.len and combining(points[i]) != 0) i += 1;
+        const run = points[start..i];
+        if (run.len > 32) {
+            std.sort.block(u21, run, {}, struct {
+                fn less(_: void, x: u21, y: u21) bool {
+                    return combining(x) < combining(y);
+                }
+            }.less);
+        } else for (run, 0..) |cp, j| {
+            const cls = combining(cp);
+            var k = j;
+            while (k > 0 and combining(run[k - 1]) > cls) : (k -= 1) run[k] = run[k - 1];
+            run[k] = cp;
+        }
+        if (i == start) i += 1;
+    }
 }
 
 fn composePair(x: u21, y: u21) ?u21 {
@@ -322,6 +341,7 @@ pub fn decomposed(a: Allocator, s: Name, compat: bool) !Points {
     var points: Points = .empty;
     var i: usize = 0;
     while (i < s.len) try decompose(a, &points, text.codePoint(s, &i), compat);
+    reorder(points.items);
     return points;
 }
 
@@ -364,6 +384,15 @@ test "Unicode identifiers, casing and canonical normalization" {
     try t.expectEqualStrings("é", try normalize(a, "e\u{301}", true, false));
     try t.expectEqualStrings("e\u{301}", try normalize(a, "é", false, false));
     try t.expectEqualStrings("1", try normalize(a, "①", true, true));
+    // Runs on either side of the switch to a general sort.
+    for ([_]usize{ 3, 16, 17, 500 }) |n| {
+        var marks: text.Bytes = .empty;
+        var sorted: text.Bytes = .empty;
+        for (0..n) |_| try marks.appendSlice(a, "\u{301}\u{323}\u{300}");
+        for (0..n) |_| try sorted.appendSlice(a, "\u{323}");
+        for (0..n) |_| try sorted.appendSlice(a, "\u{301}\u{300}");
+        try t.expectEqualStrings(sorted.items, try normalize(a, marks.items, false, false));
+    }
     try t.expectEqualStrings("가", try normalize(a, "\u{1100}\u{1161}", true, false));
 }
 

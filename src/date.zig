@@ -46,8 +46,8 @@ pub fn install(vm: *VM) Error!void {
     }
 }
 
-fn now(vm: *VM) f64 {
-    return @floatFromInt(std.Io.Clock.real.now(vm.clockIo()).toMilliseconds());
+fn now(vm: *VM) Error!f64 {
+    return @floatFromInt(@as(i64, @intCast(@divFloor(try vm.wallClock(), std.time.ns_per_ms))));
 }
 
 fn clip(n: f64) f64 {
@@ -101,9 +101,9 @@ fn isDate(v: V) bool {
 }
 
 pub fn construct(vm: *VM, args: []const V, target: V) Error!V {
-    if (target.is(V.undef)) return format(vm, now(vm), "toString");
+    if (target.is(V.undef)) return format(vm, try now(vm), "toString");
     const value = switch (args.len) {
-        0 => now(vm),
+        0 => try now(vm),
         1 => if (isDate(args[0])) Object.from(args[0]).data.date else blk: {
             const primitive = try ops.primitive(vm, args[0], .default);
             break :blk if (primitive.isString()) parse(vm, primitive.bytes()) else clip(try vm.number(primitive));
@@ -115,7 +115,7 @@ pub fn construct(vm: *VM, args: []const V, target: V) Error!V {
 
 pub fn static(vm: *VM, name: Name, args: []const V) Error!V {
     if (eq(name, "UTC")) return V.num(try parameters(vm, args, false));
-    if (eq(name, "now")) return V.num(now(vm));
+    if (eq(name, "now")) return V.num(try now(vm));
     return V.num(parse(vm, try vm.string(arg(args, 0))));
 }
 

@@ -265,6 +265,7 @@ fn copy(vm: *VM, dst: View, offset: usize, src: View, start: usize, len: usize) 
     if (len == 0) return;
     if (dst.kind == src.kind) {
         const width = src.kind.size();
+        try vm.work(if (dst.backing().shared or src.backing().shared) len * 4 else len * width / 8);
         const dest = dst.backing().bytes[dst.offset + offset * width ..][0 .. len * width];
         const from = src.backing().bytes[src.offset + start * width ..][0 .. len * width];
         if (dst.backing().shared or src.backing().shared) {
@@ -469,6 +470,7 @@ pub fn invoke(vm: *VM, name: Name, this: V, args: []const V) Error!V {
         const bits = try buffers.encode(vm, view.kind, first);
         const start = try arrays.relative(vm, second, len, 0);
         const end = try arrays.relative(vm, third, len, len);
+        try vm.work(2 * (end -| start));
         _ = try validate(vm, this);
         for (start..@max(start, @min(end, view.length()))) |i| store(view, i, bits);
         return this;
@@ -513,6 +515,7 @@ pub fn invoke(vm: *VM, name: Name, this: V, args: []const V) Error!V {
         const in_place = eq(name, "reverse");
         const dst = if (in_place) this else try allocate(vm, view.kind, len, proto);
         const out = Object.from(dst).data.view.*;
+        try vm.work(4 * len);
         for (0..if (in_place) len / 2 else len) |i| {
             const j = len - 1 - i;
             const lo = bitsAt(view, i);

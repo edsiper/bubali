@@ -4,6 +4,7 @@ const compiler = @import("compiler.zig");
 const lex = @import("lexer.zig");
 const memory = @import("heap.zig");
 const Budget = @import("heap_budget.zig");
+const limits = @import("limits.zig");
 const text = @import("text.zig");
 const objects = @import("objects.zig");
 const ops = @import("operations.zig");
@@ -37,10 +38,19 @@ pub const Options = struct {
     gc_stats: bool = false,
     dump_bytecode: bool = false,
     strict: bool = false,
-    /// Zero means unlimited. Charged at function entries and loop backedges.
+    /// Zero means unlimited. Charged at function entries, loop backedges and
+    /// in proportion to the work done by parsing and native operations.
     fuel: u64 = 0,
-    /// Live heap storage, including the initial realm. Zero is unlimited.
+    /// Live heap storage, including the initial realm, plus the temporary
+    /// storage of the parser, compilers and native operations. Zero is
+    /// unlimited. Stacks, machine code and GC metadata are not included.
     max_heap_bytes: usize = 0,
+    permissions: limits.Permissions = .{},
+    /// Workers started over the lifetime of the first engine, including
+    /// workers started by workers. Zero is unlimited.
+    max_workers: u32 = 0,
+    /// Set for workers. Fuel, heap and worker limits come from here.
+    group: ?*limits.Group = null,
     /// Authenticate snapshots across processes. If omitted, only engines
     /// in this process can share snapshots. Never stored in the image.
     snapshot_key: ?[32]u8 = null,
@@ -51,6 +61,8 @@ pub const Options = struct {
     max_managed_stack_bytes: usize = 32 * 1024 * 1024,
     can_block: bool = true,
     interrupt: ?*const std.atomic.Value(bool) = null,
+    /// Set for workers, whose own flag is only for terminate().
+    parent_interrupt: ?*const std.atomic.Value(bool) = null,
     host_data: ?*anyopaque = null,
     /// Keep rejected promises until a handler is attached or the host
     /// takes their reasons at the end of an event loop.
@@ -73,6 +85,21 @@ pub const Options = struct {
     /// Allow trusted scripts to read module files relative to a directory.
     /// If unset, only modules registered by compileModule are visible.
     module_dir: ?std.Io.Dir = null,
+
+    /// Every permission denied and every limit finite, without machine code.
+    /// The host grants what it needs by changing fields. These are checks in
+    /// the engine. Run scripts from people you do not trust in the process
+    /// sandbox as well (see SECURITY.md).
+    pub const untrusted: Options = .{
+        .jit = .off,
+        .fuel = 10_000_000,
+        .max_heap_bytes = 64 * 1024 * 1024,
+        .max_call_depth = 4096,
+        .max_managed_stack_bytes = 8 * 1024 * 1024,
+        .max_workers = 4,
+        .can_block = false,
+        .permissions = .none,
+    };
 };
 
 pub const Stats = struct {
@@ -672,6 +699,9 @@ pub const Engine = struct {
     gc_profile: @import("profile.zig").Collections = .{},
     local_zone: ?@import("timezone.zig").Zone = null,
     fuel: u64 = 0,
+    /// Work charged where no error could be returned. The next tick pays.
+    unpaid_work: usize = 0,
+    own_group: ?*limits.Group = null,
     started: std.Io.Timestamp = .zero,
     random_state: u64 = 0x6a09e667f3bcc909,
 
@@ -709,7 +739,7 @@ pub const Engine = struct {
             .home = .{ .remembered = &root.remembered },
             .protectors = .{},
             .remembered = .{ .allocator = a },
-            .budget = .{ .parent = a, .limit = options.max_heap_bytes },
+            .budget = .{ .parent = a, .limit = if (options.group != null) 0 else options.max_heap_bytes, .group = options.group },
         };
         const home = &root.home;
         var vm = Engine{
@@ -718,7 +748,7 @@ pub const Engine = struct {
             .protectors = &root.protectors,
             .a = a,
             .options = options,
-            .fuel = options.fuel,
+            .fuel = if (options.group != null) 0 else options.fuel,
             .heap = .{ .a = a, .pages = .{ .a = a }, .realm = home },
             .storage = storage,
             .scratch = .init(a),
@@ -728,6 +758,9 @@ pub const Engine = struct {
         if (options.max_heap_bytes != 0) {
             home.budget = &root.budget;
             vm.heap.setBudget(&root.budget);
+            const working = root.budget.workingAllocator();
+            vm.scratch = .init(working);
+            vm.syntax = .init(working);
         }
         vm.refreshTierThreshold();
         vm.started = std.Io.Clock.awake.now(vm.clockIo());
@@ -818,12 +851,15 @@ pub const Engine = struct {
         vm.jobs.deinit(payload);
         vm.finalizers.deinit(vm.a);
         vm.unhandled.deinit(payload);
-        if (vm.heap.budget) |b| std.debug.assert(b.used == 0);
-        vm.storage.deinit();
         vm.syntax.deinit();
         vm.scratch.deinit();
-        vm.emission_scratch.promote(vm.a).deinit();
-        vm.inline_scratch.promote(vm.a).deinit();
+        vm.emission_scratch.promote(vm.heap.workingAllocator()).deinit();
+        vm.inline_scratch.promote(vm.heap.workingAllocator()).deinit();
+        if (vm.heap.budget) |b| b.leave();
+        if (vm.options.group) |g| if (g.fuel != null) g.giveFuel(vm.fuel);
+        // Workers have been joined by now.
+        if (vm.own_group) |g| vm.a.destroy(g);
+        vm.storage.deinit();
         vm.* = undefined;
     }
 
@@ -911,11 +947,35 @@ pub const Engine = struct {
         try @import("profile.zig").write(vm.profiles.items, writer);
     }
 
+    /// Milliseconds are what Date can observe. Temporal gets all of it.
+    pub fn wallClock(vm: *Engine) Error!i128 {
+        return switch (vm.options.permissions.clock) {
+            .system => std.Io.Clock.real.now(vm.clockIo()).nanoseconds,
+            .fixed => |ms| @as(i128, ms) * std.time.ns_per_ms,
+            .denied => vm.typeError("Clock access denied by the host"),
+        };
+    }
+
+    /// Elapsed time as seen by scripts. The engine's own deadlines read the
+    /// system clock directly.
+    pub fn guestTimer(vm: *Engine) Error!std.Io.Timestamp {
+        return switch (vm.options.permissions.clock) {
+            .system => std.Io.Clock.awake.now(vm.clockIo()),
+            .fixed => vm.started,
+            .denied => vm.typeError("Clock access denied by the host"),
+        };
+    }
+
+    pub fn requireEval(vm: *Engine) Error!void {
+        if (!vm.options.permissions.eval) return vm.fail(.eval_error, "Code generation from strings denied by the host");
+    }
+
     pub fn clockIo(vm: *Engine) std.Io {
         return vm.options.io orelse std.Io.Threaded.global_single_threaded.io();
     }
 
     pub fn zone(vm: *Engine) @import("timezone.zig").Zone {
+        if (vm.local_zone == null and !vm.options.permissions.time_zones) vm.local_zone = .{};
         if (vm.local_zone == null) vm.local_zone = @import("timezone.zig").Zone.load(vm.storage.allocator(), vm.clockIo(), vm.options.time_zone) orelse .{};
         return vm.local_zone.?;
     }
@@ -1101,14 +1161,23 @@ pub const Engine = struct {
         return vm.fail(.reference_error, message);
     }
 
+    fn resetSyntax(vm: *Engine) void {
+        vm.syntax.reset(if (vm.heap.budget) |b| b.retained(256 * 1024) else 256 * 1024);
+    }
+
+    /// Start a compilation that pays for its work.
+    pub fn freshDiagnostic(vm: *Engine) void {
+        vm.diagnostic = .{ .meter = vm.meter() };
+    }
+
     /// Some syntax diagnostics include text allocated by the parser. Keep
     /// the diagnostic valid after returning the failed compilation's arena.
     pub fn keepDiagnostic(vm: *Engine) Error!void {
         if (vm.diagnostic.exhausted) {
-            vm.syntax.reset(256 * 1024);
+            vm.resetSyntax();
             return vm.rangeError(vm.diagnostic.message);
         }
-        defer vm.syntax.reset(256 * 1024);
+        defer vm.resetSyntax();
         const msg = vm.diagnostic.message;
         vm.diagnostic_text.clearRetainingCapacity();
         vm.diagnostic_text.appendSlice(vm.a, msg) catch {
@@ -1121,7 +1190,7 @@ pub const Engine = struct {
     /// Move the successfully compiled source unit into the collector. Nested
     /// function bodies and their inline caches share the same arena.
     pub fn adopt(vm: *Engine, arena: *std.heap.ArenaAllocator, code: *bc.Code, parent: ?*bc.Program) Error!void {
-        defer vm.syntax.reset(256 * 1024);
+        defer vm.resetSyntax();
         const a = arena.allocator();
         const unit = try a.create(bc.Program);
         unit.* = .{ .arena = undefined, .parent = parent };
@@ -1148,7 +1217,7 @@ pub const Engine = struct {
     pub fn materialize(vm: *Engine, code: *bc.Code) error{OutOfMemory}!void {
         const unit = code.owner.?;
         defer unit.account(vm);
-        defer vm.syntax.reset(256 * 1024);
+        defer vm.resetSyntax();
         var diag: lex.Diagnostic = .{};
         var dialect = vm.options.dialect;
         dialect.lazy = true;
@@ -1157,6 +1226,8 @@ pub const Engine = struct {
             else => std.debug.panic("deferred function {s}: {s}", .{ code.name, diag.message }),
         };
         unit.attach(code);
+        // The syntax check of the entire program had this cost once already.
+        if (vm.metered()) vm.unpaid_work +|= 16 * code.source.len;
         vm.stats.functions_materialized += 1;
     }
 
@@ -1206,7 +1277,7 @@ pub const Engine = struct {
             try vm.filenames.putNoClobber(vm.storage.allocator(), path, {});
             break :blk path;
         };
-        vm.diagnostic = .{};
+        vm.freshDiagnostic();
         const code = compiler.compileIn(vm.syntax.allocator(), a, source, vm.filename, &vm.diagnostic, vm.options.strict, vm.options.dialect) catch |err| {
             try vm.keepDiagnostic();
             return err;
@@ -1247,7 +1318,7 @@ pub const Engine = struct {
 
     pub fn evalModule(vm: *Engine, src: Name, filename: Name) Error!V {
         if (vm.frame == null) {
-            vm.fuel = vm.options.fuel;
+            vm.renewFuel();
             vm.exception = V.undef;
             vm.last_result = V.undef;
             try vm.safepoint();
@@ -1268,7 +1339,7 @@ pub const Engine = struct {
 
     pub fn eval(vm: *Engine, src: Name, filename: Name) Error!V {
         if (vm.frame == null) {
-            vm.fuel = vm.options.fuel;
+            vm.renewFuel();
             vm.exception = V.undef;
             vm.last_result = V.undef;
             if (vm.heap.pressure()) try vm.safepoint();
@@ -1514,13 +1585,20 @@ pub const Engine = struct {
         if (vm.realm.profiler.recording) |rec| if (vm.frame != null) try rec.poll(vm);
         if (vm.due()) try vm.markAndSweep(null, 0, if (vm.gc_requested) vm.minor_requested else !vm.heap.pressure() and vm.heap.canCollectYoung());
         if (vm.scratch_used) {
-            _ = vm.scratch.reset(.{ .retain_with_limit = 64 * 1024 });
+            _ = vm.scratch.reset(.{ .retain_with_limit = if (vm.heap.budget) |b| b.retained(64 * 1024) else 64 * 1024 });
             vm.scratch_used = false;
         }
     }
 
     pub fn interrupted(vm: *const Engine) bool {
-        return if (vm.options.interrupt) |flag| flag.load(.acquire) else false;
+        if (vm.options.interrupt) |flag| if (flag.load(.acquire)) return true;
+        if (vm.options.parent_interrupt) |flag| if (flag.load(.acquire)) return true;
+        return false;
+    }
+
+    /// Long native operations need a variant that stops when this is set.
+    pub inline fn metered(vm: *const Engine) bool {
+        return vm.options.fuel != 0 or vm.options.interrupt != null;
     }
 
     // Skipping a known intrinsic getter or conversion also skips the
@@ -1540,11 +1618,95 @@ pub const Engine = struct {
         return vm.call_depth >= vm.options.max_call_depth or !vm.nativeRoom(1);
     }
 
-    pub fn tick(vm: *Engine) Error!void {
+    pub fn tick(vm: *Engine) error{ExecutionLimit}!void {
         if (vm.interrupted()) return error.ExecutionLimit;
         if (vm.options.fuel == 0) return;
-        if (vm.fuel == 0) return error.ExecutionLimit;
+        var units = vm.unpaid_work;
+        if (vm.heap.budget) |b| units +|= b.unpaid;
+        if (units >= limits.work_per_fuel) return vm.settle(1);
+        if (vm.fuel == 0) return vm.spend(1);
         vm.fuel -= 1;
+    }
+
+    fn settle(vm: *Engine, extra: u64) error{ExecutionLimit}!void {
+        var units = vm.unpaid_work;
+        if (vm.heap.budget) |b| {
+            units +|= b.unpaid;
+            b.unpaid = 0;
+        }
+        vm.unpaid_work = units % limits.work_per_fuel;
+        return vm.spend(units / limits.work_per_fuel +| extra);
+    }
+
+    fn spend(vm: *Engine, n: u64) error{ExecutionLimit}!void {
+        if (vm.fuel < n) if (vm.options.group) |g| {
+            if (g.fuel != null) vm.fuel += g.takeFuel(@max(n - vm.fuel, limits.Group.fuel_batch));
+        };
+        if (vm.fuel < n) {
+            vm.fuel = 0;
+            return error.ExecutionLimit;
+        }
+        vm.fuel -= n;
+    }
+
+    /// Charge a native operation for work in proportion to its input. Call
+    /// this at least every few milliseconds, before or after the work.
+    pub fn work(vm: *Engine, units: usize) error{ExecutionLimit}!void {
+        if (vm.interrupted()) return error.ExecutionLimit;
+        if (vm.options.fuel == 0) return;
+        vm.unpaid_work +|= units;
+        const storage = if (vm.heap.budget) |b| b.unpaid else 0;
+        if (vm.unpaid_work +| storage >= limits.work_per_fuel) return vm.settle(0);
+    }
+
+    fn chargeMeter(ptr: *anyopaque, units: usize) error{ExecutionLimit}!void {
+        const vm: *Engine = @ptrCast(@alignCast(ptr));
+        return vm.work(units);
+    }
+
+    /// Only valid while the engine stays at its present address.
+    pub fn meter(vm: *Engine) ?limits.Meter {
+        return if (vm.metered()) .{ .engine = vm, .charge = chargeMeter } else null;
+    }
+
+    /// Fuel left for this engine, including what its workers could use.
+    pub fn fuelLeft(vm: *const Engine) u64 {
+        const g = vm.options.group orelse return vm.fuel;
+        return vm.fuel +| if (g.fuel) |left| left.load(.monotonic) else 0;
+    }
+
+    /// A top-level eval gets a new allowance, unless workers share it.
+    pub fn renewFuel(vm: *Engine) void {
+        if (vm.options.group == null) {
+            vm.fuel = vm.options.fuel;
+        } else if (vm.own_group) |g| {
+            // Workers may be spending the rest at this moment.
+            vm.fuel = 0;
+            if (g.fuel) |*left| left.store(vm.options.fuel, .monotonic);
+        }
+    }
+
+    /// Workers spend what is left of this engine's allowance. Called when
+    /// the first one starts.
+    pub fn shareLimits(vm: *Engine) Error!?*limits.Group {
+        const o = &vm.options;
+        if (o.group != null or (o.fuel == 0 and vm.heap.budget == null and o.max_workers == 0)) return o.group;
+        const g = try vm.a.create(limits.Group);
+        g.* = .{
+            .fuel = if (o.fuel == 0) null else .init(vm.fuel),
+            .memory = if (vm.heap.budget == null) null else .init(0),
+            .workers = if (o.max_workers == 0) null else .init(o.max_workers),
+            .total_fuel = o.fuel,
+            .total_memory = o.max_heap_bytes,
+        };
+        vm.fuel = 0;
+        if (vm.heap.budget) |b| {
+            b.join(g);
+            b.schedule();
+        }
+        vm.own_group = g;
+        o.group = g;
+        return g;
     }
 
     pub fn errorStack(vm: *Engine) V {

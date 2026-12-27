@@ -46,7 +46,8 @@ const usage =
     \\  --gc-stats            Report minor and major collection times to stderr
     \\  --gc-interval=N       Request collection every N heap allocations (0 is adaptive)
     \\  --max-heap-bytes=N    Limit live heap storage in bytes (0 is unlimited)
-    \\  --fuel=N              Limit calls and loop backedges (0 is unlimited)
+    \\  --fuel=N              Limit calls, loop backedges and native work (0 is unlimited)
+    \\  --max-workers=N       Limit workers started in total (0 is unlimited)
     \\  --snapshot-in=FILE    Restore a saved realm before running scripts
     \\  --snapshot-out=FILE   Save an idle realm after running scripts
     \\  --snapshot-key-file=FILE  Use a separate 32-byte key for snapshots
@@ -217,6 +218,8 @@ pub fn main(init: std.process.Init) !u8 {
             snapshot_out = arg["--snapshot-out=".len..];
         } else if (std.mem.startsWith(u8, arg, "--snapshot-key-file=")) {
             snapshot_key = arg["--snapshot-key-file=".len..];
+        } else if (std.mem.startsWith(u8, arg, "--max-workers=")) {
+            options.max_workers = std.fmt.parseInt(u32, arg["--max-workers=".len..], 10) catch return invalid(arg);
         } else if (std.mem.startsWith(u8, arg, "--fuel=")) {
             options.fuel = std.fmt.parseInt(u64, arg[7..], 10) catch return invalid(arg);
         } else if (eq(arg, "--profile")) {
@@ -500,7 +503,7 @@ fn repl(vm: *bubali.Engine, shell: *bubali.Shell, out: *Io.Writer, tty: bool, ru
             }
             vm.last_result = bubali.Value.undef;
             vm.exception = bubali.Value.undef;
-            vm.fuel = vm.options.fuel;
+            vm.renewFuel();
             if (eq(trimmed, ".gc")) {
                 try vm.collect();
                 continue;

@@ -2,7 +2,8 @@ const std = @import("std");
 const unicode = @import("unicode.zig");
 const text = @import("text.zig");
 const Allocator = std.mem.Allocator;
-pub const Error = error{ SyntaxError, OutOfMemory };
+const Meter = @import("limits.zig").Meter;
+pub const Error = error{ SyntaxError, OutOfMemory, ExecutionLimit };
 /// Non-standard shell behavior must be explicitly requested by a host.
 pub const Dialect = struct {
     d8: bool = false,
@@ -27,14 +28,16 @@ pub const Diagnostic = struct {
     source_url: []const u8 = "",
 
     exhausted: bool = false,
+    /// Charged by the lexer and the compiler. Not part of the message.
+    meter: ?Meter = null,
 
     pub fn exhaustedStack(self: *Diagnostic, loc: Loc) Error {
-        self.* = .{ .loc = loc, .message = "Maximum call stack size exceeded", .exhausted = true };
+        self.* = .{ .loc = loc, .message = "Maximum call stack size exceeded", .exhausted = true, .meter = self.meter };
         return error.SyntaxError;
     }
 
     pub fn fail(self: *Diagnostic, loc: Loc, message: []const u8) Error {
-        self.* = .{ .loc = loc, .message = message };
+        self.* = .{ .loc = loc, .message = message, .meter = self.meter };
         return error.SyntaxError;
     }
 };
@@ -64,6 +67,7 @@ pub const Lexer = struct {
     line: u32 = 1,
     line_start: usize = 0,
     module: bool = false,
+    unpaid: usize = 0,
 
     fn here(self: *const Lexer) Loc {
         return .{ .line = self.line, .column = @intCast(1 + self.i - self.line_start), .offset = @intCast(self.i) };
@@ -346,6 +350,20 @@ pub const Lexer = struct {
     }
 
     pub fn next(self: *Lexer) Error!Token {
+        const start = self.i;
+        const token = try self.scan();
+        if (self.diag.meter) |m| {
+            // Tokens also stand for the syntax tree built from them.
+            self.unpaid += 32 + (self.i - start);
+            if (self.unpaid >= 4096) {
+                try m.work(self.unpaid);
+                self.unpaid = 0;
+            }
+        }
+        return token;
+    }
+
+    fn scan(self: *Lexer) Error!Token {
         const line = self.line;
         try self.skip();
         var t: Token = .{ .tag = .eof, .value = "", .loc = self.here(), .start = self.i, .end = self.i, .newline = self.line != line };

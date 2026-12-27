@@ -20,6 +20,23 @@ To exercise the AArch64 backend on an x86-64 Linux host, put the user-mode emula
 zig build test -j1 -Dtarget=aarch64-linux -fqemu --summary all
 ```
 
+The [CI workflow](../.github/workflows/tests.yml) runs the engine tests in debug and safe builds, the differential checks, the sandbox tests and a short fuzzing run on native x86-64 and ARM64 machines. It starts on pushes to `main`, on pull requests and by hand. A nightly run fuzzes for longer.
+
+## Sandbox
+
+```sh
+zig build test-sandbox
+```
+
+This runs scripts against each limit and permission. A second runner with the same isolation then makes forbidden system calls directly, as a compromised process would. It also runs every program in `tests/` inside the sandbox. It needs a Linux kernel with seccomp and Landlock, so it cannot run under QEMU user-mode emulation.
+
+```sh
+zig build fuzz-sandbox -- --seconds=600 --jobs=8
+zig build fuzz-sandbox -- --kind=compare --seed=42
+```
+
+The [fuzzer](../tools/sandbox_fuzz.zig) runs random scripts inside the sandbox. `api` calls built-ins with awkward values, `mutate` changes programs from `tests/`, and `compare` generates programs and checks that the JIT and the interpreter agree. A quarter of the runs collect garbage constantly. Crashes, forbidden system calls, broken messages and different results are findings. Each one is saved in `fuzz-findings/` and names its seed. Memory, time and output limits are expected outcomes.
+
 ## Test262
 
 The [runner](../tools/test262.zig) loads an external checkout and the harness bundled with it. Each variant uses a new engine. It reads metadata to select strict, default, raw and module tests. It checks parse and early errors at compilation, resolution errors at module linking and runtime errors by exception constructor. Async tests require a completion marker. The runner supplies `$262` host hooks, including multiple realms and [native agents](../tools/agents.zig).

@@ -228,9 +228,10 @@ fn testBranch(code: *const bc.Code, joins: []const bool, pc: usize) ?bc.Inst {
 const Workspace = struct {
     const Arena = std.heap.ArenaAllocator;
     const Phase = enum { emission, analysis };
-    const limit = 512 * 1024;
+    const retained_bytes = 512 * 1024;
     arena: Arena,
     slot: ?*Arena.State = null,
+    limit: usize = retained_bytes,
 
     fn borrow(a: Allocator, engine: ?*@import("vm.zig").Engine, phase: Phase) Workspace {
         const vm = engine orelse return .{ .arena = .init(a) };
@@ -238,14 +239,14 @@ const Workspace = struct {
             .emission => &vm.emission_scratch,
             .analysis => &vm.inline_scratch,
         };
-        const result = Workspace{ .arena = slot.promote(vm.a), .slot = slot };
+        const result = Workspace{ .arena = slot.promote(vm.heap.workingAllocator()), .slot = slot, .limit = if (vm.heap.budget) |b| b.retained(retained_bytes) else retained_bytes };
         slot.* = .init;
         return result;
     }
 
     fn release(ws: *Workspace) void {
         const slot = ws.slot orelse return ws.arena.deinit();
-        if (!ws.arena.reset(.{ .retain_with_limit = limit })) return ws.arena.deinit();
+        if (!ws.arena.reset(.{ .retain_with_limit = ws.limit })) return ws.arena.deinit();
         // A nested compilation may have left its own empty workspace.
         slot.promote(ws.arena.child_allocator).deinit();
         slot.* = ws.arena.state;
@@ -1185,7 +1186,7 @@ test "JIT emission scratch has single ownership and releases oversized temporary
     {
         var outer = Workspace.borrow(a, &vm, .emission);
         defer outer.release();
-        const region = try outer.arena.allocator().alloc(u8, Workspace.limit + 8192);
+        const region = try outer.arena.allocator().alloc(u8, Workspace.retained_bytes + 8192);
         @memset(region, 17);
         {
             var nested = Workspace.borrow(a, &vm, .emission);
@@ -1195,7 +1196,7 @@ test "JIT emission scratch has single ownership and releases oversized temporary
         for (region) |byte| try std.testing.expectEqual(17, byte);
     }
     const capacity = vm.emission_scratch.promote(a).queryCapacity();
-    try std.testing.expect(capacity != 0 and capacity <= Workspace.limit);
+    try std.testing.expect(capacity != 0 and capacity <= Workspace.retained_bytes);
     try std.testing.expectEqual(0, vm.inline_scratch.promote(a).queryCapacity());
     var next = Workspace.borrow(a, &vm, .emission);
     defer next.release();

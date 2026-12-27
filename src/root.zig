@@ -10,6 +10,10 @@ pub const Shell = @import("shell.zig").Shell;
 pub const SharedBuffer = @import("shared.zig").Block;
 pub const Realm = vm.Realm;
 pub const Options = vm.Options;
+pub const Permissions = @import("limits.zig").Permissions;
+/// Run untrusted scripts in a separate process. See SECURITY.md.
+pub const sandbox = @import("sandbox.zig");
+pub const fromUtf8 = @import("text.zig").fromUtf8;
 pub const systemLocale = @import("locale.zig").systemLocale;
 pub const Stats = vm.Stats;
 pub const Error = vm.Error;
@@ -41,6 +45,11 @@ test {
     _ = @import("pattern_first.zig");
     _ = @import("heap.zig");
     _ = @import("heap_budget_test.zig");
+    _ = @import("limits.zig");
+    _ = @import("limits_test.zig");
+    _ = @import("sandbox.zig");
+    _ = @import("bigint.zig");
+    _ = @import("metered_search.zig");
     _ = @import("heap_policy_test.zig");
     _ = @import("lazy_test.zig");
     _ = @import("record_test.zig");
@@ -2781,7 +2790,11 @@ test "deep calls preserve GC roots and restore the call stack after errors" {
 test "deep calls charge fuel without retaining suspended parents" {
     var engine = try Engine.init(std.testing.allocator, .{ .fuel = 156 + 2 * managed_extra });
     defer engine.deinit();
-    try std.testing.expectError(error.ExecutionLimit, engine.eval("function f(n){let y=f(n+1);return y+n} f(1)", "deep-fuel.js"));
+    // Compilation has a cost too. Measure only the calls here.
+    const code = try engine.compile("function f(n){let y=f(n+1);return y+n} f(1)", "deep-fuel.js");
+    defer engine.releaseCode(code);
+    engine.renewFuel();
+    try std.testing.expectError(error.ExecutionLimit, engine.run(code));
     try std.testing.expect(engine.stats.heap_calls > 20);
     try std.testing.expect(engine.frame == null);
     try std.testing.expectEqual(0, engine.managed_depth);

@@ -120,6 +120,7 @@ pub fn isView(value: V) bool {
 }
 
 pub fn sharedObject(vm: *VM, block: *@import("shared.zig").Block) Error!V {
+    if (!vm.options.permissions.shared_memory) return vm.typeError("Shared memory denied by the host");
     return vm.object(.shared_buffer, .{ .buffer = .{
         .bytes = block.bytes,
         .shared = true,
@@ -133,6 +134,8 @@ pub fn alloc(vm: *VM, size: usize, maximum: ?usize, shared: bool) Error!V {
     if (size > limit or (maximum != null and (size > maximum.? or maximum.? > limit))) return vm.rangeError("Invalid array buffer length");
     if (shared) {
         try vm.heap.checkGrowth(maximum orelse size);
+        // Mapping, clearing and releasing pages.
+        try vm.work(4096 + (maximum orelse size) / 2);
         const block = try @import("shared.zig").Block.create(vm.a, size, maximum);
         errdefer block.release();
         return sharedObject(vm, block);
