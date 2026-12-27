@@ -1,0 +1,93 @@
+--- a/src/jit_inline_lower.zig
++++ b/src/jit_inline_lower.zig
+@@ -807,4 +807,9 @@
+     const slot_bases = if (as.hooks.tier_controls) [2]?*const ir.Field{ null, null } else g.slot_bases;
+     var direct_slot: ?usize = null;
++    // Test build only. Index operations that actually emit a failure
++    // edge to a reconstruction point, separately within each graph.
++    const probe = if (as.hooks.engine) |vm| vm.options.probe_exit else null;
++    var eligible: usize = 0;
++    var directed: ?struct { gate: u32, failure: usize, depth: usize } = null;
+     var forwarded: ?usize = null;
+     for (steps, 0..) |s, step_index| {
+@@ -888,4 +893,10 @@
+         const start = misses.items.len;
+         const failures = if (s.alternate) |next| &next.misses else if (s.before == null) &entry else &misses;
++        // A selected operation may turn out to need no checks. Direct
++        // the extra jump to the next instruction unless the operation
++        // actually emits a miss with an existing recovery recipe.
++        const candidate = s.before != null and s.alternate == null;
++        const gate = if (candidate and probe == eligible) try as.decisionJump() else null;
++        if (gate) |at| as.resolveCall(at);
+         const next_target = step_index > 0 and steps[step_index - 1].op == .alternate;
+         if (s.op == .target and method.verified_sibling == step_index) {
+@@ -1221,4 +1232,14 @@
+             else => {},
+         };
++        if (candidate and misses.items.len > start) {
++            if (gate) |at| {
++                var depth: usize = 0;
++                var state = s.before;
++                while (state) |current| : (state = current.parent) depth += 1;
++                std.debug.assert(depth >= 1 and depth <= recovery.max_depth);
++                directed = .{ .gate = at, .failure = start, .depth = depth };
++            }
++            eligible += 1;
++        }
+         const receiver = if (s.op == .receiver_test) s.branch else null;
+         if (misses.items.len > start or receiver != null) {
+@@ -1241,4 +1262,15 @@
+     try success.append(as.allocator, try as.decisionJump());
+
++    // Count only executions through the test edge. Share the original
++    // miss handler, spill layout, frame recipes and resume sequence.
++    if (as.hooks.engine) |vm| vm.stats.probe_max = @max(vm.stats.probe_max, eligible);
++    var relay: ?u32 = null;
++    if (directed) |item| {
++        if (as.hooks.engine) |vm| vm.stats.probe_sites += 1;
++        as.resolveCall(item.gate);
++        try as.ssaCount(@intCast(@offsetOf(@import("vm.zig").Stats, "probe_depth") + (item.depth - 1) * @sizeOf(u64)));
++        relay = try as.decisionJump();
++    }
++
+     for (masks.items) |edge| {
+         const s = steps[edge.step];
+@@ -1261,4 +1293,7 @@
+                 try as.ssaCheckPrimitive(slow.target.?);
+             }
++            if (directed) |item| if (item.failure >= start and item.failure < exit.end) {
++                as.resolveCall(relay.?);
++            };
+             for (misses.items[start..exit.end]) |at| as.resolveCall(at);
+             start = exit.end;
+--- a/src/main.zig
++++ b/src/main.zig
+@@ -213,4 +213,5 @@
+     } else if (module) return invalid("--module");
+     options.inline_counters = stats or options.profile or options.trace_jit;
++    if (init.environ_map.get("BUBALI_EXIT_ORDINAL")) |ordinal| options.probe_exit = try std.fmt.parseInt(usize, ordinal, 10);
+     var vm = bubali.Engine.init(std.heap.smp_allocator, options) catch |err| {
+         std.debug.print("bubali: {t}\n", .{err});
+@@ -233,4 +234,6 @@
+             s.property_hits,         s.element_hits,           s.inline_sites,       s.inline_hits,
+         });
++        std.debug.print(" probe_max={d} probe_sites={d}", .{ s.probe_max, s.probe_sites });
++        for (s.probe_depth, 1..) |exits, depth| std.debug.print(" probe_depth_{d}={d}", .{ depth, exits });
+         std.debug.print(" inline_bailouts={d} reconstructed_frames={d}", .{ s.inline_bailouts, s.reconstructed_frames });
+         std.debug.print(" ssa_retrains={d} ssa_disabled={d} ssa_osr={d} ssa_array_calls={d} ssa_spare_pushes={d} ssa_constructors={d} ssa_literals={d} ssa_enumerations={d} ssa_transitions={d}", .{ s.ssa_retrains, s.ssa_disabled, s.ssa_osr, s.ssa_array_calls, s.ssa_spare_pushes, s.ssa_constructors, s.ssa_literals, s.ssa_enumerations, s.ssa_transitions });
+--- a/src/vm.zig
++++ b/src/vm.zig
+@@ -20,4 +20,5 @@
+
+ pub const Options = struct {
++    probe_exit: ?usize = null,
+     dialect: lex.Dialect = .{},
+     gc_interval: usize = 0,
+@@ -127,4 +128,7 @@
+     loop_transfers: u64 = 0,
+     deoptimizations: u64 = 0,
++    probe_max: usize = 0,
++    probe_sites: usize = 0,
++    probe_depth: [@import("jit_resume.zig").max_depth]u64 = @splat(0),
+     inline_bailouts: u64 = 0,
+     reconstructed_frames: u64 = 0,

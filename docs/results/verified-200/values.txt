@@ -1,0 +1,12 @@
+[hot200-values-zig]
+mjsunit-values 23/23 passed, 0 failed
+
+[hot200arm-values-zig]
+mjsunit-values 23/23 passed, 0 failed
+
+[hot200-values-rust]
+mjsunit-values 23/23 passed, 0 failed
+
+[hot200-values-d8]
+mjsunit-values 23/23 passed, 0 failed
+

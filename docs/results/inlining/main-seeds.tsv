@@ -1,0 +1,483 @@
+workload	metric	consistent_leader	narrowest_runner_up_over_leader	leader_1	leader_2	leader_3
+libraries/acorn	ns/op	v8	14.137931	v8	v8	v8
+libraries/acorn	RSS_KiB	zig-previous	1.055726	zig-previous	zig-previous	zig-previous
+libraries/babel	ns/op	v8	9.829533	v8	v8	v8
+libraries/babel	RSS_KiB	zig	1.009043	zig	zig	zig
+libraries/handlebars	ns/op	v8	5.819608	v8	v8	v8
+libraries/handlebars	RSS_KiB	zig-previous	1.036314	zig-previous	zig-previous	zig-previous
+libraries/lodash	ns/op	v8	4.650060	v8	v8	v8
+libraries/lodash	RSS_KiB	zig-previous	1.018318	zig-previous	zig-previous	zig-previous
+libraries/marked	ns/op	v8	7.077675	v8	v8	v8
+libraries/marked	RSS_KiB	zig-previous	1.036761	zig-previous	zig-previous	zig-previous
+libraries/mustache	ns/op	v8	8.063611	v8	v8	v8
+libraries/mustache	RSS_KiB	zig-previous	1.034820	zig-previous	zig-previous	zig-previous
+libraries/pako	ns/op	v8	3.935268	v8	v8	v8
+libraries/pako	RSS_KiB	zig-previous	1.074548	zig-previous	zig-previous	zig-previous
+libraries/prettier	ns/op	v8	10.266988	v8	v8	v8
+libraries/prettier	RSS_KiB	zig	1.122681	zig	zig	zig
+libraries/react	ns/op	v8	15.112463	v8	v8	v8
+libraries/react	RSS_KiB	zig	1.158446	zig	zig	zig
+libraries/typescript	ns/op	v8	7.892141	v8	v8	v8
+libraries/typescript	RSS_KiB	zig	1.109736	zig	zig	zig
+load/acorn	ns/op	v8	1.732310	v8	v8	v8
+load/acorn	RSS_KiB	zig-previous	1.075415	zig-previous	zig-previous	zig-previous
+load/babel	ns/op	v8	2.273996	v8	v8	v8
+load/babel	RSS_KiB	v8	3.117604	v8	v8	v8
+load/handlebars	ns/op	v8	1.194034	v8	v8	v8
+load/handlebars	RSS_KiB	zig-previous	1.037525	zig-previous	zig-previous	zig-previous
+load/lodash	ns/op	zig	1.001274	zig	zig	zig
+load/lodash	RSS_KiB	zig-previous	1.018598	zig-previous	zig-previous	zig-previous
+load/marked	ns/op	zig	1.026848	zig	zig	zig
+load/marked	RSS_KiB	zig-previous	1.029824	zig-previous	zig-previous	zig-previous
+load/mustache	ns/op	zig	1.016997	zig	zig	zig
+load/mustache	RSS_KiB	zig-previous	1.035299	zig-previous	zig-previous	zig-previous
+load/pako	ns/op	zig	1.286875	zig	zig	zig
+load/pako	RSS_KiB	zig-previous	1.020715	zig-previous	zig-previous	zig-previous
+load/prettier	ns/op	v8	1.953578	v8	v8	v8
+load/prettier	RSS_KiB	v8	2.051055	v8	v8	v8
+load/react	ns/op	zig	1.105020	zig	zig	zig
+load/react	RSS_KiB	zig	1.178823	zig	zig	zig
+load/typescript	ns/op	v8	2.200030	v8	v8	v8
+load/typescript	RSS_KiB	v8	2.276465	v8	v8	v8
+octane/deltablue	ns/op	v8	7.367884	v8	v8	v8
+octane/deltablue	RSS_KiB	zig-previous	1.262595	zig-previous	zig-previous	zig-previous
+octane/navier-stokes	ns/op	v8	1.675230	v8	v8	v8
+octane/navier-stokes	RSS_KiB	zig-previous	1.053375	zig-previous	zig-previous	zig-previous
+octane/raytrace	ns/op	v8	6.402449	v8	v8	v8
+octane/raytrace	RSS_KiB	zig-previous	1.065721	zig-previous	zig-previous	zig-previous
+octane/richards	ns/op	v8	1.403830	v8	v8	v8
+octane/richards	RSS_KiB	zig-previous	1.083739	zig-previous	zig-previous	zig-previous
+octane/splay	ns/op	v8	4.250819	v8	v8	v8
+octane/splay	RSS_KiB	zig-previous	1.005082	zig-previous	zig-previous	zig-previous
+rust/bigint	ns/op	varies	1.014766	zig	zig-previous	zig
+rust/bigint	RSS_KiB	zig-previous	1.037641	zig-previous	zig-previous	zig-previous
+rust/bitwise	ns/op	varies	1.004211	v8	zig-previous	v8
+rust/bitwise	RSS_KiB	zig-previous	1.062756	zig-previous	zig-previous	zig-previous
+rust/branches	ns/op	v8	1.344556	v8	v8	v8
+rust/branches	RSS_KiB	zig-previous	1.062756	zig-previous	zig-previous	zig-previous
+rust/callbacks	ns/op	varies	1.000518	zig-previous	zig-previous	zig
+rust/callbacks	RSS_KiB	zig-previous	1.017558	zig-previous	zig-previous	zig-previous
+rust/denseArray	ns/op	zig	1.038163	zig	zig	zig
+rust/denseArray	RSS_KiB	zig-previous	1.007668	zig-previous	zig-previous	zig-previous
+rust/json	ns/op	zig-previous	1.005709	zig-previous	zig-previous	zig-previous
+rust/json	RSS_KiB	zig-previous	1.036188	zig-previous	zig-previous	zig-previous
+rust/maps	ns/op	zig	1.069866	zig	zig	zig
+rust/maps	RSS_KiB	zig-previous	1.010314	zig-previous	zig-previous	zig-previous
+rust/objects	ns/op	zig	1.002013	zig	zig	zig
+rust/objects	RSS_KiB	zig-previous	1.036900	zig-previous	zig-previous	zig-previous
+rust/recursion	ns/op	zig	1.271994	zig	zig	zig
+rust/recursion	RSS_KiB	zig-previous	1.040053	zig-previous	zig-previous	zig-previous
+rust/regexp	ns/op	zig-previous	1.003040	zig-previous	zig-previous	zig-previous
+rust/regexp	RSS_KiB	zig-previous	1.034208	zig-previous	zig-previous	zig-previous
+rust/strings	ns/op	v8	2.017890	v8	v8	v8
+rust/strings	RSS_KiB	zig-previous	1.029208	zig-previous	zig-previous	zig-previous
+rust/sumSquares	ns/op	zig	1.785442	zig	zig	zig
+rust/sumSquares	RSS_KiB	zig-previous	1.062756	zig-previous	zig-previous	zig-previous
+rust/typedArray	ns/op	zig	1.054627	zig	zig	zig
+rust/typedArray	RSS_KiB	zig-previous	1.024198	zig-previous	zig-previous	zig-previous
+startup/print	ns/op	varies	1.005679	zig-previous	zig	zig
+startup/print	RSS_KiB	zig-previous	1.054307	zig-previous	zig-previous	zig-previous
+wasm/integer	ns/op	v8	1.016760	v8	v8	v8
+wasm/integer	RSS_KiB	zig-previous	1.060000	zig-previous	zig-previous	zig-previous
+wasm/interop	ns/op	varies	1.004368	zig-previous	zig	zig
+wasm/interop	RSS_KiB	zig-previous	1.028461	zig-previous	zig-previous	zig-previous
+wasm/oscillator	ns/op	varies	1.000332	zig-previous	v8	v8
+wasm/oscillator	RSS_KiB	zig-previous	1.049159	zig-previous	zig-previous	zig-previous
+wasm/recursion	ns/op	v8	1.891143	v8	v8	v8
+wasm/recursion	RSS_KiB	zig-previous	1.049159	zig-previous	zig-previous	zig-previous
+wasm/simd	ns/op	varies	1.001576	zig	zig-previous	zig-previous
+wasm/simd	RSS_KiB	zig-previous	1.060000	zig-previous	zig-previous	zig-previous
+wasm/stencil	ns/op	v8	1.354944	v8	v8	v8
+wasm/stencil	RSS_KiB	zig-previous	1.047205	zig-previous	zig-previous	zig-previous
+zig/allocation	ns/op	zig	1.520805	zig	zig	zig
+zig/allocation	RSS_KiB	zig-previous	1.055283	zig-previous	zig-previous	zig-previous
+zig/bitwise	ns/op	varies	1.001209	zig	zig-previous	zig
+zig/bitwise	RSS_KiB	zig-previous	1.055931	zig-previous	zig-previous	zig-previous
+zig/branch	ns/op	varies	1.000480	zig	zig-previous	zig
+zig/branch	RSS_KiB	zig-previous	1.055931	zig-previous	zig-previous	zig-previous
+zig/calls	ns/op	zig	1.379419	zig	zig	zig
+zig/calls	RSS_KiB	zig-previous	1.055931	zig-previous	zig-previous	zig-previous
+zig/dense-read	ns/op	zig	1.002668	zig	zig	zig
+zig/dense-read	RSS_KiB	zig-previous	1.055931	zig-previous	zig-previous	zig-previous
+zig/f64-dot	ns/op	v8	1.007805	v8	v8	v8
+zig/f64-dot	RSS_KiB	zig-previous	1.055931	zig-previous	zig-previous	zig-previous
+zig/i32-write	ns/op	zig	1.005180	zig	zig	zig
+zig/i32-write	RSS_KiB	zig-previous	1.055931	zig-previous	zig-previous	zig-previous
+zig/json	ns/op	zig	1.019412	zig	zig	zig
+zig/json	RSS_KiB	zig-previous	1.059766	zig-previous	zig-previous	zig-previous
+zig/map	ns/op	varies	1.008463	zig	zig-previous	zig
+zig/map	RSS_KiB	varies	1.008757	zig	zig-previous	zig-previous
+zig/map-mixed	ns/op	varies	1.007865	zig	zig-previous	zig
+zig/map-mixed	RSS_KiB	zig-previous	1.016771	zig-previous	zig-previous	zig-previous
+zig/properties	ns/op	zig	1.501354	zig	zig	zig
+zig/properties	RSS_KiB	zig-previous	1.055931	zig-previous	zig-previous	zig-previous
+zig/recursive	ns/op	zig	5.115973	zig	zig	zig
+zig/recursive	RSS_KiB	zig-previous	1.056581	zig-previous	zig-previous	zig-previous
+zig/regexp	ns/op	varies	1.012540	zig	zig-previous	zig
+zig/regexp	RSS_KiB	zig-previous	1.042276	zig-previous	zig-previous	zig-previous
+zig/string	ns/op	zig	1.430030	zig	zig	zig
+zig/string	RSS_KiB	zig-previous	1.055931	zig-previous	zig-previous	zig-previous
+zig/sum	ns/op	zig	3.056135	zig	zig	zig
+zig/sum	RSS_KiB	zig-previous	1.055931	zig-previous	zig-previous	zig-previous
+
+workload	metric	A	B	runs_A	runs_tied	runs_B	trials_A	trials_tied	trials_B	A_over_B_1	A_over_B_2	A_over_B_3
+libraries/acorn	ns/op	zig	v8	0	0	3	0	0	33	14.137931	14.494493	14.734311
+libraries/acorn	ns/op	zig	zig-previous	3	0	0	33	0	0	0.881901	0.912246	0.915097
+libraries/acorn	ns/op	v8	zig-previous	3	0	0	33	0	0	0.062378	0.062937	0.062107
+libraries/acorn	RSS_KiB	zig	v8	3	0	0	33	0	0	0.348062	0.345770	0.346070
+libraries/acorn	RSS_KiB	zig	zig-previous	0	0	3	0	0	33	1.055726	1.057240	1.057639
+libraries/acorn	RSS_KiB	v8	zig-previous	0	0	3	0	0	33	3.033158	3.057639	3.056143
+libraries/babel	ns/op	zig	v8	0	0	3	0	0	33	9.834311	10.159481	9.829533
+libraries/babel	ns/op	zig	zig-previous	3	0	0	32	0	1	0.961727	0.899223	0.942601
+libraries/babel	ns/op	v8	zig-previous	3	0	0	33	0	0	0.097793	0.088511	0.095895
+libraries/babel	RSS_KiB	zig	v8	3	0	0	26	0	7	0.939047	0.963235	0.931044
+libraries/babel	RSS_KiB	zig	zig-previous	3	0	0	33	0	0	0.991038	0.990954	0.991001
+libraries/babel	RSS_KiB	v8	zig-previous	0	0	3	7	0	26	1.055366	1.028777	1.064398
+libraries/handlebars	ns/op	zig	v8	0	0	3	0	0	33	5.819608	6.151631	5.899306
+libraries/handlebars	ns/op	zig	zig-previous	3	0	0	33	0	0	0.770574	0.782995	0.773719
+libraries/handlebars	ns/op	v8	zig-previous	3	0	0	33	0	0	0.132410	0.127283	0.131154
+libraries/handlebars	RSS_KiB	zig	v8	3	0	0	33	0	0	0.333629	0.330303	0.331744
+libraries/handlebars	RSS_KiB	zig	zig-previous	0	0	3	0	0	33	1.036314	1.052834	1.053104
+libraries/handlebars	RSS_KiB	v8	zig-previous	0	0	3	0	0	33	3.106186	3.187484	3.174448
+libraries/lodash	ns/op	zig	v8	0	0	3	0	0	33	4.662826	4.660389	4.650060
+libraries/lodash	ns/op	zig	zig-previous	3	0	0	33	0	0	0.735820	0.660976	0.735190
+libraries/lodash	ns/op	v8	zig-previous	3	0	0	33	0	0	0.157806	0.141828	0.158103
+libraries/lodash	RSS_KiB	zig	v8	3	0	0	33	0	0	0.390174	0.386598	0.386911
+libraries/lodash	RSS_KiB	zig	zig-previous	0	0	3	0	0	33	1.018318	1.021842	1.021842
+libraries/lodash	RSS_KiB	v8	zig-previous	0	0	3	0	0	33	2.609911	2.643162	2.641026
+libraries/marked	ns/op	zig	v8	0	0	3	0	0	33	7.188124	8.021256	7.077675
+libraries/marked	ns/op	zig	zig-previous	3	0	0	30	0	3	0.913248	0.980376	0.912515
+libraries/marked	ns/op	v8	zig-previous	3	0	0	33	0	0	0.127050	0.122222	0.128929
+libraries/marked	RSS_KiB	zig	v8	3	0	0	33	0	0	0.280040	0.275795	0.276045
+libraries/marked	RSS_KiB	zig	zig-previous	0	0	3	0	0	33	1.036761	1.037045	1.036823
+libraries/marked	RSS_KiB	v8	zig-previous	0	0	3	0	0	33	3.702188	3.760204	3.755989
+libraries/mustache	ns/op	zig	v8	0	0	3	0	0	33	8.063611	8.233177	8.199992
+libraries/mustache	ns/op	zig	zig-previous	3	0	0	33	0	0	0.876861	0.864001	0.864197
+libraries/mustache	ns/op	v8	zig-previous	3	0	0	33	0	0	0.108743	0.104941	0.105390
+libraries/mustache	RSS_KiB	zig	v8	3	0	0	33	0	0	0.249795	0.248991	0.248810
+libraries/mustache	RSS_KiB	zig	zig-previous	0	0	3	0	0	33	1.034820	1.056214	1.055751
+libraries/mustache	RSS_KiB	v8	zig-previous	0	0	3	0	0	33	4.142675	4.241985	4.243196
+libraries/pako	ns/op	zig	v8	0	0	3	0	0	33	3.935268	3.979703	4.051106
+libraries/pako	ns/op	zig	zig-previous	3	0	0	33	0	0	0.766173	0.767505	0.805270
+libraries/pako	ns/op	v8	zig-previous	3	0	0	33	0	0	0.194694	0.192855	0.198778
+libraries/pako	RSS_KiB	zig	v8	3	0	0	33	0	0	0.343291	0.342672	0.343224
+libraries/pako	RSS_KiB	zig	zig-previous	0	0	3	0	0	33	1.074548	1.086177	1.082232
+libraries/pako	RSS_KiB	v8	zig-previous	0	0	3	0	0	33	3.130135	3.169729	3.153131
+libraries/prettier	ns/op	zig	v8	0	0	3	0	0	33	10.422239	10.266988	10.774286
+libraries/prettier	ns/op	zig	zig-previous	3	0	0	32	0	1	0.866533	0.866032	0.870737
+libraries/prettier	ns/op	v8	zig-previous	3	0	0	33	0	0	0.083143	0.084351	0.080816
+libraries/prettier	RSS_KiB	zig	v8	3	0	0	31	0	2	0.824900	0.828881	0.804563
+libraries/prettier	RSS_KiB	zig	zig-previous	3	0	0	33	0	0	0.889408	0.890725	0.890693
+libraries/prettier	RSS_KiB	v8	zig-previous	0	0	3	2	0	31	1.078201	1.074612	1.107052
+libraries/react	ns/op	zig	v8	0	0	3	0	0	33	15.530176	16.576139	15.112463
+libraries/react	ns/op	zig	zig-previous	3	0	0	33	0	0	0.648859	0.660730	0.660187
+libraries/react	ns/op	v8	zig-previous	3	0	0	33	0	0	0.041781	0.039860	0.043685
+libraries/react	RSS_KiB	zig	v8	3	0	0	33	0	0	0.220150	0.217976	0.219169
+libraries/react	RSS_KiB	zig	zig-previous	3	0	0	33	0	0	0.854541	0.862988	0.863225
+libraries/react	RSS_KiB	v8	zig-previous	0	0	3	0	0	33	3.881625	3.959087	3.938630
+libraries/typescript	ns/op	zig	v8	0	0	3	0	0	33	8.295438	7.892141	8.157384
+libraries/typescript	ns/op	zig	zig-previous	3	0	0	31	0	2	0.883199	0.901653	0.895325
+libraries/typescript	ns/op	v8	zig-previous	3	0	0	33	0	0	0.106468	0.114247	0.109756
+libraries/typescript	RSS_KiB	zig	v8	3	0	0	30	0	3	0.878370	0.901115	0.849660
+libraries/typescript	RSS_KiB	zig	zig-previous	3	0	0	33	0	0	0.687372	0.687584	0.687584
+libraries/typescript	RSS_KiB	v8	zig-previous	3	0	0	33	0	0	0.782554	0.763036	0.809245
+load/acorn	ns/op	zig	v8	0	0	3	0	0	33	1.773368	1.838272	1.732310
+load/acorn	ns/op	zig	zig-previous	3	0	0	31	0	2	0.939228	0.941381	0.939800
+load/acorn	ns/op	v8	zig-previous	3	0	0	33	0	0	0.529630	0.512101	0.542513
+load/acorn	RSS_KiB	zig	v8	3	0	0	33	0	0	0.600557	0.598618	0.598953
+load/acorn	RSS_KiB	zig	zig-previous	0	0	3	0	0	33	1.075415	1.076045	1.076045
+load/acorn	RSS_KiB	v8	zig-previous	0	0	3	0	0	33	1.790698	1.797549	1.796542
+load/babel	ns/op	zig	v8	0	0	3	0	0	33	2.332908	2.308917	2.273996
+load/babel	ns/op	zig	zig-previous	3	0	0	29	0	4	0.958698	0.948139	0.970669
+load/babel	ns/op	v8	zig-previous	3	0	0	33	0	0	0.410945	0.410642	0.426856
+load/babel	RSS_KiB	zig	v8	0	0	3	0	0	33	3.123017	3.143580	3.117604
+load/babel	RSS_KiB	zig	zig-previous	3	0	0	33	0	0	0.990590	0.990507	0.990507
+load/babel	RSS_KiB	v8	zig-previous	3	0	0	33	0	0	0.317190	0.315089	0.317714
+load/handlebars	ns/op	zig	v8	0	0	3	1	0	32	1.238216	1.249428	1.194034
+load/handlebars	ns/op	zig	zig-previous	3	0	0	33	0	0	0.909947	0.957209	0.883645
+load/handlebars	ns/op	v8	zig-previous	3	0	0	33	0	0	0.734886	0.766117	0.740050
+load/handlebars	RSS_KiB	zig	v8	3	0	0	33	0	0	0.537643	0.524012	0.529749
+load/handlebars	RSS_KiB	zig	zig-previous	0	0	3	0	0	33	1.037525	1.054286	1.054545
+load/handlebars	RSS_KiB	v8	zig-previous	0	0	3	0	0	33	1.929767	2.011948	1.990649
+load/lodash	ns/op	zig	v8	3	0	0	21	0	12	0.943074	0.998728	0.966486
+load/lodash	ns/op	zig	zig-previous	3	0	0	33	0	0	0.888453	0.879668	0.891989
+load/lodash	ns/op	v8	zig-previous	3	0	0	28	0	5	0.942082	0.880789	0.922920
+load/lodash	RSS_KiB	zig	v8	3	0	0	33	0	0	0.479838	0.475870	0.475070
+load/lodash	RSS_KiB	zig	zig-previous	0	0	3	0	0	33	1.018598	1.029876	1.029876
+load/lodash	RSS_KiB	v8	zig-previous	0	0	3	0	0	33	2.122794	2.164197	2.167841
+load/marked	ns/op	zig	v8	3	0	0	33	0	0	0.775257	0.771635	0.791253
+load/marked	ns/op	zig	zig-previous	3	0	0	29	0	4	0.927331	0.930656	0.973854
+load/marked	ns/op	v8	zig-previous	0	0	3	1	0	32	1.196159	1.206083	1.230775
+load/marked	RSS_KiB	zig	v8	3	0	0	33	0	0	0.509006	0.490148	0.501463
+load/marked	RSS_KiB	zig	zig-previous	0	0	3	0	0	33	1.029857	1.029824	1.029824
+load/marked	RSS_KiB	v8	zig-previous	0	0	3	0	0	33	2.023271	2.101046	2.053639
+load/mustache	ns/op	zig	v8	3	0	0	33	0	0	0.542501	0.548621	0.570925
+load/mustache	ns/op	zig	zig-previous	3	0	0	27	0	6	0.983287	0.981708	0.960455
+load/mustache	ns/op	v8	zig-previous	0	0	3	0	0	33	1.812509	1.789408	1.682279
+load/mustache	RSS_KiB	zig	v8	3	0	0	33	0	0	0.319304	0.314263	0.314721
+load/mustache	RSS_KiB	zig	zig-previous	0	0	3	0	0	33	1.035299	1.057016	1.057016
+load/mustache	RSS_KiB	v8	zig-previous	0	0	3	0	0	33	3.242359	3.363474	3.358575
+load/pako	ns/op	zig	v8	3	0	0	33	0	0	0.777076	0.767645	0.728986
+load/pako	ns/op	zig	zig-previous	3	0	0	33	0	0	0.461805	0.461300	0.433857
+load/pako	ns/op	v8	zig-previous	3	0	0	33	0	0	0.594285	0.600929	0.595152
+load/pako	RSS_KiB	zig	v8	3	0	0	33	0	0	0.374341	0.369650	0.368030
+load/pako	RSS_KiB	zig	zig-previous	0	0	3	0	0	33	1.020715	1.037050	1.037050
+load/pako	RSS_KiB	v8	zig-previous	0	0	3	0	0	33	2.726696	2.805489	2.817839
+load/prettier	ns/op	zig	v8	0	0	3	0	0	33	2.006725	1.993239	1.953578
+load/prettier	ns/op	zig	zig-previous	3	0	0	33	0	0	0.907535	0.859073	0.860869
+load/prettier	ns/op	v8	zig-previous	3	0	0	33	0	0	0.452247	0.430993	0.440663
+load/prettier	RSS_KiB	zig	v8	0	0	3	0	0	33	2.131867	2.133485	2.051055
+load/prettier	RSS_KiB	zig	zig-previous	3	0	0	33	0	0	0.889346	0.890663	0.890663
+load/prettier	RSS_KiB	v8	zig-previous	3	0	0	33	0	0	0.417168	0.417469	0.434246
+load/react	ns/op	zig	v8	3	0	0	31	0	2	0.881142	0.904961	0.890126
+load/react	ns/op	zig	zig-previous	3	0	0	32	0	1	0.783334	0.857402	0.771945
+load/react	ns/op	v8	zig-previous	3	0	0	31	0	2	0.888999	0.947447	0.867231
+load/react	RSS_KiB	zig	v8	3	0	0	33	0	0	0.450226	0.445770	0.445155
+load/react	RSS_KiB	zig	zig-previous	3	0	0	33	0	0	0.839662	0.848304	0.848304
+load/react	RSS_KiB	v8	zig-previous	0	0	3	0	0	33	1.864979	1.903010	1.905638
+load/typescript	ns/op	zig	v8	0	0	3	0	0	33	2.231318	2.287288	2.200030
+load/typescript	ns/op	zig	zig-previous	3	0	0	33	0	0	0.873306	0.907016	0.863914
+load/typescript	ns/op	v8	zig-previous	3	0	0	33	0	0	0.391386	0.396547	0.392683
+load/typescript	RSS_KiB	zig	v8	0	0	3	0	0	33	2.320699	2.276465	2.342034
+load/typescript	RSS_KiB	zig	zig-previous	3	0	0	33	0	0	0.687372	0.687584	0.687584
+load/typescript	RSS_KiB	v8	zig-previous	3	0	0	33	0	0	0.296192	0.302040	0.293584
+octane/deltablue	ns/op	zig	v8	0	0	3	0	0	33	7.367884	7.511974	7.492383
+octane/deltablue	ns/op	zig	zig-previous	3	0	0	33	0	0	0.320047	0.330502	0.314568
+octane/deltablue	ns/op	v8	zig-previous	3	0	0	33	0	0	0.043438	0.043997	0.041985
+octane/deltablue	RSS_KiB	zig	v8	3	0	0	33	0	0	0.231316	0.226885	0.226403
+octane/deltablue	RSS_KiB	zig	zig-previous	0	0	3	0	0	33	1.262595	1.288041	1.288641
+octane/deltablue	RSS_KiB	v8	zig-previous	0	0	3	0	0	33	5.458315	5.677059	5.691806
+octane/navier-stokes	ns/op	zig	v8	0	0	3	0	0	33	1.683613	1.675230	1.684359
+octane/navier-stokes	ns/op	zig	zig-previous	3	0	0	32	0	1	0.949811	0.973531	0.955580
+octane/navier-stokes	ns/op	v8	zig-previous	3	0	0	33	0	0	0.564150	0.581133	0.567326
+octane/navier-stokes	RSS_KiB	zig	v8	3	0	0	33	0	0	0.268496	0.261442	0.261324
+octane/navier-stokes	RSS_KiB	zig	zig-previous	0	0	3	0	0	33	1.053375	1.086449	1.086449
+octane/navier-stokes	RSS_KiB	v8	zig-previous	0	0	3	0	0	33	3.923247	4.155607	4.157477
+octane/raytrace	ns/op	zig	v8	0	0	3	0	0	33	6.647767	6.877986	6.402449
+octane/raytrace	ns/op	zig	zig-previous	3	0	0	33	0	0	0.223996	0.235147	0.220255
+octane/raytrace	ns/op	v8	zig-previous	3	0	0	33	0	0	0.033695	0.034188	0.034402
+octane/raytrace	RSS_KiB	zig	v8	3	0	0	33	0	0	0.414946	0.413948	0.411941
+octane/raytrace	RSS_KiB	zig	zig-previous	0	0	3	0	0	33	1.065721	1.082251	1.082251
+octane/raytrace	RSS_KiB	v8	zig-previous	0	0	3	0	0	33	2.568335	2.614464	2.627196
+octane/richards	ns/op	zig	v8	0	0	3	0	0	33	1.403830	1.411814	1.411545
+octane/richards	ns/op	zig	zig-previous	3	0	0	33	0	0	0.097335	0.098570	0.097761
+octane/richards	ns/op	v8	zig-previous	3	0	0	33	0	0	0.069335	0.069818	0.069258
+octane/richards	RSS_KiB	zig	v8	3	0	0	33	0	0	0.247715	0.242984	0.243103
+octane/richards	RSS_KiB	zig	zig-previous	0	0	3	0	0	33	1.083739	1.124146	1.124146
+octane/richards	RSS_KiB	v8	zig-previous	0	0	3	0	0	33	4.374932	4.626424	4.624146
+octane/splay	ns/op	zig	v8	0	0	3	0	0	33	4.602874	5.243540	4.250819
+octane/splay	ns/op	zig	zig-previous	3	0	0	33	0	0	0.880867	0.874289	0.857971
+octane/splay	ns/op	v8	zig-previous	3	0	0	33	0	0	0.191373	0.166736	0.201837
+octane/splay	RSS_KiB	zig	v8	3	0	0	33	0	0	0.893069	0.890363	0.892149
+octane/splay	RSS_KiB	zig	zig-previous	0	0	3	0	0	33	1.005082	1.005940	1.005940
+octane/splay	RSS_KiB	v8	zig-previous	0	0	3	0	0	33	1.125425	1.129809	1.127548
+rust/bigint	ns/op	zig	v8	3	0	0	33	0	0	0.415182	0.408868	0.407463
+rust/bigint	ns/op	zig	zig-previous	2	0	1	26	0	7	0.985449	1.037762	0.974556
+rust/bigint	ns/op	v8	zig-previous	0	0	3	0	0	33	2.373533	2.538131	2.391767
+rust/bigint	RSS_KiB	zig	v8	3	0	0	33	0	0	0.220152	0.211324	0.211127
+rust/bigint	RSS_KiB	zig	zig-previous	0	0	3	0	0	33	1.037641	1.060000	1.060000
+rust/bigint	RSS_KiB	v8	zig-previous	0	0	3	0	0	33	4.713300	5.016000	5.020667
+rust/bitwise	ns/op	zig	v8	0	0	3	6	0	27	1.004211	1.003466	1.005446
+rust/bitwise	ns/op	zig	zig-previous	1	0	2	20	0	13	0.999820	1.011930	1.000896
+rust/bitwise	ns/op	v8	zig-previous	2	0	1	26	0	7	0.995627	1.008435	0.995475
+rust/bitwise	RSS_KiB	zig	v8	3	0	0	33	0	0	0.215939	0.206525	0.206983
+rust/bitwise	RSS_KiB	zig	zig-previous	0	0	3	0	0	33	1.062756	1.088921	1.088921
+rust/bitwise	RSS_KiB	v8	zig-previous	0	0	3	0	0	33	4.921555	5.272595	5.260933
+rust/branches	ns/op	zig	v8	0	0	3	1	0	32	1.377865	1.418130	1.359865
+rust/branches	ns/op	zig	zig-previous	1	0	2	18	0	15	0.970948	1.054720	1.006292
+rust/branches	ns/op	v8	zig-previous	3	0	0	31	0	2	0.704676	0.743740	0.739994
+rust/branches	RSS_KiB	zig	v8	3	0	0	33	0	0	0.222794	0.214255	0.214040
+rust/branches	RSS_KiB	zig	zig-previous	0	0	3	0	0	33	1.062756	1.088921	1.088921
+rust/branches	RSS_KiB	v8	zig-previous	0	0	3	0	0	33	4.770123	5.082362	5.087464
+rust/callbacks	ns/op	zig	v8	3	0	0	33	0	0	0.465928	0.462842	0.464029
+rust/callbacks	ns/op	zig	zig-previous	1	0	2	21	0	12	1.000518	1.007942	0.982204
+rust/callbacks	ns/op	v8	zig-previous	0	0	3	0	0	33	2.147366	2.177723	2.116688
+rust/callbacks	RSS_KiB	zig	v8	3	0	0	33	0	0	0.329372	0.324610	0.325449
+rust/callbacks	RSS_KiB	zig	zig-previous	0	0	3	0	0	33	1.017558	1.050918	1.050918
+rust/callbacks	RSS_KiB	v8	zig-previous	0	0	3	0	0	33	3.089385	3.237479	3.229132
+rust/denseArray	ns/op	zig	v8	3	0	0	33	0	0	0.936652	0.894597	0.929358
+rust/denseArray	ns/op	zig	zig-previous	3	0	0	33	0	0	0.963240	0.930737	0.948159
+rust/denseArray	ns/op	v8	zig-previous	0	0	3	3	0	30	1.028386	1.040399	1.020229
+rust/denseArray	RSS_KiB	zig	v8	3	0	0	33	0	0	0.705122	0.702676	0.703364
+rust/denseArray	RSS_KiB	zig	zig-previous	0	0	3	0	0	33	1.007668	1.021677	1.021677
+rust/denseArray	RSS_KiB	v8	zig-previous	0	0	3	0	0	33	1.429069	1.453980	1.452559
+rust/json	ns/op	zig	v8	3	0	0	33	0	0	0.638123	0.622759	0.656614
+rust/json	ns/op	zig	zig-previous	0	0	3	12	0	21	1.027964	1.005709	1.012562
+rust/json	ns/op	v8	zig-previous	0	0	3	0	0	33	1.610918	1.614926	1.542097
+rust/json	RSS_KiB	zig	v8	3	0	0	33	0	0	0.211134	0.207049	0.206846
+rust/json	RSS_KiB	zig	zig-previous	0	0	3	0	0	33	1.036188	1.078005	1.078005
+rust/json	RSS_KiB	v8	zig-previous	0	0	3	0	0	33	4.907720	5.206522	5.211637
+rust/maps	ns/op	zig	v8	3	0	0	33	0	0	0.215624	0.222828	0.221747
+rust/maps	ns/op	zig	zig-previous	3	0	0	26	0	7	0.930567	0.926610	0.934697
+rust/maps	ns/op	v8	zig-previous	0	0	3	0	0	33	4.315699	4.158414	4.215153
+rust/maps	RSS_KiB	zig	v8	3	0	0	33	0	0	0.561052	0.557757	0.559289
+rust/maps	RSS_KiB	zig	zig-previous	0	0	3	0	0	33	1.010314	1.029355	1.029355
+rust/maps	RSS_KiB	v8	zig-previous	0	0	3	0	0	33	1.800750	1.845525	1.840472
+rust/objects	ns/op	zig	v8	3	0	0	33	0	0	0.605823	0.588938	0.604604
+rust/objects	ns/op	zig	zig-previous	3	0	0	22	0	11	0.994574	0.986739	0.997991
+rust/objects	ns/op	v8	zig-previous	0	0	3	0	0	33	1.641690	1.675455	1.650653
+rust/objects	RSS_KiB	zig	v8	3	0	0	33	0	0	0.225040	0.222431	0.221686
+rust/objects	RSS_KiB	zig	zig-previous	0	0	3	0	0	33	1.036900	1.079634	1.079634
+rust/objects	RSS_KiB	v8	zig-previous	0	0	3	0	0	33	4.607626	4.853786	4.870104
+rust/recursion	ns/op	zig	v8	3	0	0	33	0	0	0.027197	0.026395	0.026977
+rust/recursion	ns/op	zig	zig-previous	3	0	0	33	0	0	0.786167	0.752932	0.778294
+rust/recursion	ns/op	v8	zig-previous	0	0	3	0	0	33	28.906466	28.525612	28.850135
+rust/recursion	RSS_KiB	zig	v8	3	0	0	33	0	0	0.227445	0.221835	0.223099
+rust/recursion	RSS_KiB	zig	zig-previous	0	0	3	0	0	33	1.040053	1.086895	1.086895
+rust/recursion	RSS_KiB	v8	zig-previous	0	0	3	0	0	33	4.572764	4.899573	4.871795
+rust/regexp	ns/op	zig	v8	3	0	0	33	0	0	0.354937	0.375305	0.347931
+rust/regexp	ns/op	zig	zig-previous	0	0	3	15	0	18	1.007682	1.047121	1.003040
+rust/regexp	ns/op	v8	zig-previous	0	0	3	0	0	33	2.839047	2.790051	2.882871
+rust/regexp	RSS_KiB	zig	v8	3	0	0	33	0	0	0.238559	0.234043	0.233920
+rust/regexp	RSS_KiB	zig	zig-previous	0	0	3	0	0	33	1.034208	1.094595	1.094595
+rust/regexp	RSS_KiB	v8	zig-previous	0	0	3	0	0	33	4.335234	4.676904	4.679361
+rust/strings	ns/op	zig	v8	0	0	3	0	0	33	2.029490	2.034052	2.038194
+rust/strings	ns/op	zig	zig-previous	1	0	2	15	0	18	1.005749	0.988149	1.006484
+rust/strings	ns/op	v8	zig-previous	3	0	0	33	0	0	0.495567	0.485803	0.493812
+rust/strings	RSS_KiB	zig	v8	3	0	0	33	0	0	0.323001	0.315777	0.315815
+rust/strings	RSS_KiB	zig	zig-previous	0	0	3	0	0	33	1.029208	1.035658	1.035658
+rust/strings	RSS_KiB	v8	zig-previous	0	0	3	0	0	33	3.186395	3.279715	3.279319
+rust/sumSquares	ns/op	zig	v8	3	0	0	33	0	0	0.002939	0.002944	0.002909
+rust/sumSquares	ns/op	zig	zig-previous	3	0	0	33	0	0	0.560085	0.536222	0.551652
+rust/sumSquares	ns/op	v8	zig-previous	0	0	3	0	0	33	190.564768	182.113598	189.661261
+rust/sumSquares	RSS_KiB	zig	v8	3	0	0	33	0	0	0.213688	0.197568	0.200604
+rust/sumSquares	RSS_KiB	zig	zig-previous	0	0	3	0	0	33	1.062756	1.065598	1.065598
+rust/sumSquares	RSS_KiB	v8	zig-previous	0	0	3	0	0	33	4.973397	5.393586	5.311953
+rust/typedArray	ns/op	zig	v8	3	0	0	33	0	0	0.226074	0.236357	0.223864
+rust/typedArray	ns/op	zig	zig-previous	3	0	0	29	0	4	0.948203	0.944039	0.939115
+rust/typedArray	ns/op	v8	zig-previous	0	0	3	0	0	33	4.194213	3.994130	4.195024
+rust/typedArray	RSS_KiB	zig	v8	3	0	0	33	0	0	0.214168	0.212141	0.212424
+rust/typedArray	RSS_KiB	zig	zig-previous	0	0	3	0	0	33	1.024198	1.032902	1.032902
+rust/typedArray	RSS_KiB	v8	zig-previous	0	0	3	0	0	33	4.782220	4.868932	4.862460
+startup/print	ns/op	zig	v8	3	0	0	603	0	0	0.155082	0.180545	0.150595
+startup/print	ns/op	zig	zig-previous	2	0	1	324	0	279	1.014306	0.994353	0.984818
+startup/print	ns/op	v8	zig-previous	0	0	3	0	0	603	6.540449	5.507515	6.539534
+startup/print	RSS_KiB	zig	v8	3	0	0	603	0	0	0.265253	0.253349	0.253826
+startup/print	RSS_KiB	zig	zig-previous	0	0	3	0	0	603	1.054307	1.056863	1.056863
+startup/print	RSS_KiB	v8	zig-previous	0	0	3	0	0	603	3.974719	4.171569	4.163725
+wasm/integer	ns/op	zig	v8	0	0	3	1	0	32	1.016760	1.033250	1.026516
+wasm/integer	ns/op	zig	zig-previous	2	0	1	18	0	15	0.991857	0.999318	1.000864
+wasm/integer	ns/op	v8	zig-previous	3	0	0	31	0	2	0.975507	0.967160	0.975010
+wasm/integer	RSS_KiB	zig	v8	3	0	0	33	0	0	0.208654	0.205852	0.201419
+wasm/integer	RSS_KiB	zig	zig-previous	0	0	3	0	0	33	1.069858	1.060000	1.060000
+wasm/integer	RSS_KiB	v8	zig-previous	0	0	3	0	0	33	5.127426	5.149333	5.262667
+wasm/interop	ns/op	zig	v8	3	0	0	33	0	0	0.100003	0.104273	0.097583
+wasm/interop	ns/op	zig	zig-previous	2	0	1	26	0	7	1.004368	0.987477	0.981605
+wasm/interop	ns/op	v8	zig-previous	0	0	3	0	0	33	10.043388	9.470119	10.059133
+wasm/interop	RSS_KiB	zig	v8	3	0	0	33	0	0	0.206145	0.203050	0.203660
+wasm/interop	RSS_KiB	zig	zig-previous	0	0	3	0	0	33	1.028461	1.038667	1.038667
+wasm/interop	RSS_KiB	v8	zig-previous	0	0	3	0	0	33	4.989004	5.115333	5.100000
+wasm/oscillator	ns/op	zig	v8	0	0	3	6	0	27	1.005268	1.007974	1.000332
+wasm/oscillator	ns/op	zig	zig-previous	2	0	1	17	0	16	1.008008	0.996831	0.995933
+wasm/oscillator	ns/op	v8	zig-previous	2	0	1	25	0	8	1.002726	0.988946	0.995603
+wasm/oscillator	RSS_KiB	zig	v8	3	0	0	33	0	0	0.215148	0.209128	0.210736
+wasm/oscillator	RSS_KiB	zig	zig-previous	0	0	3	0	0	33	1.049159	1.060000	1.060000
+wasm/oscillator	RSS_KiB	v8	zig-previous	0	0	3	0	0	33	4.876455	5.068667	5.030000
+wasm/recursion	ns/op	zig	v8	0	0	3	0	0	33	1.926620	1.891143	1.931633
+wasm/recursion	ns/op	zig	zig-previous	1	0	2	18	0	15	1.002185	0.980986	1.002959
+wasm/recursion	ns/op	v8	zig-previous	3	0	0	33	0	0	0.520178	0.518726	0.519229
+wasm/recursion	RSS_KiB	zig	v8	3	0	0	33	0	0	0.217222	0.211774	0.212538
+wasm/recursion	RSS_KiB	zig	zig-previous	0	0	3	0	0	33	1.049159	1.060000	1.060000
+wasm/recursion	RSS_KiB	v8	zig-previous	0	0	3	0	0	33	4.829884	5.005333	4.987333
+wasm/simd	ns/op	zig	v8	3	0	0	33	0	0	0.899932	0.925737	0.907232
+wasm/simd	ns/op	zig	zig-previous	1	0	2	17	0	16	0.998427	1.011074	1.003081
+wasm/simd	ns/op	v8	zig-previous	0	0	3	0	0	33	1.109447	1.092183	1.105649
+wasm/simd	RSS_KiB	zig	v8	3	0	0	33	0	0	0.205135	0.196612	0.197319
+wasm/simd	RSS_KiB	zig	zig-previous	0	0	3	0	0	33	1.069858	1.060000	1.060000
+wasm/simd	RSS_KiB	v8	zig-previous	0	0	3	0	0	33	5.215395	5.391333	5.372000
+wasm/stencil	ns/op	zig	v8	0	0	3	0	0	33	1.354944	1.383714	1.396545
+wasm/stencil	ns/op	zig	zig-previous	2	0	1	13	0	20	0.992104	0.984764	1.000068
+wasm/stencil	ns/op	v8	zig-previous	3	0	0	33	0	0	0.732211	0.711682	0.716101
+wasm/stencil	RSS_KiB	zig	v8	3	0	0	33	0	0	0.225311	0.220269	0.220357
+wasm/stencil	RSS_KiB	zig	zig-previous	0	0	3	0	0	33	1.047205	1.057545	1.057545
+wasm/stencil	RSS_KiB	v8	zig-previous	0	0	3	0	0	33	4.647826	4.801151	4.799233
+zig/allocation	ns/op	zig	v8	3	0	0	33	0	0	0.040703	0.039811	0.038318
+zig/allocation	ns/op	zig	zig-previous	3	0	0	33	0	0	0.652944	0.657546	0.651894
+zig/allocation	ns/op	v8	zig-previous	0	0	3	0	0	33	16.041534	16.516651	17.012665
+zig/allocation	RSS_KiB	zig	v8	3	0	0	33	0	0	0.153767	0.148206	0.148308
+zig/allocation	RSS_KiB	zig	zig-previous	0	0	3	0	0	33	1.064516	1.055283	1.055283
+zig/allocation	RSS_KiB	v8	zig-previous	0	0	3	0	0	33	6.922939	7.120393	7.115479
+zig/bitwise	ns/op	zig	v8	3	0	0	33	0	0	0.158409	0.158846	0.158050
+zig/bitwise	ns/op	zig	zig-previous	2	0	1	21	0	12	0.998793	1.002584	0.997800
+zig/bitwise	ns/op	v8	zig-previous	0	0	3	0	0	33	6.305167	6.311670	6.313198
+zig/bitwise	RSS_KiB	zig	v8	3	0	0	33	0	0	0.238554	0.230202	0.232131
+zig/bitwise	RSS_KiB	zig	zig-previous	0	0	3	0	0	33	1.064516	1.055931	1.056581
+zig/bitwise	RSS_KiB	v8	zig-previous	0	0	3	0	0	33	4.462366	4.586970	4.551661
+zig/branch	ns/op	zig	v8	3	0	0	33	0	0	0.721187	0.722170	0.719034
+zig/branch	ns/op	zig	zig-previous	2	0	1	22	0	11	0.996808	1.000480	0.995344
+zig/branch	ns/op	v8	zig-previous	0	0	3	0	0	33	1.382176	1.385380	1.384279
+zig/branch	RSS_KiB	zig	v8	3	0	0	33	0	0	0.248293	0.239043	0.239543
+zig/branch	RSS_KiB	zig	zig-previous	0	0	3	0	0	33	1.065152	1.056581	1.055931
+zig/branch	RSS_KiB	v8	zig-previous	0	0	3	0	0	33	4.289898	4.420049	4.408113
+zig/calls	ns/op	zig	v8	3	0	0	33	0	0	0.003869	0.003746	0.003695
+zig/calls	ns/op	zig	zig-previous	3	0	0	33	0	0	0.724943	0.693906	0.701435
+zig/calls	ns/op	v8	zig-previous	0	0	3	0	0	33	187.370271	185.215150	189.837350
+zig/calls	RSS_KiB	zig	v8	3	0	0	33	0	0	0.235621	0.229618	0.228640
+zig/calls	RSS_KiB	zig	zig-previous	0	0	3	0	0	33	1.064516	1.055931	1.056581
+zig/calls	RSS_KiB	v8	zig-previous	0	0	3	0	0	33	4.517921	4.598648	4.621156
+zig/dense-read	ns/op	zig	v8	3	0	0	30	0	3	0.835767	0.838733	0.833371
+zig/dense-read	ns/op	zig	zig-previous	3	0	0	27	0	6	0.993882	0.995339	0.997339
+zig/dense-read	ns/op	v8	zig-previous	0	0	3	3	0	30	1.189185	1.186716	1.196752
+zig/dense-read	RSS_KiB	zig	v8	3	0	0	33	0	0	0.240162	0.231100	0.231443
+zig/dense-read	RSS_KiB	zig	zig-previous	0	0	3	0	0	33	1.064516	1.055931	1.055931
+zig/dense-read	RSS_KiB	v8	zig-previous	0	0	3	0	0	33	4.432497	4.569146	4.562385
+zig/f64-dot	ns/op	zig	v8	0	0	3	6	0	27	1.007805	1.023204	1.011702
+zig/f64-dot	ns/op	zig	zig-previous	2	0	1	25	0	8	0.985173	1.004504	0.998097
+zig/f64-dot	ns/op	v8	zig-previous	3	0	0	30	0	3	0.977543	0.981724	0.986552
+zig/f64-dot	RSS_KiB	zig	v8	3	0	0	33	0	0	0.232607	0.224106	0.224751
+zig/f64-dot	RSS_KiB	zig	zig-previous	0	0	3	0	0	33	1.064516	1.055931	1.055931
+zig/f64-dot	RSS_KiB	v8	zig-previous	0	0	3	0	0	33	4.576464	4.711739	4.698218
+zig/i32-write	ns/op	zig	v8	3	0	0	33	0	0	0.974931	0.880151	0.986460
+zig/i32-write	ns/op	zig	zig-previous	3	0	0	31	0	2	0.979267	0.977469	0.994847
+zig/i32-write	ns/op	v8	zig-previous	0	0	3	4	0	29	1.004447	1.110569	1.008502
+zig/i32-write	RSS_KiB	zig	v8	3	0	0	33	0	0	0.241627	0.236835	0.234156
+zig/i32-write	RSS_KiB	zig	zig-previous	0	0	3	0	0	33	1.065152	1.056581	1.055931
+zig/i32-write	RSS_KiB	v8	zig-previous	0	0	3	0	0	33	4.408249	4.461255	4.509527
+zig/json	ns/op	zig	v8	3	0	0	33	0	0	0.630594	0.628543	0.635541
+zig/json	ns/op	zig	zig-previous	3	0	0	25	0	8	0.980958	0.907113	0.971406
+zig/json	ns/op	v8	zig-previous	0	0	3	0	0	33	1.555609	1.443200	1.528471
+zig/json	RSS_KiB	zig	v8	3	0	0	33	0	0	0.235232	0.226674	0.226853
+zig/json	RSS_KiB	zig	zig-previous	0	0	3	0	0	33	1.068904	1.059766	1.059766
+zig/json	RSS_KiB	v8	zig-previous	0	0	3	0	0	33	4.544038	4.675293	4.671596
+zig/map	ns/op	zig	v8	3	0	0	33	0	0	0.144804	0.158109	0.151938
+zig/map	ns/op	zig	zig-previous	2	0	1	26	0	7	0.955601	1.008463	0.984690
+zig/map	ns/op	v8	zig-previous	0	0	3	0	0	33	6.599282	6.378292	6.480872
+zig/map	RSS_KiB	zig	v8	3	0	0	33	0	0	0.624985	0.630699	0.640968
+zig/map	RSS_KiB	zig	zig-previous	1	0	2	11	0	22	0.991319	1.012067	1.017979
+zig/map	RSS_KiB	v8	zig-previous	0	0	3	0	0	33	1.586148	1.604673	1.588191
+zig/map-mixed	ns/op	zig	v8	3	0	0	32	0	1	0.829201	0.834476	0.817504
+zig/map-mixed	ns/op	zig	zig-previous	2	0	1	29	0	4	0.976434	1.007865	0.973260
+zig/map-mixed	ns/op	v8	zig-previous	0	0	3	3	0	30	1.177560	1.207782	1.190526
+zig/map-mixed	RSS_KiB	zig	v8	3	0	0	33	0	0	0.614708	0.605215	0.607187
+zig/map-mixed	RSS_KiB	zig	zig-previous	0	0	3	0	0	33	1.016771	1.019708	1.019914
+zig/map-mixed	RSS_KiB	v8	zig-previous	0	0	3	0	0	33	1.654072	1.684870	1.679737
+zig/properties	ns/op	zig	v8	3	0	0	33	0	0	0.003120	0.003115	0.003102
+zig/properties	ns/op	zig	zig-previous	3	0	0	33	0	0	0.651435	0.666065	0.647609
+zig/properties	ns/op	v8	zig-previous	0	0	3	0	0	33	208.818148	213.829549	208.749855
+zig/properties	RSS_KiB	zig	v8	3	0	0	33	0	0	0.249860	0.240448	0.240515
+zig/properties	RSS_KiB	zig	zig-previous	0	0	3	0	0	33	1.064516	1.055931	1.055931
+zig/properties	RSS_KiB	v8	zig-previous	0	0	3	0	0	33	4.260454	4.391518	4.390289
+zig/recursive	ns/op	zig	v8	3	0	0	33	0	0	0.006321	0.006122	0.006335
+zig/recursive	ns/op	zig	zig-previous	3	0	0	33	0	0	0.192962	0.195466	0.194928
+zig/recursive	ns/op	v8	zig-previous	0	0	3	0	0	33	30.526126	31.930550	30.770121
+zig/recursive	RSS_KiB	zig	v8	3	0	0	33	0	0	0.250562	0.242176	0.242279
+zig/recursive	RSS_KiB	zig	zig-previous	0	0	3	0	0	33	1.064516	1.056581	1.056581
+zig/recursive	RSS_KiB	v8	zig-previous	0	0	3	0	0	33	4.248507	4.362854	4.361009
+zig/regexp	ns/op	zig	v8	3	0	0	33	0	0	0.566306	0.558555	0.562946
+zig/regexp	ns/op	zig	zig-previous	2	0	1	24	0	9	0.987473	1.014592	0.987615
+zig/regexp	ns/op	v8	zig-previous	0	0	3	0	0	33	1.743708	1.816460	1.754369
+zig/regexp	RSS_KiB	zig	v8	3	0	0	33	0	0	0.249708	0.241963	0.241523
+zig/regexp	RSS_KiB	zig	zig-previous	0	0	3	0	0	33	1.042276	1.053258	1.052661
+zig/regexp	RSS_KiB	v8	zig-previous	0	0	3	0	0	33	4.173984	4.352975	4.358437
+zig/string	ns/op	zig	v8	3	0	0	33	0	0	0.042124	0.040506	0.040371
+zig/string	ns/op	zig	zig-previous	3	0	0	33	0	0	0.699286	0.692388	0.695318
+zig/string	ns/op	v8	zig-previous	0	0	3	0	0	33	16.600652	17.093359	17.223195
+zig/string	RSS_KiB	zig	v8	3	0	0	33	0	0	0.228462	0.220624	0.221021
+zig/string	RSS_KiB	zig	zig-previous	0	0	3	0	0	33	1.064516	1.055931	1.055931
+zig/string	RSS_KiB	v8	zig-previous	0	0	3	0	0	33	4.659498	4.786109	4.777505
+zig/sum	ns/op	zig	v8	3	0	0	33	0	0	0.000456	0.000459	0.000459
+zig/sum	ns/op	zig	zig-previous	3	0	0	33	0	0	0.318779	0.323777	0.327211
+zig/sum	ns/op	v8	zig-previous	0	0	3	0	0	33	698.984837	705.296443	712.276858
+zig/sum	RSS_KiB	zig	v8	3	0	0	33	0	0	0.238299	0.232508	0.231536
+zig/sum	RSS_KiB	zig	zig-previous	0	0	3	0	0	33	1.064516	1.055931	1.055931
+zig/sum	RSS_KiB	v8	zig-previous	0	0	3	0	0	33	4.467145	4.541487	4.560541

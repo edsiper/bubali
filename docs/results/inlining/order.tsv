@@ -1,0 +1,13 @@
+suite	first	second	third	trios
+jit	220	819	V8	206
+jit	220	V8	819	190
+jit	819	220	V8	186
+jit	819	V8	220	206
+jit	V8	220	819	171
+jit	V8	819	220	196
+main	220	819	V8	419
+main	220	V8	819	418
+main	819	220	V8	406
+main	819	V8	220	434
+main	V8	220	819	426
+main	V8	819	220	447

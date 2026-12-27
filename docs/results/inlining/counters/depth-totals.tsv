@@ -1,0 +1,9 @@
+tier	group	programs	inline_bailouts	bailout_frames	native_wrappers	reconstructed_frames	exit_depth_1	exit_depth_2	exit_depth_3	exit_depth_4	exit_depth_5	exit_depth_6	exit_depth_7	exit_depth_8	exit_depth_9
+auto	all	95	4083	6243	6974	13217	2216	1602	253	3	2	7	0	0	0
+auto	warm	15	2966	4489	6443	10932	1652	1133	169	3	2	7	0	0	0
+auto	jit	35	130	130	0	130	130	0	0	0	0	0	0	0	0
+auto	other	45	987	1624	531	2155	434	469	84	0	0	0	0	0	0
+optimized	all	95	988	1226	7135	8361	750	238	0	0	0	0	0	0	0
+optimized	warm	15	604	750	6546	7296	458	146	0	0	0	0	0	0	0
+optimized	jit	35	115	115	0	115	115	0	0	0	0	0	0	0	0
+optimized	other	45	269	361	589	950	177	92	0	0	0	0	0	0	0

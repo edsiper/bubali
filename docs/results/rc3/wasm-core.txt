@@ -1,0 +1,16 @@
+native, v3
+5903 modules, 58067 actions, 6297 compiled, 11939097 native and 8991 interpreter entries
+WebAssembly 63970/63970 passed, 0 failed, 258 files, 1229 text-only modules excluded
+
+native, v2
+4581 modules, 48334 actions, 4923 compiled, 247025 native and 8734 interpreter entries
+WebAssembly 52915/52915 passed, 0 failed, 148 files, 1091 text-only modules excluded
+
+arm64, v3
+5903 modules, 58067 actions, 6296 compiled, 11939003 native and 18911 interpreter entries
+WebAssembly 63970/63970 passed, 0 failed, 258 files, 1229 text-only modules excluded
+
+arm64, v2
+4581 modules, 48334 actions, 4922 compiled, 246931 native and 18654 interpreter entries
+WebAssembly 52915/52915 passed, 0 failed, 148 files, 1091 text-only modules excluded
+

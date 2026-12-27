@@ -1,0 +1,12 @@
+[hot206-buffers-zig]
+mjsunit-buffers 7/7 passed, 0 failed
+
+[hot206arm-buffers-zig]
+mjsunit-buffers 7/7 passed, 0 failed
+
+[hot206-buffers-rust]
+mjsunit-buffers 7/7 passed, 0 failed
+
+[hot206-buffers-d8]
+mjsunit-buffers 7/7 passed, 0 failed
+

@@ -1,0 +1,4 @@
+bf56daf07f81dc9f75ba40d3c980f8a102daf448a51cbe53aee78b3bdf72591e  zig-out/hot821/bin/bubali
+0fdb4265ae6c82aac5d7f995781916d3a0095ae9c1bf10c82edd0fb310af4baa  zig-out/snapshots/hot821-arm-shell
+4d61da84c5459165bca0fb2e093b15dd6c1d757b822e0037ba27fc963f1dd5ad  zig-out/snapshots/bubali-test262-hot821
+d0b845756329303ab1573982cd967ad491d758541d3cc007cd479ae2937d649a  zig-out/snapshots/bubali-test262-arm64-hot821

@@ -1,0 +1,445 @@
+workload	engine	trials	ns/op	MAD%	RSS_KiB	process_CPU_us
+libraries/acorn	zig	33	60579262.00	4.69	42432	1258169
+libraries/acorn	v8	33	4252375.00	4.31	122588	1080695
+libraries/acorn	zig-previous	33	68249263.00	3.62	40228	1148197
+libraries/babel	zig	33	83057247.00	2.90	169152	2023861
+libraries/babel	v8	33	8394666.67	5.73	180400	1902734
+libraries/babel	zig-previous	33	87087352.00	1.88	170692	2108150
+libraries/handlebars	zig	33	855136.79	4.52	16424	1041768
+libraries/handlebars	v8	33	145888.08	3.68	49620	1027042
+libraries/handlebars	zig-previous	33	1106702.10	4.00	15596	1048084
+libraries/lodash	zig	33	1722078.23	6.58	17220	1059779
+libraries/lodash	v8	33	362518.66	3.13	44496	980536
+libraries/lodash	zig-previous	33	2302074.00	7.76	16852	1068757
+libraries/marked	zig	33	4879593.40	5.89	18700	1023392
+libraries/marked	v8	33	674111.11	3.26	67728	1005566
+libraries/marked	zig-previous	33	5398554.00	5.35	18032	1027557
+libraries/mustache	zig	33	1329791.09	2.39	9620	1035759
+libraries/mustache	v8	33	164184.29	2.84	38960	1044934
+libraries/mustache	zig-previous	33	1534215.31	3.95	9112	1038128
+libraries/pako	zig	33	3593697.25	3.74	29796	1004162
+libraries/pako	v8	33	909684.21	3.25	86952	1032957
+libraries/pako	zig-previous	33	4615561.91	3.18	27536	1070565
+libraries/prettier	zig	33	67446358.00	5.41	101140	1556059
+libraries/prettier	v8	33	6397277.78	6.93	122848	1101224
+libraries/prettier	zig-previous	33	78724345.00	8.11	113552	1720910
+libraries/react	zig	33	2225729.28	5.29	14516	1060730
+libraries/react	v8	33	144726.09	2.99	66292	1023976
+libraries/react	zig-previous	33	3388162.13	5.08	16892	993503
+libraries/typescript	zig	33	57365259.00	3.97	156120	1693262
+libraries/typescript	v8	33	7041500.00	6.34	176676	1180294
+libraries/typescript	zig-previous	33	65660235.00	5.06	227056	1856227
+load/acorn	zig	33	149355248.00	5.29	25644	148962
+load/acorn	v8	33	84900133.00	6.58	42832	81747
+load/acorn	zig-previous	33	160909672.00	4.79	23832	160446
+load/babel	zig	33	516140657.00	4.68	169024	515716
+load/babel	v8	33	223506585.00	5.86	54136	220957
+load/babel	zig-previous	33	543829091.00	4.02	170648	543382
+load/handlebars	zig	33	27355460.00	4.46	16240	26791
+load/handlebars	v8	33	22307252.00	4.38	30536	19456
+load/handlebars	zig-previous	33	29928166.00	3.95	15400	28731
+load/lodash	zig	33	27640005.00	5.65	16964	26871
+load/lodash	v8	33	28783027.00	3.07	35664	25745
+load/lodash	zig-previous	33	31016013.00	5.32	16468	29868
+load/marked	zig	33	29999483.00	7.84	18512	29385
+load/marked	v8	33	37923187.00	5.70	37100	34715
+load/marked	zig-previous	33	31724001.00	6.40	17972	31028
+load/mustache	zig	33	9197150.00	5.06	9492	8700
+load/mustache	v8	33	16987551.00	3.63	30160	13762
+load/mustache	zig-previous	33	9623281.00	5.46	8984	9174
+load/pako	zig	33	36803559.00	4.46	12092	36244
+load/pako	v8	33	48521566.00	5.55	32712	44980
+load/pako	zig-previous	33	81771051.00	4.46	11660	81383
+load/prettier	zig	33	292961940.00	5.26	101076	292456
+load/prettier	v8	33	146696541.00	6.70	47540	142736
+load/prettier	zig-previous	33	317188535.00	5.03	113488	316412
+load/react	zig	33	18223294.00	7.77	14208	17504
+load/react	v8	33	20895919.00	5.08	31900	17828
+load/react	zig-previous	33	23205141.00	4.90	16748	22174
+load/typescript	zig	33	538247839.00	3.07	156120	537744
+load/typescript	v8	33	244321037.00	5.77	67452	240722
+load/typescript	zig-previous	33	620980730.00	2.97	227056	618925
+octane/deltablue	zig	33	319401.57	5.33	11076	1035836
+octane/deltablue	v8	33	42890.04	3.52	48912	1022173
+octane/deltablue	zig-previous	33	1004789.03	4.57	8596	982552
+octane/navier-stokes	zig	33	3788978.00	2.07	9300	277373
+octane/navier-stokes	v8	33	2262750.00	1.41	35576	201134
+octane/navier-stokes	zig-previous	33	3981045.38	2.41	8560	427561
+octane/raytrace	zig	33	2542055.55	3.60	17000	1042180
+octane/raytrace	v8	33	381935.11	3.23	41240	1032837
+octane/raytrace	zig-previous	33	11328622.22	2.71	15712	1030704
+octane/richards	zig	33	61300.28	2.13	7896	1050935
+octane/richards	v8	33	44201.32	3.55	32480	1040700
+octane/richards	zig-previous	33	635123.02	4.10	7024	1050007
+octane/splay	zig	33	1304869.69	5.97	147672	485797
+octane/splay	v8	33	285000.00	9.76	165796	298414
+octane/splay	zig-previous	33	1496968.56	7.57	146800	537161
+rust/bigint	zig	33	996.32	2.93	6360	1040569
+rust/bigint	v8	33	2452.53	3.41	30108	1006175
+rust/bigint	zig-previous	33	1003.49	2.18	6000	1040233
+rust/bitwise	zig	33	5033.60	1.94	5976	1025932
+rust/bitwise	v8	33	5000.25	1.93	28872	1028567
+rust/bitwise	zig-previous	33	5039.54	2.37	5488	1026166
+rust/branches	zig	33	14935.87	4.90	5976	974863
+rust/branches	v8	33	10763.28	4.69	27960	1057073
+rust/branches	zig-previous	33	14880.60	2.10	5488	975225
+rust/callbacks	zig	33	1259.96	2.70	10072	1045216
+rust/callbacks	v8	33	2706.44	2.28	30968	988960
+rust/callbacks	zig-previous	33	1286.50	3.62	9584	968103
+rust/denseArray	zig	33	1591.20	2.39	23000	967891
+rust/denseArray	v8	33	1702.17	3.46	32732	979227
+rust/denseArray	zig-previous	33	1661.26	1.97	22512	971440
+rust/json	zig	33	9222.03	3.77	6744	1046014
+rust/json	v8	33	14392.41	3.83	32580	978567
+rust/json	zig-previous	33	9038.66	4.11	6256	1045150
+rust/maps	zig	33	864.44	11.16	17112	1042237
+rust/maps	v8	33	3918.00	2.08	30680	1018490
+rust/maps	zig-previous	33	924.50	9.51	16624	1045305
+rust/objects	zig	33	724.55	1.87	6616	1030783
+rust/objects	v8	33	1202.11	3.68	29856	1002530
+rust/objects	zig-previous	33	725.32	2.54	6128	1017597
+rust/recursion	zig	33	102.73	4.23	6104	1033289
+rust/recursion	v8	33	3771.04	1.78	27400	1020749
+rust/recursion	zig-previous	33	130.46	2.44	5616	1042350
+rust/regexp	zig	33	2614.68	1.83	7128	1002992
+rust/regexp	v8	33	7383.40	2.58	30456	1040891
+rust/regexp	zig-previous	33	2607.73	2.25	6512	1001584
+rust/strings	zig	33	3460.74	2.30	10456	1014106
+rust/strings	v8	33	1693.19	2.30	33112	981135
+rust/strings	zig-previous	33	3442.84	1.67	10096	1013572
+rust/sumSquares	zig	33	36.47	3.20	5976	989994
+rust/sumSquares	v8	33	12442.09	1.97	29376	970068
+rust/sumSquares	zig-previous	33	65.39	2.76	5488	1023489
+rust/typedArray	zig	33	810.22	6.36	15320	1038867
+rust/typedArray	v8	33	3535.49	2.32	72244	1014310
+rust/typedArray	zig-previous	33	848.22	7.11	14832	1041945
+startup/print	zig	603	1463067.00	8.01	4312	1177
+startup/print	v8	603	9063711.00	2.76	17000	5856
+startup/print	zig-previous	603	1464147.00	8.58	4080	1179
+wasm/integer	zig	33	23506.53	2.28	6360	958501
+wasm/integer	v8	33	22906.62	2.22	31604	967792
+wasm/integer	zig-previous	33	23555.52	1.98	6000	958998
+wasm/interop	zig	33	235.76	2.69	6232	1039032
+wasm/interop	v8	33	2356.35	2.05	30776	1053607
+wasm/interop	zig-previous	33	238.90	3.10	6000	1038823
+wasm/oscillator	zig	33	105640.70	1.54	6360	1034962
+wasm/oscillator	v8	33	105510.55	1.43	30180	1043292
+wasm/oscillator	zig-previous	33	105581.23	1.68	6000	1034556
+wasm/recursion	zig	33	9674.87	1.44	6360	1025651
+wasm/recursion	v8	33	4975.44	2.14	29920	1003128
+wasm/recursion	zig-previous	33	9569.28	1.40	6000	1025983
+wasm/simd	zig	33	5900.11	2.54	6360	1014713
+wasm/simd	v8	33	6488.36	1.84	32292	1023942
+wasm/simd	zig-previous	33	5896.18	2.67	6000	1014285
+wasm/stencil	zig	33	33461.78	2.58	6616	988584
+wasm/stencil	v8	33	24279.57	1.41	29984	972351
+wasm/stencil	zig-previous	33	33543.58	2.99	6256	988155
+zig/allocation	zig	33	97.59	2.00	6872	962100
+zig/allocation	v8	33	2428.84	5.66	46336	1048148
+zig/allocation	zig-previous	33	150.11	2.64	6632	994076
+zig/bitwise	zig	33	19998.69	1.67	6872	1026575
+zig/bitwise	v8	33	126027.78	1.53	29760	1031362
+zig/bitwise	zig-previous	33	20040.41	1.29	6508	1026741
+zig/branch	zig	33	29204.59	1.70	6872	1037988
+zig/branch	v8	33	40572.81	1.43	28704	969057
+zig/branch	zig-previous	33	29327.70	1.58	6508	1038244
+zig/calls	zig	33	99.40	3.43	6872	963194
+zig/calls	v8	33	26035.53	2.18	30064	1046638
+zig/calls	zig-previous	33	137.26	3.07	6508	986314
+zig/dense-read	zig	33	10090.13	1.84	6872	997747
+zig/dense-read	v8	33	12072.69	1.88	29700	975498
+zig/dense-read	zig-previous	33	10110.84	1.89	6512	998396
+zig/f64-dot	zig	33	10154.62	1.76	6872	998821
+zig/f64-dot	v8	33	10048.94	1.92	30612	1009548
+zig/f64-dot	zig-previous	33	10272.93	1.85	6508	999506
+zig/i32-write	zig	33	6051.36	2.40	6872	959826
+zig/i32-write	v8	33	6197.98	2.14	29380	969189
+zig/i32-write	zig-previous	33	6170.54	2.51	6508	961070
+zig/json	zig	33	19591.81	3.52	6880	1026159
+zig/json	v8	33	30994.73	2.62	30332	1047388
+zig/json	zig-previous	33	20412.20	5.25	6492	1028864
+zig/map	zig	33	2287.74	8.52	21136	1030783
+zig/map	v8	33	15359.92	1.70	33568	1024564
+zig/map	zig-previous	33	2412.59	7.27	21016	1027992
+zig/map-mixed	zig	33	19648.46	2.76	19872	1018358
+zig/map-mixed	v8	33	23950.68	3.12	32756	1043245
+zig/map-mixed	zig-previous	33	20138.30	2.94	19484	1017675
+zig/properties	zig	33	86.26	2.05	6872	957168
+zig/properties	v8	33	27552.79	2.51	28532	1050173
+zig/properties	zig-previous	33	132.20	2.74	6508	969579
+zig/recursive	zig	33	131.21	2.70	6872	983119
+zig/recursive	v8	33	20710.25	2.55	28380	1038029
+zig/recursive	zig-previous	33	677.70	2.83	6508	963619
+zig/regexp	zig	33	12275.81	2.22	7436	1017074
+zig/regexp	v8	33	21717.87	1.61	30788	1039090
+zig/regexp	zig-previous	33	12521.97	2.06	7064	1017691
+zig/string	zig	33	107.15	2.32	6872	967447
+zig/string	v8	33	2583.35	2.66	31172	1027720
+zig/string	zig-previous	33	155.60	3.11	6508	971910
+zig/sum	zig	33	37.94	2.75	6872	1026548
+zig/sum	v8	33	81729.06	2.18	29664	1010939
+zig/sum	zig-previous	33	116.81	2.45	6508	969582
+
+group	engine	cases	lowest_median	geomean_time_over_zig
+zig/	zig	15	14	1.0000
+zig/	v8	15	1	10.9954
+zig/	zig-previous	15	0	1.3497
+rust/	zig	13	8	1.0000
+rust/	v8	13	3	3.1931
+rust/	zig-previous	13	2	1.0781
+micro	zig	28	22	1.0000
+micro	v8	28	4	6.1929
+micro	zig-previous	28	2	1.2160
+micro-without-sums	zig	26	20	1.0000
+micro-without-sums	v8	26	4	4.2382
+micro-without-sums	zig-previous	26	2	1.1559
+micro-without-sums-or-calls	zig	25	19	1.0000
+micro-without-sums-or-calls	v8	25	4	3.5937
+micro-without-sums-or-calls	zig-previous	25	2	1.1477
+octane/	zig	5	0	1.0000
+octane/	v8	5	5	0.2855
+octane/	zig-previous	5	0	2.8096
+libraries/	zig	10	0	1.0000
+libraries/	v8	10	10	0.1236
+libraries/	zig-previous	10	0	1.2115
+load/	zig	10	5	1.0000
+load/	v8	10	5	0.8365
+load/	zig-previous	10	0	1.1848
+wasm/	zig	6	1	1.0000
+wasm/	v8	6	4	1.2595
+wasm/	zig-previous	6	1	1.0009
+startup/	zig	1	1	1.0000
+startup/	v8	1	0	6.1950
+startup/	zig-previous	1	0	1.0007
+warm	zig	15	0	1.0000
+warm	v8	15	15	0.1634
+warm	zig-previous	15	0	1.6036
+all-except-startup	zig	59	28	1.0000
+all-except-startup	v8	59	28	1.4888
+all-except-startup	zig-previous	59	3	1.2734
+all-except-startup-and-sums	zig	57	26	1.0000
+all-except-startup-and-sums	v8	57	28	1.1912
+all-except-startup-and-sums	zig-previous	57	3	1.2463
+
+group	first	second	shared	total	first_faster	ties	second_faster	geomean_time_first_over_second	RSS_cases	geomean_RSS_first_over_second
+zig/	zig	v8	15	15	14	0	1	0.0909	15	0.2571
+zig/	zig	zig-previous	15	15	15	0	0	0.7409	15	1.0487
+zig/	v8	zig-previous	15	15	1	0	14	8.1468	15	4.0788
+rust/	zig	v8	13	13	10	0	3	0.3132	13	0.2691
+rust/	zig	zig-previous	13	13	9	0	4	0.9276	13	1.0640
+rust/	v8	zig-previous	13	13	3	0	10	2.9618	13	3.9540
+micro	zig	v8	28	28	24	0	4	0.1615	28	0.2626
+micro	zig	zig-previous	28	28	24	0	4	0.8224	28	1.0558
+micro	v8	zig-previous	28	28	4	0	24	5.0929	28	4.0204
+micro-without-sums	zig	v8	26	26	22	0	4	0.2359	26	0.2665
+micro-without-sums	zig	zig-previous	26	26	22	0	4	0.8651	26	1.0546
+micro-without-sums	v8	zig-previous	26	26	4	0	22	3.6666	26	3.9572
+micro-without-sums-or-calls	zig	v8	25	25	21	0	4	0.2783	25	0.2681
+micro-without-sums-or-calls	zig	zig-previous	25	25	21	0	4	0.8713	25	1.0545
+micro-without-sums-or-calls	v8	zig-previous	25	25	4	0	21	3.1312	25	3.9328
+octane/	zig	v8	5	5	0	0	5	3.5024	5	0.3504
+octane/	zig	zig-previous	5	5	5	0	0	0.3559	5	1.1136
+octane/	v8	zig-previous	5	5	5	0	0	0.1016	5	3.1780
+libraries/	zig	v8	10	10	0	0	10	8.0899	10	0.4159
+libraries/	zig	zig-previous	10	10	10	0	0	0.8254	10	0.9651
+libraries/	v8	zig-previous	10	10	10	0	0	0.1020	10	2.3208
+load/	zig	v8	10	10	5	0	5	1.1955	10	0.7550
+load/	zig	zig-previous	10	10	10	0	0	0.8440	10	0.9620
+load/	v8	zig-previous	10	10	8	0	2	0.7060	10	1.2742
+wasm/	zig	v8	6	6	2	0	4	0.7940	6	0.2073
+wasm/	zig	zig-previous	6	6	3	0	3	0.9991	6	1.0560
+wasm/	v8	zig-previous	6	6	4	0	2	1.2583	6	5.0944
+startup/	zig	v8	1	1	1	0	0	0.1614	1	0.2536
+startup/	zig	zig-previous	1	1	1	0	0	0.9993	1	1.0569
+startup/	v8	zig-previous	1	1	0	0	1	6.1904	1	4.1667
+warm	zig	v8	15	15	0	0	15	6.1200	15	0.3928
+warm	zig	zig-previous	15	15	15	0	0	0.6236	15	1.0123
+warm	v8	zig-previous	15	15	15	0	0	0.1019	15	2.5772
+all-except-startup	zig	v8	59	59	31	0	28	0.6717	59	0.3397
+all-except-startup	zig	zig-previous	59	59	52	0	7	0.7853	59	1.0282
+all-except-startup	v8	zig-previous	59	59	31	0	28	1.1691	59	3.0272
+all-except-startup-and-sums	zig	v8	57	57	29	0	28	0.8395	57	0.3450
+all-except-startup-and-sums	zig	zig-previous	57	57	50	0	7	0.8023	57	1.0267
+all-except-startup-and-sums	v8	zig-previous	57	57	31	0	26	0.9558	57	2.9757
+
+workload	first	second	matched	first_faster	ties	second_faster	median_time_first_over_second	min_time_first_over_second	max_time_first_over_second
+libraries/acorn	zig	v8	33	0	0	33	14.306545	13.094142	17.247698
+libraries/acorn	zig	zig-previous	33	33	0	0	0.886860	0.816908	0.925400
+libraries/acorn	v8	zig-previous	33	33	0	0	0.062042	0.051728	0.067789
+libraries/babel	zig	v8	33	0	0	33	9.827265	8.028967	11.864106
+libraries/babel	zig	zig-previous	33	32	0	1	0.950631	0.883525	1.133161
+libraries/babel	v8	zig-previous	33	33	0	0	0.096253	0.086736	0.117354
+libraries/handlebars	zig	v8	33	0	0	33	5.904067	5.070860	6.466371
+libraries/handlebars	zig	zig-previous	33	33	0	0	0.773719	0.706561	0.812967
+libraries/handlebars	v8	zig-previous	33	33	0	0	0.130892	0.119079	0.139337
+libraries/lodash	zig	v8	33	0	0	33	4.674068	2.943836	5.751694
+libraries/lodash	zig	zig-previous	33	33	0	0	0.744743	0.449149	0.836828
+libraries/lodash	v8	zig-previous	33	33	0	0	0.158510	0.125459	0.171711
+libraries/marked	zig	v8	33	0	0	33	7.310087	6.764483	11.913209
+libraries/marked	zig	zig-previous	33	30	0	3	0.925703	0.790869	1.479963
+libraries/marked	v8	zig-previous	33	33	0	0	0.126384	0.112180	0.140132
+libraries/mustache	zig	v8	33	0	0	33	8.249648	7.539333	9.197408
+libraries/mustache	zig	zig-previous	33	33	0	0	0.880403	0.825400	0.923863
+libraries/mustache	v8	zig-previous	33	33	0	0	0.106704	0.096754	0.113291
+libraries/pako	zig	v8	33	0	0	33	3.963408	3.629493	4.315803
+libraries/pako	zig	zig-previous	33	33	0	0	0.779845	0.739345	0.862361
+libraries/pako	v8	zig-previous	33	33	0	0	0.199592	0.182640	0.207743
+libraries/prettier	zig	v8	33	0	0	33	10.774286	9.812717	16.060448
+libraries/prettier	zig	zig-previous	33	32	0	1	0.889780	0.609401	1.067957
+libraries/prettier	v8	zig-previous	33	33	0	0	0.080909	0.057750	0.093277
+libraries/react	zig	v8	33	0	0	33	15.350213	14.316253	19.383788
+libraries/react	zig	zig-previous	33	33	0	0	0.647928	0.442879	0.680996
+libraries/react	v8	zig-previous	33	33	0	0	0.042293	0.027983	0.045258
+libraries/typescript	zig	v8	33	0	0	33	8.258549	6.033804	10.771898
+libraries/typescript	zig	zig-previous	33	31	0	2	0.897683	0.812695	1.064933
+libraries/typescript	v8	zig-previous	33	33	0	0	0.108764	0.089876	0.152943
+load/acorn	zig	v8	33	0	0	33	1.808757	1.167743	2.154436
+load/acorn	zig	zig-previous	33	31	0	2	0.939588	0.729567	1.416244
+load/acorn	v8	zig-previous	33	33	0	0	0.514352	0.459717	0.657362
+load/babel	zig	v8	33	0	0	33	2.328835	2.112623	2.728102
+load/babel	zig	zig-previous	33	29	0	4	0.950793	0.895718	1.100311
+load/babel	v8	zig-previous	33	33	0	0	0.408538	0.383294	0.448962
+load/handlebars	zig	v8	33	1	0	32	1.236556	0.977786	1.413958
+load/handlebars	zig	zig-previous	33	33	0	0	0.916695	0.797285	0.997805
+load/handlebars	v8	zig-previous	33	33	0	0	0.736301	0.617154	0.991107
+load/lodash	zig	v8	33	21	0	12	0.970405	0.875106	1.129204
+load/lodash	zig	zig-previous	33	33	0	0	0.891989	0.843925	0.986138
+load/lodash	v8	zig-previous	33	28	0	5	0.921617	0.826475	1.090678
+load/marked	zig	v8	33	33	0	0	0.790089	0.699212	0.945092
+load/marked	zig	zig-previous	33	29	0	4	0.941535	0.830500	1.377704
+load/marked	v8	zig-previous	33	1	0	32	1.201455	0.969499	1.457747
+load/mustache	zig	v8	33	33	0	0	0.558482	0.418758	0.640519
+load/mustache	zig	zig-previous	33	27	0	6	0.959921	0.817992	1.183276
+load/mustache	v8	zig-previous	33	0	0	33	1.693881	1.421940	2.155250
+load/pako	zig	v8	33	33	0	0	0.759508	0.687699	0.912334
+load/pako	zig	zig-previous	33	33	0	0	0.447268	0.424581	0.632012
+load/pako	v8	zig-previous	33	33	0	0	0.589449	0.545887	0.740296
+load/prettier	zig	v8	33	0	0	33	2.021915	1.313432	2.198263
+load/prettier	zig	zig-previous	33	33	0	0	0.911130	0.741852	0.979107
+load/prettier	v8	zig-previous	33	33	0	0	0.449914	0.364174	0.721088
+load/react	zig	v8	33	31	0	2	0.886601	0.744683	1.151538
+load/react	zig	zig-previous	33	32	0	1	0.784565	0.678512	1.075616
+load/react	v8	zig-previous	33	31	0	2	0.911010	0.712874	1.085180
+load/typescript	zig	v8	33	0	0	33	2.252685	1.430804	2.388374
+load/typescript	zig	zig-previous	33	33	0	0	0.877108	0.807318	0.971198
+load/typescript	v8	zig-previous	33	33	0	0	0.389874	0.365833	0.579782
+octane/deltablue	zig	v8	33	0	0	33	7.376913	5.112026	8.292463
+octane/deltablue	zig	zig-previous	33	33	0	0	0.320311	0.305313	0.361504
+octane/deltablue	v8	zig-previous	33	33	0	0	0.043449	0.040788	0.070716
+octane/navier-stokes	zig	v8	33	0	0	33	1.686497	1.641958	1.887188
+octane/navier-stokes	zig	zig-previous	33	32	0	1	0.955213	0.907485	1.010652
+octane/navier-stokes	v8	zig-previous	33	33	0	0	0.565445	0.524950	0.594128
+octane/raytrace	zig	v8	33	0	0	33	6.630526	4.865978	6.980242
+octane/raytrace	zig	zig-previous	33	33	0	0	0.222778	0.158082	0.382409
+octane/raytrace	v8	zig-previous	33	33	0	0	0.033695	0.022647	0.056211
+octane/richards	zig	v8	33	0	0	33	1.410741	1.098995	2.299222
+octane/richards	zig	zig-previous	33	33	0	0	0.098066	0.090100	0.153981
+octane/richards	v8	zig-previous	33	33	0	0	0.069130	0.065782	0.086656
+octane/splay	zig	v8	33	0	0	33	4.953660	3.007797	6.107284
+octane/splay	zig	zig-previous	33	33	0	0	0.897381	0.792579	0.953730
+octane/splay	v8	zig-previous	33	33	0	0	0.189976	0.140121	0.304602
+rust/bigint	zig	v8	33	33	0	0	0.410467	0.260422	0.439736
+rust/bigint	zig	zig-previous	33	26	0	7	0.985726	0.943987	1.038279
+rust/bigint	v8	zig-previous	33	0	0	33	2.413545	2.241630	3.720225
+rust/bitwise	zig	v8	33	6	0	27	1.006178	0.989785	1.038521
+rust/bitwise	zig	zig-previous	33	20	0	13	0.998718	0.971588	1.023205
+rust/bitwise	v8	zig-previous	33	26	0	7	0.993223	0.956526	1.015219
+rust/branches	zig	v8	33	1	0	32	1.376344	0.827431	1.488855
+rust/branches	zig	zig-previous	33	18	0	15	0.993292	0.840608	1.519625
+rust/branches	v8	zig-previous	33	31	0	2	0.720301	0.675596	1.412768
+rust/callbacks	zig	v8	33	33	0	0	0.467712	0.439925	0.695230
+rust/callbacks	zig	zig-previous	33	21	0	12	0.991927	0.799774	1.055706
+rust/callbacks	v8	zig-previous	33	0	0	33	2.120651	1.369356	2.200914
+rust/denseArray	zig	v8	33	33	0	0	0.933015	0.617735	0.996071
+rust/denseArray	zig	zig-previous	33	33	0	0	0.950563	0.891907	0.998889
+rust/denseArray	v8	zig-previous	33	3	0	30	1.019329	0.967671	1.617020
+rust/json	zig	v8	33	33	0	0	0.638141	0.592198	0.743391
+rust/json	zig	zig-previous	33	12	0	21	1.013812	0.854597	1.162769
+rust/json	v8	zig-previous	33	0	0	33	1.577645	1.341192	1.722738
+rust/maps	zig	v8	33	33	0	0	0.221747	0.182206	0.266990
+rust/maps	zig	zig-previous	33	26	0	7	0.948499	0.774244	1.124542
+rust/maps	v8	zig-previous	33	0	0	33	4.215153	3.926736	5.007484
+rust/objects	zig	v8	33	33	0	0	0.605462	0.351642	0.650084
+rust/objects	zig	zig-previous	33	22	0	11	0.993785	0.949668	1.040562
+rust/objects	v8	zig-previous	33	0	0	33	1.646647	1.536348	2.804850
+rust/recursion	zig	v8	33	33	0	0	0.026583	0.020763	0.030523
+rust/recursion	zig	zig-previous	33	33	0	0	0.767410	0.498893	0.945401
+rust/recursion	v8	zig-previous	33	0	0	33	29.155431	18.889142	45.533774
+rust/regexp	zig	v8	33	33	0	0	0.352605	0.324180	0.382995
+rust/regexp	zig	zig-previous	33	15	0	18	1.000664	0.942922	1.084299
+rust/regexp	v8	zig-previous	33	0	0	33	2.834623	2.645702	3.081074
+rust/strings	zig	v8	33	0	0	33	2.040516	1.919415	2.742077
+rust/strings	zig	zig-previous	33	15	0	18	1.002270	0.943985	1.267839
+rust/strings	v8	zig-previous	33	33	0	0	0.491809	0.462364	0.509086
+rust/sumSquares	zig	v8	33	33	0	0	0.002941	0.001922	0.003433
+rust/sumSquares	zig	zig-previous	33	33	0	0	0.557305	0.515927	0.646156
+rust/sumSquares	v8	zig-previous	33	0	0	33	189.858523	174.195378	279.974230
+rust/typedArray	zig	v8	33	33	0	0	0.232890	0.205029	0.308812
+rust/typedArray	zig	zig-previous	33	29	0	4	0.956615	0.863667	1.253757
+rust/typedArray	v8	zig-previous	33	0	0	33	4.129836	3.815851	4.695353
+startup/print	zig	v8	603	603	0	0	0.159211	0.080365	0.419931
+startup/print	zig	zig-previous	603	324	0	279	0.990738	0.321651	5.798215
+startup/print	v8	zig-previous	603	0	0	603	6.240928	2.129551	13.807551
+wasm/integer	zig	v8	33	1	0	32	1.028497	0.982264	1.155333
+wasm/integer	zig	zig-previous	33	18	0	15	0.998853	0.958769	1.140311
+wasm/integer	v8	zig-previous	33	31	0	2	0.971033	0.932496	1.012121
+wasm/interop	zig	v8	33	33	0	0	0.099379	0.061732	0.165347
+wasm/interop	zig	zig-previous	33	26	0	7	0.983648	0.880630	1.107172
+wasm/interop	v8	zig-previous	33	0	0	33	9.928716	5.755565	16.035847
+wasm/oscillator	zig	v8	33	6	0	27	1.004247	0.972367	1.017235
+wasm/oscillator	zig	zig-previous	33	17	0	16	0.999749	0.947963	1.020745
+wasm/oscillator	v8	zig-previous	33	25	0	8	0.995942	0.953210	1.025406
+wasm/recursion	zig	v8	33	0	0	33	1.933099	1.411507	2.127183
+wasm/recursion	zig	zig-previous	33	18	0	15	0.998822	0.761630	1.085003
+wasm/recursion	v8	zig-previous	33	33	0	0	0.516576	0.484995	0.541445
+wasm/simd	zig	v8	33	33	0	0	0.903969	0.874710	0.937510
+wasm/simd	zig	zig-previous	33	17	0	16	0.999967	0.971972	1.025869
+wasm/simd	v8	zig-previous	33	0	0	33	1.105172	1.076464	1.133687
+wasm/stencil	zig	v8	33	0	0	33	1.372420	1.323889	1.698551
+wasm/stencil	zig	zig-previous	33	13	0	20	1.003991	0.946990	1.148635
+wasm/stencil	v8	zig-previous	33	33	0	0	0.733183	0.676244	0.751626
+zig/allocation	zig	v8	33	33	0	0	0.040060	0.034606	0.044740
+zig/allocation	zig	zig-previous	33	33	0	0	0.653421	0.589898	0.722044
+zig/allocation	v8	zig-previous	33	0	0	33	16.276307	14.023918	18.750498
+zig/bitwise	zig	v8	33	33	0	0	0.158501	0.153428	0.163817
+zig/bitwise	zig	zig-previous	33	21	0	12	0.997918	0.978978	1.021119
+zig/bitwise	v8	zig-previous	33	0	0	33	6.301228	6.172427	6.477181
+zig/branch	zig	v8	33	33	0	0	0.719034	0.687332	0.740533
+zig/branch	zig	zig-previous	33	22	0	11	0.997065	0.968367	1.013846
+zig/branch	v8	zig-previous	33	0	0	33	1.386366	1.317627	1.446366
+zig/calls	zig	v8	33	33	0	0	0.003736	0.003464	0.004109
+zig/calls	zig	zig-previous	33	33	0	0	0.716621	0.572067	0.777397
+zig/calls	v8	zig-previous	33	0	0	33	189.997707	152.311987	201.019949
+zig/dense-read	zig	v8	33	30	0	3	0.837958	0.813271	1.672819
+zig/dense-read	zig	zig-previous	33	27	0	6	0.995990	0.974778	1.015373
+zig/dense-read	v8	zig-previous	33	3	0	30	1.186609	0.594696	1.228793
+zig/f64-dot	zig	v8	33	6	0	27	1.011675	0.928031	1.061536
+zig/f64-dot	zig	zig-previous	33	25	0	8	0.993569	0.945396	1.030588
+zig/f64-dot	v8	zig-previous	33	30	0	3	0.980717	0.951690	1.077986
+zig/i32-write	zig	v8	33	33	0	0	0.976273	0.379327	0.996352
+zig/i32-write	zig	zig-previous	33	31	0	2	0.990253	0.961162	1.014490
+zig/i32-write	v8	zig-previous	33	4	0	29	1.011549	0.983429	2.627090
+zig/json	zig	v8	33	33	0	0	0.634898	0.580827	0.683045
+zig/json	zig	zig-previous	33	25	0	8	0.970098	0.875716	1.065463
+zig/json	v8	zig-previous	33	0	0	33	1.535956	1.366633	1.658980
+zig/map	zig	v8	33	33	0	0	0.148403	0.128930	0.178256
+zig/map	zig	zig-previous	33	26	0	7	0.984690	0.818689	1.080565
+zig/map	v8	zig-previous	33	0	0	33	6.560871	5.844781	7.862754
+zig/map-mixed	zig	v8	33	32	0	1	0.826612	0.738795	1.212596
+zig/map-mixed	zig	zig-previous	33	29	0	4	0.979938	0.688475	1.015304
+zig/map-mixed	v8	zig-previous	33	3	0	30	1.190153	0.806952	1.315169
+zig/properties	zig	v8	33	33	0	0	0.003111	0.002951	0.003250
+zig/properties	zig	zig-previous	33	33	0	0	0.648022	0.383757	0.686706
+zig/properties	v8	zig-previous	33	0	0	33	208.313366	130.049414	225.157465
+zig/recursive	zig	v8	33	33	0	0	0.006331	0.005989	0.006800
+zig/recursive	zig	zig-previous	33	33	0	0	0.195076	0.174480	0.209255
+zig/recursive	v8	zig-previous	33	0	0	33	30.836198	28.363637	32.781725
+zig/regexp	zig	v8	33	33	0	0	0.561483	0.297804	0.996644
+zig/regexp	zig	zig-previous	33	24	0	9	0.988087	0.621846	1.806990
+zig/regexp	v8	zig-previous	33	0	0	33	1.755937	1.127375	3.278636
+zig/string	zig	v8	33	33	0	0	0.041468	0.024194	0.044158
+zig/string	zig	zig-previous	33	33	0	0	0.698577	0.649558	0.734232
+zig/string	v8	zig-previous	33	0	0	33	16.765777	15.476803	29.780789
+zig/sum	zig	v8	33	33	0	0	0.000457	0.000374	0.000486
+zig/sum	zig	zig-previous	33	33	0	0	0.323777	0.297296	0.349725
+zig/sum	v8	zig-previous	33	0	0	33	702.686961	639.567592	794.333110

@@ -1,0 +1,382 @@
+//! Fixed-size allocation for the non-moving heap. Each aligned page has a
+//! bump cursor and its own recycled slots. Full pages need no list links.
+//! Each size keeps one empty page. The others return to a cache shared by
+//! all sizes, which can give their physical memory back to the system.
+const std = @import("std");
+const builtin = @import("builtin");
+const Allocator = std.mem.Allocator;
+const page_bytes = 32 * 1024;
+
+/// Empty pages, most recently used last. Ownership stays with the engine so
+/// the embedding allocator never observes a partially released allocation.
+/// Reclaiming physical memory is advisory and leaves the addresses usable.
+pub const Pages = struct {
+    pub const Block = [page_bytes]u8;
+    const Slot = *align(page_bytes) Block;
+    a: Allocator,
+    idle: std.ArrayList(Slot) = .empty,
+    /// Every page obtained from the allocator, in use or idle.
+    total: usize = 0,
+    /// The first pages in the list no longer have physical memory.
+    released: usize = 0,
+    /// The fewest idle resident pages at any time in the current window of
+    /// major collections. No allocation phase in it needed these.
+    low: usize = 0,
+    cycles: u8 = 0,
+
+    /// Programs often repeat phases that last several collections. Faulting
+    /// pages back in costs more than allocating from them, so a busy program
+    /// only gives up memory after a long run without using it.
+    const window = 16;
+
+    fn take(self: *Pages) !Slot {
+        if (self.idle.pop()) |page| {
+            self.released = @min(self.released, self.idle.items.len);
+            self.low = @min(self.low, self.resident());
+            return page;
+        }
+        // Returning any page must succeed during a sweep.
+        try self.idle.ensureTotalCapacity(self.a, self.total + 1);
+        const page = try self.a.alignedAlloc(u8, .fromByteUnits(page_bytes), page_bytes);
+        self.total += 1;
+        return page[0..page_bytes];
+    }
+
+    fn give(self: *Pages, page: Slot) void {
+        self.idle.appendAssumeCapacity(page);
+    }
+
+    pub fn resident(self: *const Pages) usize {
+        return self.idle.items.len - self.released;
+    }
+
+    /// Call after a major collection.
+    pub fn decay(self: *Pages) void {
+        self.cycles += 1;
+        if (self.cycles < window) return;
+        self.cycles = 0;
+        self.release(self.low);
+        self.low = self.resident();
+    }
+
+    /// Release every idle page, for hosts with nothing left to run.
+    pub fn trim(self: *Pages) void {
+        self.release(self.resident());
+        self.low = 0;
+        self.cycles = 0;
+    }
+
+    fn release(self: *Pages, wanted: usize) void {
+        const count = @min(wanted, self.resident());
+        // Avoid system calls for amounts that hardly change the footprint.
+        if (count < 8 or builtin.os.tag != .linux or std.heap.pageSize() > page_bytes) return;
+        const cold = self.idle.items[self.released..][0..count];
+        std.mem.sortUnstable(Slot, cold, {}, struct {
+            fn before(_: void, x: Slot, y: Slot) bool {
+                return @intFromPtr(x) < @intFromPtr(y);
+            }
+        }.before);
+        var start: usize = 0;
+        while (start < count) {
+            var end = start + 1;
+            while (end < count and @intFromPtr(cold[end]) == @intFromPtr(cold[end - 1]) + page_bytes) end += 1;
+            _ = std.os.linux.madvise(@ptrCast(cold[start]), (end - start) * page_bytes, std.os.linux.MADV.DONTNEED);
+            start = end;
+        }
+        self.released += count;
+    }
+
+    pub fn deinit(self: *Pages) void {
+        std.debug.assert(self.idle.items.len == self.total);
+        for (self.idle.items) |page| self.a.free(@as([]align(page_bytes) u8, page));
+        self.idle.deinit(self.a);
+        self.* = undefined;
+    }
+};
+
+pub fn Pool(comptime T: type) type {
+    return struct {
+        const Self = @This();
+        const Free = struct { next: ?*Free };
+        const bytes = page_bytes;
+        const Header = struct {
+            prev: ?*Page = null,
+            next: ?*Page = null,
+            free: ?*Free = null,
+            used: usize = 0,
+            cursor: usize = 0,
+        };
+        const capacity = (bytes - @sizeOf(Header)) / @sizeOf(T);
+        const Page = struct {
+            slots: [capacity]T align(bytes),
+            info: Header,
+        };
+        comptime {
+            std.debug.assert(@sizeOf(T) >= @sizeOf(Free) and @alignOf(T) >= @alignOf(Free));
+            std.debug.assert(@sizeOf(Page) == bytes and @alignOf(Page) == bytes);
+            std.debug.assert(capacity > 0);
+        }
+        available: ?*Page = null,
+        spare: ?*Page = null,
+        pages: usize = 0,
+        budget: ?*@import("heap_budget.zig") = null,
+
+        fn push(self: *Self, page: *Page) void {
+            page.info.prev = null;
+            page.info.next = self.available;
+            if (self.available) |head| head.info.prev = page;
+            self.available = page;
+        }
+        fn unlink(self: *Self, page: *Page) void {
+            const prev = page.info.prev;
+            const next = page.info.next;
+            if (prev) |p| p.info.next = next else self.available = next;
+            if (next) |n| n.info.prev = prev;
+        }
+
+        fn newPage(self: *Self, source: *Pages) !*Page {
+            const p = @as(*Page, @ptrCast(try source.take()));
+            p.info = .{};
+            self.push(p);
+            self.pages += 1;
+            return p;
+        }
+
+        pub fn create(self: *Self, source: *Pages) !*T {
+            if (self.budget) |b| try b.charge(@sizeOf(T));
+            errdefer if (self.budget) |b| b.release(@sizeOf(T));
+            const page = self.available orelse try self.newPage(source);
+            const h = &page.info;
+            if (h.used == 0) self.spare = null;
+            h.used += 1;
+            if (h.used == capacity) self.unlink(page);
+            if (h.free) |node| {
+                h.free = node.next;
+                return @ptrCast(@alignCast(node));
+            }
+            const slot = &page.slots[h.cursor];
+            h.cursor += 1;
+            return slot;
+        }
+
+        /// Reserve up to limit consecutive slots. A fragmented page with
+        /// no tail can still satisfy a request with one recycled slot.
+        /// Each returned slot has the same lifetime as a single create().
+        pub fn createBatch(self: *Self, source: *Pages, limit: usize) ![]T {
+            std.debug.assert(limit != 0);
+            // Check the entire request before publishing the first slot.
+            if (self.budget) |b| try b.check(limit *| @sizeOf(T));
+            const page = self.available orelse try self.newPage(source);
+            const h = &page.info;
+            if (h.cursor == capacity) return @as(*[1]T, @ptrCast(try self.create(source)));
+            const n = @min(capacity - h.cursor, limit);
+            if (self.budget) |b| b.used += n * @sizeOf(T);
+            const start = h.cursor;
+            if (h.used == 0) self.spare = null;
+            h.cursor += n;
+            h.used += n;
+            if (h.used == capacity) self.unlink(page);
+            return page.slots[start..h.cursor];
+        }
+
+        pub fn destroy(self: *Self, source: *Pages, ptr: *T) void {
+            _ = self.destroyBatch(source, ptr, {});
+        }
+
+        /// Return a slot, optionally reclaiming preceding slots in one
+        /// step when the first object is at the bump cursor. Earlier slots
+        /// may be free. A visitor must establish ownership by address
+        /// before inspecting any contents. A rejected slot stays intact.
+        pub fn destroyBatch(self: *Self, source: *Pages, ptr: *T, visitor: anytype) usize {
+            const address = @intFromPtr(ptr);
+            const page: *Page = @ptrFromInt(address & ~@as(usize, bytes - 1));
+            const h = &page.info;
+            std.debug.assert(h.used != 0 and (address - @intFromPtr(&page.slots)) % @sizeOf(T) == 0);
+            if (h.used == capacity) self.push(page);
+            var removed: usize = 1;
+            if (@TypeOf(visitor) != void and &page.slots[h.cursor - 1] == ptr) {
+                while (removed < h.cursor and removed < h.used and visitor.take(&page.slots[h.cursor - removed - 1])) removed += 1;
+                h.cursor -= removed;
+                @memset(page.slots[h.cursor..][0..removed], undefined);
+            } else {
+                ptr.* = undefined;
+                const node: *Free = @ptrCast(ptr);
+                node.next = h.free;
+                h.free = node;
+            }
+            h.used -= removed;
+            if (self.budget) |b| b.release(removed * @sizeOf(T));
+            if (h.used == 0) {
+                if (self.spare != null) {
+                    self.unlink(page);
+                    source.give(@ptrCast(page));
+                    self.pages -= 1;
+                } else {
+                    // Reopen the entire contiguous tail for the next batch.
+                    h.cursor = 0;
+                    h.free = null;
+                    self.spare = page;
+                }
+            }
+            return removed;
+        }
+
+        pub fn deinit(self: *Self, source: *Pages) void {
+            std.debug.assert(self.pages == @intFromBool(self.spare != null));
+            if (self.spare) |page| source.give(@ptrCast(page));
+            self.* = .{};
+        }
+    };
+}
+
+test "pages reuse released slots and return all but one empty page" {
+    const Record = struct { fields: [16]u64 };
+    const a = std.testing.allocator;
+    var pages = Pages{ .a = a };
+    defer pages.deinit();
+    var pool = Pool(Record){};
+    defer pool.deinit(&pages);
+    var pointers: [800]*Record = undefined;
+    for (&pointers, 0..) |*slot, i| {
+        slot.* = try pool.create(&pages);
+        slot.*.fields[0] = i;
+    }
+    const full = pool.pages;
+    try std.testing.expect(full > 1);
+    for (pointers, 0..) |v, i| if (i % 2 == 0) {
+        pool.destroy(&pages, v);
+    };
+    for (&pointers, 0..) |*slot, i| if (i % 2 == 0) {
+        slot.* = try pool.create(&pages);
+        slot.*.fields[0] = i;
+    };
+    try std.testing.expect(pool.pages <= full + 1);
+    for (pointers, 0..) |v, i| {
+        try std.testing.expectEqual(i, v.fields[0]);
+        pool.destroy(&pages, v);
+    }
+    try std.testing.expectEqual(1, pool.pages);
+    pool.destroy(&pages, try pool.create(&pages));
+}
+
+test "batch slots survive fragmented pages and can be freed in any order" {
+    const Record = struct { fields: [32]usize };
+    const a = std.testing.allocator;
+    var pages = Pages{ .a = a };
+    defer pages.deinit();
+    var pool = Pool(Record){};
+    defer pool.deinit(&pages);
+    const page = try pool.createBatch(&pages, 1000);
+    const n = page.len;
+    try std.testing.expect(n > 8 and n < 1000);
+    for (page, 0..) |*v, i| v.fields[1] = i;
+    pool.destroy(&pages, &page[3]);
+    const one = try pool.createBatch(&pages, n);
+    try std.testing.expectEqual(1, one.len);
+    try std.testing.expect(&one[0] == &page[3]);
+    one[0].fields[1] = 3;
+    const more = try pool.createBatch(&pages, 5);
+    pool.destroy(&pages, &more[1]);
+    const tail = try pool.createBatch(&pages, 1000);
+    try std.testing.expectEqual(n - 5, tail.len);
+    for (tail) |*item| pool.destroy(&pages, item);
+    for (page, 0..) |*item, i| {
+        try std.testing.expectEqual(i, item.fields[1]);
+        pool.destroy(&pages, item);
+    }
+    for (more, 0..) |*item, i| if (i != 1) {
+        pool.destroy(&pages, item);
+    };
+    try std.testing.expectEqual(1, pool.pages);
+    const again = try pool.createBatch(&pages, n);
+    try std.testing.expectEqual(n, again.len);
+    for (again) |*item| pool.destroy(&pages, item);
+}
+
+test "suffix release stops at surviving and recycled slots" {
+    const Record = struct { id: usize, other: usize };
+    const Range = struct {
+        limit: usize,
+        calls: usize = 0,
+        pub fn take(self: *@This(), item: *Record) bool {
+            self.calls += 1;
+            return @intFromPtr(item) >= self.limit;
+        }
+    };
+    const a = std.testing.allocator;
+    var pages = Pages{ .a = a };
+    defer pages.deinit();
+    var pool = Pool(Record){};
+    defer pool.deinit(&pages);
+    const block = try pool.createBatch(&pages, 10000);
+    const last = block.len - 1;
+    for (block, 0..) |*item, i| item.* = .{ .id = i, .other = i * 2 };
+    var range = Range{ .limit = @intFromPtr(&block[9]) };
+    // This release is in the middle of a full page. A batch must not
+    // be inferred from the addresses alone.
+    try std.testing.expectEqual(1, pool.destroyBatch(&pages, &block[7], &range));
+    try std.testing.expectEqual(0, range.calls);
+    try std.testing.expectEqual(block.len - 9, pool.destroyBatch(&pages, &block[last], &range));
+    try std.testing.expectEqual(block.len - 9, range.calls);
+    try std.testing.expectEqual(8, block[8].id);
+    const suffix = try pool.createBatch(&pages, 10000);
+    try std.testing.expect(&suffix[0] == &block[9]);
+    try std.testing.expectEqual(block.len - 9, suffix.len);
+    const recycled = try pool.create(&pages);
+    try std.testing.expect(recycled == &block[7]);
+    recycled.* = .{ .id = 42, .other = 42 };
+    try std.testing.expectEqual(8, block[8].id);
+    try std.testing.expectEqual(42, block[7].id);
+    const another = try pool.createBatch(&pages, 22);
+    range.limit = 0;
+    try std.testing.expectEqual(22, pool.destroyBatch(&pages, &another[21], &range));
+    try std.testing.expectEqual(block.len, pool.destroyBatch(&pages, &block[last], &range));
+    try std.testing.expectEqual(1, pool.pages);
+}
+
+test "idle pages move between sizes and only unused ones are released" {
+    const Small = struct { fields: [4]usize };
+    const Large = struct { fields: [64]usize };
+    const a = std.testing.allocator;
+    var pages = Pages{ .a = a };
+    defer pages.deinit();
+    var small = Pool(Small){};
+    defer small.deinit(&pages);
+    var large = Pool(Large){};
+    defer large.deinit(&pages);
+    var items: std.ArrayList(*Large) = .empty;
+    defer items.deinit(a);
+    for (0..3) |round| {
+        for (0..2000) |i| {
+            const item = try large.create(&pages);
+            item.fields[63] = i;
+            try items.append(a, item);
+        }
+        for (items.items, 0..) |item, i| {
+            try std.testing.expectEqual(i, item.fields[63]);
+            large.destroy(&pages, item);
+        }
+        items.clearRetainingCapacity();
+        // Repeated phases keep the pages, except for the one that the
+        // pool itself holds.
+        for (0..3) |_| pages.decay();
+        try std.testing.expectEqual(pages.idle.items.len, pages.resident());
+        try std.testing.expect(round == 0 or pages.total < 70);
+    }
+    const total = pages.total;
+    // The first window includes the phases above. Nothing allocates in the next.
+    for (0..2 * Pages.window) |_| pages.decay();
+    if (builtin.os.tag == .linux and std.heap.pageSize() <= page_bytes) try std.testing.expectEqual(0, pages.resident());
+    var rows: std.ArrayList(*Small) = .empty;
+    defer rows.deinit(a);
+    for (0..4000) |i| {
+        const item = try small.create(&pages);
+        item.fields = @splat(i);
+        try rows.append(a, item);
+    }
+    try std.testing.expectEqual(total, pages.total);
+    for (rows.items, 0..) |item, i| {
+        try std.testing.expectEqual(@as([4]usize, @splat(i)), item.fields);
+        small.destroy(&pages, item);
+    }
+}

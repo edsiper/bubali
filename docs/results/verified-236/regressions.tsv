@@ -1,0 +1,19 @@
+build	mode	ctor-family	shorter-json	error-preview	regexp
+d8	native	true false	true true true	190 true	true false 1
+220	off	true false	true true true	221 true	false false 1
+220	baseline	true false	true true true	221 true	false false 1
+220	auto	true false	true true true	221 true	true false 1
+220	optimized	true false	true true true	221 true	true false 1
+235	off	true false	false false true	609 false	false false 1
+235	baseline	true false	false false true	609 false	false false 1
+235	auto	false false	false false true	609 false	true true 1
+235	optimized	false false	false false true	609 false	true true 1
+235-A64	auto	false false	false false true	609 false	true true 1
+235-A64	optimized	false false	false false true	609 false	true true 1
+220	optimized	true false	true true true	221 true	true false 1
+236	off	true false	true true true	190 true	false false 1
+236	baseline	true false	true true true	190 true	false false 1
+236	auto	true false	true true true	190 true	true false 1
+236	optimized	true false	true true true	190 true	true false 1
+236-A64	auto	true false	true true true	190 true	true false 1
+236-A64	optimized	true false	true true true	190 true	true false 1

@@ -1,0 +1,483 @@
+workload	metric	consistent_leader	narrowest_runner_up_over_leader	leader_1	leader_2	leader_3
+libraries/acorn	ns/op	v8	16.619003	v8	v8	v8
+libraries/acorn	RSS_KiB	zig	2.477646	zig	zig	zig
+libraries/babel	ns/op	v8	10.932619	v8	v8	v8
+libraries/babel	RSS_KiB	rust	1.434633	rust	rust	rust
+libraries/handlebars	ns/op	v8	8.314264	v8	v8	v8
+libraries/handlebars	RSS_KiB	zig	1.898039	zig	zig	zig
+libraries/lodash	ns/op	v8	10.002951	v8	v8	v8
+libraries/lodash	RSS_KiB	zig	1.039295	zig	zig	zig
+libraries/marked	ns/op	v8	7.923656	v8	v8	v8
+libraries/marked	RSS_KiB	zig	1.639808	zig	zig	zig
+libraries/mustache	ns/op	v8	11.119904	v8	v8	v8
+libraries/mustache	RSS_KiB	zig	3.051293	zig	zig	zig
+libraries/pako	ns/op	v8	5.913836	v8	v8	v8
+libraries/pako	RSS_KiB	zig	1.075223	zig	zig	zig
+libraries/prettier	ns/op	v8	12.774956	v8	v8	v8
+libraries/prettier	RSS_KiB	rust	1.410232	rust	rust	rust
+libraries/react	ns/op	v8	23.711240	v8	v8	v8
+libraries/react	RSS_KiB	zig	1.726983	zig	zig	zig
+libraries/typescript	ns/op	v8	9.942137	v8	v8	v8
+libraries/typescript	RSS_KiB	rust	1.084266	rust	rust	rust
+load/acorn	ns/op	v8	1.597446	v8	v8	v8
+load/acorn	RSS_KiB	zig	1.671173	zig	zig	zig
+load/babel	ns/op	v8	2.746986	v8	v8	v8
+load/babel	RSS_KiB	v8	2.110427	v8	v8	v8
+load/handlebars	ns/op	v8	1.231811	v8	v8	v8
+load/handlebars	RSS_KiB	zig	1.837918	zig	zig	zig
+load/lodash	ns/op	v8	1.214680	v8	v8	v8
+load/lodash	RSS_KiB	zig	1.313869	zig	zig	zig
+load/marked	ns/op	varies	1.064087	zig	zig	v8
+load/marked	RSS_KiB	zig	1.551171	zig	zig	zig
+load/mustache	ns/op	zig	1.190068	zig	zig	zig
+load/mustache	RSS_KiB	zig	2.381313	zig	zig	zig
+load/pako	ns/op	varies	1.148420	zig	zig	v8
+load/pako	RSS_KiB	zig	2.157401	zig	zig	zig
+load/prettier	ns/op	v8	2.203931	v8	v8	v8
+load/prettier	RSS_KiB	v8	1.537280	v8	v8	v8
+load/react	ns/op	v8	1.011596	v8	v8	v8
+load/react	RSS_KiB	zig	1.494922	zig	zig	zig
+load/typescript	ns/op	v8	2.685827	v8	v8	v8
+load/typescript	RSS_KiB	v8	2.622529	v8	v8	v8
+octane/deltablue	ns/op	v8	36.073989	v8	v8	v8
+octane/deltablue	RSS_KiB	zig	2.275653	zig	zig	zig
+octane/navier-stokes	ns/op	v8	1.777066	v8	v8	v8
+octane/navier-stokes	RSS_KiB	zig	2.294923	zig	zig	zig
+octane/raytrace	ns/op	v8	29.701518	v8	v8	v8
+octane/raytrace	RSS_KiB	zig	1.406583	zig	zig	zig
+octane/richards	ns/op	v8	17.015324	v8	v8	v8
+octane/richards	RSS_KiB	zig	2.871333	zig	zig	zig
+octane/splay	ns/op	v8	5.040607	v8	v8	v8
+octane/splay	RSS_KiB	varies	1.004630	zig	zig	v8
+rust/bigint	ns/op	rust	1.023631	rust	rust	rust
+rust/bigint	RSS_KiB	zig	3.180747	zig	zig	zig
+rust/bitwise	ns/op	varies	1.008220	v8	zig	v8
+rust/bitwise	RSS_KiB	zig	3.378756	zig	zig	zig
+rust/branches	ns/op	v8	1.428374	v8	v8	v8
+rust/branches	RSS_KiB	zig	3.391335	zig	zig	zig
+rust/callbacks	ns/op	rust	1.715997	rust	rust	rust
+rust/callbacks	RSS_KiB	zig	1.984114	zig	zig	zig
+rust/denseArray	ns/op	varies	1.003577	zig	v8	v8
+rust/denseArray	RSS_KiB	rust	1.154146	rust	rust	rust
+rust/json	ns/op	zig	1.552910	zig	zig	zig
+rust/json	RSS_KiB	zig	3.386322	zig	zig	zig
+rust/maps	ns/op	zig	1.263059	zig	zig	zig
+rust/maps	RSS_KiB	zig	1.162324	zig	zig	zig
+rust/objects	ns/op	zig	1.554172	zig	zig	zig
+rust/objects	RSS_KiB	zig	3.020113	zig	zig	zig
+rust/recursion	ns/op	rust	8.840007	rust	rust	rust
+rust/recursion	RSS_KiB	zig	3.561146	zig	zig	zig
+rust/regexp	ns/op	zig	1.366133	zig	zig	zig
+rust/regexp	RSS_KiB	zig	3.159780	zig	zig	zig
+rust/strings	ns/op	v8	1.997762	v8	v8	v8
+rust/strings	RSS_KiB	zig	1.941592	zig	zig	zig
+rust/sumSquares	ns/op	rust	1.592811	rust	rust	rust
+rust/sumSquares	RSS_KiB	zig	3.550035	zig	zig	zig
+rust/typedArray	ns/op	zig	2.613292	zig	zig	zig
+rust/typedArray	RSS_KiB	zig	1.305489	zig	zig	zig
+startup/print	ns/op	zig	1.745014	zig	zig	zig
+startup/print	RSS_KiB	zig	3.099738	zig	zig	zig
+wasm/integer	ns/op	v8	1.021618	v8	v8	v8
+wasm/integer	RSS_KiB	zig	3.254009	zig	zig	zig
+wasm/interop	ns/op	rust	2.563163	rust	rust	rust
+wasm/interop	RSS_KiB	zig	3.209750	zig	zig	zig
+wasm/oscillator	ns/op	varies	1.004459	zig	zig	v8
+wasm/oscillator	RSS_KiB	zig	3.193072	zig	zig	zig
+wasm/recursion	ns/op	v8	1.144840	v8	v8	v8
+wasm/recursion	RSS_KiB	zig	3.274535	zig	zig	zig
+wasm/simd	ns/op	rust	1.045948	rust	rust	rust
+wasm/simd	RSS_KiB	zig	3.236690	zig	zig	zig
+wasm/stencil	ns/op	v8	1.076735	v8	v8	v8
+wasm/stencil	RSS_KiB	zig	3.074924	zig	zig	zig
+zig/allocation	ns/op	zig	11.639492	zig	zig	zig
+zig/allocation	RSS_KiB	zig	2.950553	zig	zig	zig
+zig/bitwise	ns/op	zig	1.353350	zig	zig	zig
+zig/bitwise	RSS_KiB	zig	2.915827	zig	zig	zig
+zig/branch	ns/op	zig	1.162215	zig	zig	zig
+zig/branch	RSS_KiB	zig	2.924126	zig	zig	zig
+zig/calls	ns/op	zig	4.954629	zig	zig	zig
+zig/calls	RSS_KiB	zig	2.937722	zig	zig	zig
+zig/dense-read	ns/op	rust	1.768869	rust	rust	rust
+zig/dense-read	RSS_KiB	zig	2.940130	zig	zig	zig
+zig/f64-dot	ns/op	v8	1.011052	v8	v8	v8
+zig/f64-dot	RSS_KiB	zig	2.925311	zig	zig	zig
+zig/i32-write	ns/op	rust	1.191665	rust	rust	rust
+zig/i32-write	RSS_KiB	zig	2.947244	zig	zig	zig
+zig/json	ns/op	zig	1.269558	zig	zig	zig
+zig/json	RSS_KiB	zig	3.213311	zig	zig	zig
+zig/map	ns/op	zig	1.161662	zig	zig	zig
+zig/map	RSS_KiB	rust	1.027822	rust	rust	rust
+zig/map-mixed	ns/op	zig	1.196972	zig	zig	zig
+zig/map-mixed	RSS_KiB	zig	1.017912	zig	zig	zig
+zig/properties	ns/op	rust	13.482037	rust	rust	rust
+zig/properties	RSS_KiB	zig	2.916420	zig	zig	zig
+zig/recursive	ns/op	rust	19.373881	rust	rust	rust
+zig/recursive	RSS_KiB	zig	3.078245	zig	zig	zig
+zig/regexp	ns/op	rust	1.890593	rust	rust	rust
+zig/regexp	RSS_KiB	zig	2.823920	zig	zig	zig
+zig/string	ns/op	zig	16.059250	zig	zig	zig
+zig/string	RSS_KiB	zig	2.906287	zig	zig	zig
+zig/sum	ns/op	rust	2.638868	rust	rust	rust
+zig/sum	RSS_KiB	zig	3.075282	zig	zig	zig
+
+workload	metric	A	B	runs_A	runs_tied	runs_B	trials_A	trials_tied	trials_B	A_over_B_1	A_over_B_2	A_over_B_3
+libraries/acorn	ns/op	zig	rust	3	0	0	21	0	0	0.095685	0.090998	0.096845
+libraries/acorn	ns/op	zig	v8	0	0	3	0	0	21	17.141044	16.619003	18.627092
+libraries/acorn	ns/op	rust	v8	0	0	3	0	0	21	179.140108	182.630239	192.339555
+libraries/acorn	RSS_KiB	zig	rust	3	0	0	21	0	0	0.387820	0.387770	0.403609
+libraries/acorn	RSS_KiB	zig	v8	3	0	0	21	0	0	0.335762	0.335487	0.342449
+libraries/acorn	RSS_KiB	rust	v8	3	0	0	21	0	0	0.865767	0.865172	0.848467
+libraries/babel	ns/op	zig	rust	3	0	0	21	0	0	0.182109	0.187157	0.195867
+libraries/babel	ns/op	zig	v8	0	0	3	0	0	21	11.818898	10.932619	21.121367
+libraries/babel	ns/op	rust	v8	0	0	3	0	0	21	64.900278	58.414158	107.835486
+libraries/babel	RSS_KiB	zig	rust	0	0	3	0	0	21	1.467883	1.467556	1.492217
+libraries/babel	RSS_KiB	zig	v8	2	0	1	15	0	6	0.935932	1.022949	0.958328
+libraries/babel	RSS_KiB	rust	v8	3	0	0	21	0	0	0.637607	0.697042	0.642218
+libraries/handlebars	ns/op	zig	rust	3	0	0	21	0	0	0.150013	0.135190	0.132202
+libraries/handlebars	ns/op	zig	v8	0	0	3	0	0	21	8.314264	9.351130	8.416290
+libraries/handlebars	ns/op	rust	v8	0	0	3	0	0	21	55.423624	69.170204	63.662177
+libraries/handlebars	RSS_KiB	zig	rust	3	0	0	21	0	0	0.492469	0.493100	0.526860
+libraries/handlebars	RSS_KiB	zig	v8	3	0	0	21	0	0	0.312010	0.312622	0.331142
+libraries/handlebars	RSS_KiB	rust	v8	3	0	0	21	0	0	0.633562	0.633992	0.628520
+libraries/lodash	ns/op	zig	rust	3	0	0	21	0	0	0.114730	0.107512	0.111228
+libraries/lodash	ns/op	zig	v8	0	0	3	0	0	21	10.021979	10.118806	10.002951
+libraries/lodash	ns/op	rust	v8	0	0	3	0	0	21	87.352777	94.118155	89.931915
+libraries/lodash	RSS_KiB	zig	rust	3	0	0	21	0	0	0.692397	0.692526	0.962191
+libraries/lodash	RSS_KiB	zig	v8	3	0	0	21	0	0	0.484840	0.482276	0.675055
+libraries/lodash	RSS_KiB	rust	v8	3	0	0	21	0	0	0.700235	0.696401	0.701581
+libraries/marked	ns/op	zig	rust	3	0	0	21	0	0	0.126764	0.122742	0.129692
+libraries/marked	ns/op	zig	v8	0	0	3	0	0	21	7.923656	8.124017	8.029869
+libraries/marked	ns/op	rust	v8	0	0	3	0	0	21	62.507263	66.187572	61.914827
+libraries/marked	RSS_KiB	zig	rust	3	0	0	21	0	0	0.593762	0.594784	0.609827
+libraries/marked	RSS_KiB	zig	v8	3	0	0	21	0	0	0.264356	0.265544	0.273382
+libraries/marked	RSS_KiB	rust	v8	3	0	0	21	0	0	0.445222	0.446454	0.448294
+libraries/mustache	ns/op	zig	rust	3	0	0	21	0	0	0.186546	0.175460	0.174598
+libraries/mustache	ns/op	zig	v8	0	0	3	0	0	21	11.119904	11.472993	11.505144
+libraries/mustache	ns/op	rust	v8	0	0	3	0	0	21	59.609328	65.388146	65.894945
+libraries/mustache	RSS_KiB	zig	rust	3	0	0	21	0	0	0.313230	0.309431	0.327730
+libraries/mustache	RSS_KiB	zig	v8	3	0	0	21	0	0	0.239523	0.238257	0.249080
+libraries/mustache	RSS_KiB	rust	v8	3	0	0	21	0	0	0.764688	0.769984	0.760016
+libraries/pako	ns/op	zig	rust	3	0	0	21	0	0	0.072037	0.071462	0.071764
+libraries/pako	ns/op	zig	v8	0	0	3	0	0	21	5.913836	5.981785	6.035983
+libraries/pako	ns/op	rust	v8	0	0	3	0	0	21	82.093940	83.706020	84.108214
+libraries/pako	RSS_KiB	zig	rust	3	0	0	21	0	0	0.914050	0.919545	0.930040
+libraries/pako	RSS_KiB	zig	v8	3	0	0	21	0	0	0.314863	0.315598	0.290069
+libraries/pako	RSS_KiB	rust	v8	3	0	0	21	0	0	0.344470	0.343212	0.311888
+libraries/prettier	ns/op	zig	rust	3	0	0	21	0	0	0.145799	0.133766	0.138217
+libraries/prettier	ns/op	zig	v8	0	0	3	0	0	21	12.774956	13.491966	16.953417
+libraries/prettier	ns/op	rust	v8	0	0	3	0	0	21	87.620546	100.862713	122.657741
+libraries/prettier	RSS_KiB	zig	rust	0	0	3	0	0	21	1.410232	1.410637	1.437846
+libraries/prettier	RSS_KiB	zig	v8	3	0	0	20	0	1	0.928589	0.936685	0.924037
+libraries/prettier	RSS_KiB	rust	v8	3	0	0	20	0	1	0.658466	0.664015	0.642654
+libraries/react	ns/op	zig	rust	3	0	0	21	0	0	0.201479	0.219940	0.193656
+libraries/react	ns/op	zig	v8	0	0	3	0	0	21	23.711240	31.899258	24.597083
+libraries/react	ns/op	rust	v8	0	0	3	0	0	21	117.686110	145.036353	127.014278
+libraries/react	RSS_KiB	zig	rust	3	0	0	21	0	0	0.552790	0.551634	0.579045
+libraries/react	RSS_KiB	zig	v8	3	0	0	21	0	0	0.253499	0.253697	0.267024
+libraries/react	RSS_KiB	rust	v8	3	0	0	21	0	0	0.458581	0.459901	0.461145
+libraries/typescript	ns/op	zig	rust	3	0	0	21	0	0	0.189926	0.187165	0.195015
+libraries/typescript	ns/op	zig	v8	0	0	3	0	0	21	10.134421	9.942137	21.272480
+libraries/typescript	ns/op	rust	v8	0	0	3	0	0	21	53.359750	53.119626	109.080999
+libraries/typescript	RSS_KiB	zig	rust	0	0	3	0	0	21	1.275751	1.275463	1.277196
+libraries/typescript	RSS_KiB	zig	v8	1	0	2	4	0	17	1.168431	1.176337	0.992456
+libraries/typescript	RSS_KiB	rust	v8	3	0	0	18	0	3	0.915877	0.922283	0.777058
+load/acorn	ns/op	zig	rust	3	0	0	21	0	0	0.129265	0.128692	0.130002
+load/acorn	ns/op	zig	v8	0	0	3	0	0	21	1.791857	1.597446	3.347885
+load/acorn	ns/op	rust	v8	0	0	3	0	0	21	13.861914	12.412955	25.752549
+load/acorn	RSS_KiB	zig	rust	3	0	0	21	0	0	0.416013	0.416013	0.442882
+load/acorn	RSS_KiB	zig	v8	3	0	0	21	0	0	0.565829	0.551454	0.598382
+load/acorn	RSS_KiB	rust	v8	0	0	3	0	0	21	1.360125	1.325571	1.351110
+load/babel	ns/op	zig	rust	3	0	0	21	0	0	0.387540	0.354091	0.410455
+load/babel	ns/op	zig	v8	0	0	3	0	0	21	2.758207	2.746986	3.604673
+load/babel	ns/op	rust	v8	0	0	3	0	0	21	7.117216	7.757850	8.782146
+load/babel	RSS_KiB	zig	rust	0	0	3	0	0	21	1.598569	1.597015	1.622389
+load/babel	RSS_KiB	zig	v8	0	0	3	0	0	21	3.373662	3.428720	3.554878
+load/babel	RSS_KiB	rust	v8	0	0	3	0	0	21	2.110427	2.146956	2.191137
+load/handlebars	ns/op	zig	rust	3	0	0	21	0	0	0.475657	0.478335	0.505626
+load/handlebars	ns/op	zig	v8	0	0	3	0	0	21	1.231811	1.314301	1.384061
+load/handlebars	ns/op	rust	v8	0	0	3	0	0	21	2.589702	2.747660	2.737318
+load/handlebars	RSS_KiB	zig	rust	3	0	0	21	0	0	0.510986	0.509689	0.544094
+load/handlebars	RSS_KiB	zig	v8	3	0	0	21	0	0	0.500985	0.499019	0.523754
+load/handlebars	RSS_KiB	rust	v8	3	0	0	21	0	0	0.980428	0.979066	0.962617
+load/lodash	ns/op	zig	rust	3	0	0	21	0	0	0.365925	0.368658	0.382092
+load/lodash	ns/op	zig	v8	0	0	3	2	0	19	1.214680	1.231336	1.464913
+load/lodash	ns/op	rust	v8	0	0	3	0	0	21	3.319481	3.340049	3.833933
+load/lodash	RSS_KiB	zig	rust	3	0	0	21	0	0	0.716793	0.715248	0.761111
+load/lodash	RSS_KiB	zig	v8	3	0	0	21	0	0	0.601904	0.592303	0.643045
+load/lodash	RSS_KiB	rust	v8	3	0	0	21	0	0	0.839719	0.828109	0.844877
+load/marked	ns/op	zig	rust	3	0	0	21	0	0	0.248658	0.247718	0.261992
+load/marked	ns/op	zig	v8	2	0	1	14	0	7	0.768468	0.813772	1.064087
+load/marked	ns/op	rust	v8	0	0	3	0	0	21	3.090463	3.285078	4.061528
+load/marked	RSS_KiB	zig	rust	3	0	0	21	0	0	0.622912	0.622392	0.644674
+load/marked	RSS_KiB	zig	v8	3	0	0	21	0	0	0.486783	0.487685	0.475072
+load/marked	RSS_KiB	rust	v8	3	0	0	21	0	0	0.781464	0.783566	0.736918
+load/mustache	ns/op	zig	rust	3	0	0	21	0	0	0.227949	0.243122	0.263313
+load/mustache	ns/op	zig	v8	3	0	0	21	0	0	0.613267	0.660696	0.840288
+load/mustache	ns/op	rust	v8	0	0	3	0	0	21	2.690367	2.717549	3.191210
+load/mustache	RSS_KiB	zig	rust	3	0	0	21	0	0	0.406360	0.400627	0.419936
+load/mustache	RSS_KiB	zig	v8	3	0	0	21	0	0	0.305508	0.306177	0.325613
+load/mustache	RSS_KiB	rust	v8	3	0	0	21	0	0	0.751816	0.764244	0.775387
+load/pako	ns/op	zig	rust	3	0	0	21	0	0	0.206571	0.218184	0.216994
+load/pako	ns/op	zig	v8	2	0	1	14	0	7	0.837749	0.870762	1.596578
+load/pako	ns/op	rust	v8	0	0	3	0	0	21	4.055498	3.990958	7.357718
+load/pako	RSS_KiB	zig	rust	3	0	0	21	0	0	0.438742	0.435788	0.463521
+load/pako	RSS_KiB	zig	v8	3	0	0	21	0	0	0.348812	0.347577	0.360193
+load/pako	RSS_KiB	rust	v8	3	0	0	21	0	0	0.795026	0.797583	0.777081
+load/prettier	ns/op	zig	rust	3	0	0	21	0	0	0.271810	0.263228	0.280468
+load/prettier	ns/op	zig	v8	0	0	3	0	0	21	2.203931	2.250162	3.636683
+load/prettier	ns/op	rust	v8	0	0	3	0	0	21	8.108343	8.548349	12.966457
+load/prettier	RSS_KiB	zig	rust	0	0	3	0	0	21	1.572329	1.571657	1.607850
+load/prettier	RSS_KiB	zig	v8	0	0	3	0	0	21	2.457651	2.416078	2.638633
+load/prettier	RSS_KiB	rust	v8	0	0	3	0	0	21	1.563064	1.537280	1.641093
+load/react	ns/op	zig	rust	3	0	0	21	0	0	0.323713	0.344808	0.347779
+load/react	ns/op	zig	v8	0	0	3	1	0	20	1.011596	1.128720	1.243915
+load/react	ns/op	rust	v8	0	0	3	0	0	21	3.124979	3.273474	3.576743
+load/react	RSS_KiB	zig	rust	3	0	0	21	0	0	0.645523	0.643546	0.668931
+load/react	RSS_KiB	zig	v8	3	0	0	21	0	0	0.526956	0.523347	0.549049
+load/react	RSS_KiB	rust	v8	3	0	0	21	0	0	0.816324	0.813224	0.820786
+load/typescript	ns/op	zig	rust	3	0	0	21	0	0	0.566516	0.555374	0.567725
+load/typescript	ns/op	zig	v8	0	0	3	0	0	21	2.702135	2.685827	3.675213
+load/typescript	ns/op	rust	v8	0	0	3	0	0	21	4.769745	4.836072	6.473579
+load/typescript	RSS_KiB	zig	rust	0	0	3	0	0	21	1.275319	1.275290	1.278033
+load/typescript	RSS_KiB	zig	v8	0	0	3	0	0	21	3.344560	3.372106	3.495242
+load/typescript	RSS_KiB	rust	v8	0	0	3	0	0	21	2.622529	2.644187	2.734862
+octane/deltablue	ns/op	zig	rust	3	0	0	21	0	0	0.202440	0.201432	0.199633
+octane/deltablue	ns/op	zig	v8	0	0	3	0	0	21	36.445391	36.348866	36.073989
+octane/deltablue	ns/op	rust	v8	0	0	3	0	0	21	180.030890	180.451966	180.701105
+octane/deltablue	RSS_KiB	zig	rust	3	0	0	21	0	0	0.350413	0.350529	0.439434
+octane/deltablue	RSS_KiB	zig	v8	3	0	0	21	0	0	0.173870	0.173671	0.269352
+octane/deltablue	RSS_KiB	rust	v8	3	0	0	21	0	0	0.496186	0.495453	0.612953
+octane/navier-stokes	ns/op	zig	rust	3	0	0	21	0	0	0.944879	0.918114	0.940308
+octane/navier-stokes	ns/op	zig	v8	0	0	3	0	0	21	1.777066	1.777903	1.811193
+octane/navier-stokes	ns/op	rust	v8	0	0	3	0	0	21	1.880734	1.936472	1.926170
+octane/navier-stokes	RSS_KiB	zig	rust	3	0	0	21	0	0	0.406894	0.409662	0.435744
+octane/navier-stokes	RSS_KiB	zig	v8	3	0	0	21	0	0	0.263252	0.262546	0.284731
+octane/navier-stokes	RSS_KiB	rust	v8	3	0	0	21	0	0	0.646980	0.640885	0.653436
+octane/raytrace	ns/op	zig	rust	3	0	0	21	0	0	0.346411	0.346536	0.356988
+octane/raytrace	ns/op	zig	v8	0	0	3	0	0	21	31.057809	29.701518	32.060575
+octane/raytrace	ns/op	rust	v8	0	0	3	0	0	21	89.656014	85.709730	89.808455
+octane/raytrace	RSS_KiB	zig	rust	3	0	0	21	0	0	0.651929	0.650048	0.710943
+octane/raytrace	RSS_KiB	zig	v8	3	0	0	21	0	0	0.393842	0.391371	0.435664
+octane/raytrace	RSS_KiB	rust	v8	3	0	0	21	0	0	0.604118	0.602065	0.612798
+octane/richards	ns/op	zig	rust	3	0	0	21	0	0	0.268477	0.271152	0.259809
+octane/richards	ns/op	zig	v8	0	0	3	0	0	21	17.169427	17.243442	17.015324
+octane/richards	ns/op	rust	v8	0	0	3	0	0	21	63.951148	63.593311	65.491595
+octane/richards	RSS_KiB	zig	rust	3	0	0	21	0	0	0.311728	0.311895	0.348270
+octane/richards	RSS_KiB	zig	v8	3	0	0	21	0	0	0.214145	0.214673	0.240470
+octane/richards	RSS_KiB	rust	v8	3	0	0	21	0	0	0.686962	0.688286	0.690470
+octane/splay	ns/op	zig	rust	3	0	0	21	0	0	0.146595	0.155942	0.150486
+octane/splay	ns/op	zig	v8	0	0	3	0	0	21	5.040607	5.293348	6.305131
+octane/splay	ns/op	rust	v8	0	0	3	0	0	21	34.384686	33.944350	41.898403
+octane/splay	RSS_KiB	zig	rust	3	0	0	21	0	0	0.254815	0.254842	0.255885
+octane/splay	RSS_KiB	zig	v8	2	0	1	17	0	4	0.934673	0.931454	1.004630
+octane/splay	RSS_KiB	rust	v8	0	0	3	0	0	21	3.668051	3.655034	3.926099
+rust/bigint	ns/op	zig	rust	0	0	3	2	0	19	1.049165	1.023631	1.057403
+rust/bigint	ns/op	zig	v8	3	0	0	21	0	0	0.431411	0.427819	0.433532
+rust/bigint	ns/op	rust	v8	3	0	0	20	0	1	0.411195	0.417943	0.409997
+rust/bigint	RSS_KiB	zig	rust	3	0	0	21	0	0	0.301339	0.300719	0.314392
+rust/bigint	RSS_KiB	zig	v8	3	0	0	21	0	0	0.193903	0.194290	0.206491
+rust/bigint	RSS_KiB	rust	v8	3	0	0	21	0	0	0.643472	0.646082	0.656795
+rust/bitwise	ns/op	zig	rust	3	0	0	21	0	0	0.824928	0.828762	0.824533
+rust/bitwise	ns/op	zig	v8	1	0	2	2	0	19	1.008220	0.990517	1.009335
+rust/bitwise	ns/op	rust	v8	0	0	3	1	0	20	1.222191	1.195177	1.224130
+rust/bitwise	RSS_KiB	zig	rust	3	0	0	21	0	0	0.282847	0.281856	0.295967
+rust/bitwise	RSS_KiB	zig	v8	3	0	0	21	0	0	0.188786	0.190072	0.199082
+rust/bitwise	RSS_KiB	rust	v8	3	0	0	21	0	0	0.667449	0.674360	0.672649
+rust/branches	ns/op	zig	rust	3	0	0	20	0	1	0.864709	0.896445	0.875089
+rust/branches	ns/op	zig	v8	0	0	3	0	0	21	1.428374	1.466776	1.429936
+rust/branches	ns/op	rust	v8	0	0	3	0	0	21	1.651855	1.636214	1.634046
+rust/branches	RSS_KiB	zig	rust	3	0	0	21	0	0	0.282088	0.282321	0.294869
+rust/branches	RSS_KiB	zig	v8	3	0	0	21	0	0	0.194176	0.196719	0.208753
+rust/branches	RSS_KiB	rust	v8	3	0	0	21	0	0	0.688352	0.696791	0.707950
+rust/callbacks	ns/op	zig	rust	0	0	3	0	0	21	1.753018	1.715997	1.763913
+rust/callbacks	ns/op	zig	v8	3	0	0	20	0	1	0.686578	0.686659	0.725179
+rust/callbacks	ns/op	rust	v8	3	0	0	21	0	0	0.391655	0.400151	0.411119
+rust/callbacks	RSS_KiB	zig	rust	3	0	0	21	0	0	0.493397	0.491167	0.504003
+rust/callbacks	RSS_KiB	zig	v8	3	0	0	21	0	0	0.309114	0.309996	0.321377
+rust/callbacks	RSS_KiB	rust	v8	3	0	0	21	0	0	0.626503	0.631142	0.637649
+rust/denseArray	ns/op	zig	rust	3	0	0	21	0	0	0.624611	0.612041	0.622322
+rust/denseArray	ns/op	zig	v8	1	0	2	14	0	7	0.996436	1.004849	1.005170
+rust/denseArray	ns/op	rust	v8	0	0	3	0	0	21	1.595291	1.641801	1.615193
+rust/denseArray	RSS_KiB	zig	rust	0	0	3	0	0	21	1.154146	1.158904	1.165979
+rust/denseArray	RSS_KiB	zig	v8	3	0	0	21	0	0	0.688334	0.684563	0.704059
+rust/denseArray	RSS_KiB	rust	v8	3	0	0	21	0	0	0.596401	0.590699	0.603835
+rust/json	ns/op	zig	rust	3	0	0	21	0	0	0.450611	0.469275	0.456640
+rust/json	ns/op	zig	v8	3	0	0	21	0	0	0.642612	0.643953	0.629353
+rust/json	ns/op	rust	v8	0	0	3	1	0	20	1.426089	1.372229	1.378227
+rust/json	RSS_KiB	zig	rust	3	0	0	21	0	0	0.277233	0.277334	0.295306
+rust/json	RSS_KiB	zig	v8	3	0	0	21	0	0	0.187293	0.186584	0.202344
+rust/json	RSS_KiB	rust	v8	3	0	0	21	0	0	0.675580	0.672776	0.685201
+rust/maps	ns/op	zig	rust	3	0	0	21	0	0	0.725942	0.791729	0.672045
+rust/maps	ns/op	zig	v8	3	0	0	21	0	0	0.211003	0.227610	0.196255
+rust/maps	ns/op	rust	v8	3	0	0	21	0	0	0.290661	0.287485	0.292026
+rust/maps	RSS_KiB	zig	rust	3	0	0	21	0	0	0.846834	0.848928	0.860346
+rust/maps	RSS_KiB	zig	v8	3	0	0	21	0	0	0.533135	0.534103	0.517570
+rust/maps	RSS_KiB	rust	v8	3	0	0	21	0	0	0.629563	0.629149	0.601584
+rust/objects	ns/op	zig	rust	3	0	0	21	0	0	0.643429	0.632340	0.640402
+rust/objects	ns/op	zig	v8	3	0	0	21	0	0	0.609630	0.603936	0.601961
+rust/objects	ns/op	rust	v8	3	0	0	17	0	4	0.947470	0.955081	0.939973
+rust/objects	RSS_KiB	zig	rust	3	0	0	21	0	0	0.307108	0.307676	0.331113
+rust/objects	RSS_KiB	zig	v8	3	0	0	21	0	0	0.200268	0.199706	0.216022
+rust/objects	RSS_KiB	rust	v8	3	0	0	21	0	0	0.652110	0.649078	0.652410
+rust/recursion	ns/op	zig	rust	0	0	3	1	0	20	8.840007	9.062717	9.338219
+rust/recursion	ns/op	zig	v8	3	0	0	20	0	1	0.726990	0.815044	0.758742
+rust/recursion	ns/op	rust	v8	3	0	0	20	0	1	0.082239	0.089934	0.081251
+rust/recursion	RSS_KiB	zig	rust	3	0	0	21	0	0	0.268197	0.267829	0.280808
+rust/recursion	RSS_KiB	zig	v8	3	0	0	21	0	0	0.200558	0.200410	0.212315
+rust/recursion	RSS_KiB	rust	v8	3	0	0	21	0	0	0.747799	0.748277	0.756083
+rust/regexp	ns/op	zig	rust	3	0	0	18	0	3	0.726924	0.717982	0.731993
+rust/regexp	ns/op	zig	v8	3	0	0	21	0	0	0.350161	0.349260	0.358613
+rust/regexp	ns/op	rust	v8	3	0	0	21	0	0	0.481702	0.486447	0.489913
+rust/regexp	RSS_KiB	zig	rust	3	0	0	21	0	0	0.276840	0.277468	0.316478
+rust/regexp	RSS_KiB	zig	v8	3	0	0	21	0	0	0.209040	0.209563	0.241164
+rust/regexp	RSS_KiB	rust	v8	3	0	0	21	0	0	0.755091	0.755269	0.762025
+rust/strings	ns/op	zig	rust	3	0	0	21	0	0	0.586604	0.577413	0.590395
+rust/strings	ns/op	zig	v8	0	0	3	0	0	21	2.065658	1.997762	2.064413
+rust/strings	ns/op	rust	v8	0	0	3	0	0	21	3.521381	3.459849	3.496666
+rust/strings	RSS_KiB	zig	rust	3	0	0	21	0	0	0.504258	0.502932	0.515041
+rust/strings	RSS_KiB	zig	v8	3	0	0	21	0	0	0.301053	0.299928	0.314124
+rust/strings	RSS_KiB	rust	v8	3	0	0	21	0	0	0.597022	0.596358	0.609900
+rust/sumSquares	ns/op	zig	rust	0	0	3	0	0	21	1.629084	1.592811	1.627716
+rust/sumSquares	ns/op	zig	v8	3	0	0	21	0	0	0.006790	0.006646	0.006805
+rust/sumSquares	ns/op	rust	v8	3	0	0	21	0	0	0.004168	0.004173	0.004181
+rust/sumSquares	RSS_KiB	zig	rust	3	0	0	21	0	0	0.268671	0.268302	0.281687
+rust/sumSquares	RSS_KiB	zig	v8	3	0	0	21	0	0	0.185457	0.184530	0.203532
+rust/sumSquares	RSS_KiB	rust	v8	3	0	0	21	0	0	0.690273	0.687770	0.722547
+rust/typedArray	ns/op	zig	rust	3	0	0	21	0	0	0.371438	0.382659	0.370998
+rust/typedArray	ns/op	zig	v8	3	0	0	21	0	0	0.231751	0.239155	0.279767
+rust/typedArray	ns/op	rust	v8	3	0	0	21	0	0	0.623928	0.624982	0.754092
+rust/typedArray	RSS_KiB	zig	rust	3	0	0	21	0	0	0.752563	0.752563	0.765997
+rust/typedArray	RSS_KiB	zig	v8	3	0	0	21	0	0	0.202014	0.203289	0.213441
+rust/typedArray	RSS_KiB	rust	v8	3	0	0	21	0	0	0.268435	0.270130	0.278644
+startup/print	ns/op	zig	rust	3	0	0	122	0	1	0.427376	0.432936	0.573061
+startup/print	ns/op	zig	v8	3	0	0	123	0	0	0.190325	0.175681	0.257834
+startup/print	ns/op	rust	v8	3	0	0	123	0	0	0.445334	0.405789	0.449923
+startup/print	RSS_KiB	zig	rust	3	0	0	123	0	0	0.314108	0.317157	0.322608
+startup/print	RSS_KiB	zig	v8	3	0	0	123	0	0	0.262400	0.262276	0.270021
+startup/print	RSS_KiB	rust	v8	3	0	0	123	0	0	0.835380	0.826959	0.836995
+wasm/integer	ns/op	zig	rust	3	0	0	21	0	0	0.970727	0.968189	0.963204
+wasm/integer	ns/op	zig	v8	0	0	3	4	0	17	1.021618	1.024461	1.021942
+wasm/integer	ns/op	rust	v8	0	0	3	0	0	21	1.052426	1.058121	1.060982
+wasm/integer	RSS_KiB	zig	rust	3	0	0	21	0	0	0.295046	0.292678	0.307313
+wasm/integer	RSS_KiB	zig	v8	3	0	0	21	0	0	0.189432	0.190276	0.205483
+wasm/integer	RSS_KiB	rust	v8	3	0	0	21	0	0	0.642043	0.650121	0.668644
+wasm/interop	ns/op	zig	rust	0	0	3	0	0	21	2.567960	2.563163	2.570940
+wasm/interop	ns/op	zig	v8	3	0	0	20	0	1	0.730901	0.725476	0.728219
+wasm/interop	ns/op	rust	v8	3	0	0	21	0	0	0.284623	0.283039	0.283250
+wasm/interop	RSS_KiB	zig	rust	3	0	0	21	0	0	0.298463	0.295513	0.311551
+wasm/interop	RSS_KiB	zig	v8	3	0	0	21	0	0	0.194131	0.194712	0.204164
+wasm/interop	RSS_KiB	rust	v8	3	0	0	21	0	0	0.650435	0.658896	0.655317
+wasm/oscillator	ns/op	zig	rust	2	0	1	16	0	5	0.981441	0.994905	1.002168
+wasm/oscillator	ns/op	zig	v8	2	0	1	4	0	17	0.976689	0.993588	1.006637
+wasm/oscillator	ns/op	rust	v8	2	0	1	4	0	17	0.995158	0.998677	1.004459
+wasm/oscillator	RSS_KiB	zig	rust	3	0	0	21	0	0	0.301168	0.300503	0.313178
+wasm/oscillator	RSS_KiB	zig	v8	3	0	0	21	0	0	0.198566	0.198092	0.201604
+wasm/oscillator	RSS_KiB	rust	v8	3	0	0	21	0	0	0.659317	0.659202	0.643735
+wasm/recursion	ns/op	zig	rust	0	0	3	0	0	21	1.685548	1.684115	1.683024
+wasm/recursion	ns/op	zig	v8	0	0	3	0	0	21	1.974120	1.953033	1.926794
+wasm/recursion	ns/op	rust	v8	0	0	3	0	0	21	1.171204	1.159679	1.144840
+wasm/recursion	RSS_KiB	zig	rust	3	0	0	21	0	0	0.297197	0.297197	0.305387
+wasm/recursion	RSS_KiB	zig	v8	3	0	0	21	0	0	0.205021	0.205989	0.211936
+wasm/recursion	RSS_KiB	rust	v8	3	0	0	21	0	0	0.689850	0.693107	0.693991
+wasm/simd	ns/op	zig	rust	0	0	3	2	0	19	1.048991	1.054017	1.045948
+wasm/simd	ns/op	zig	v8	3	0	0	20	0	1	0.895732	0.903320	0.900776
+wasm/simd	ns/op	rust	v8	3	0	0	20	0	1	0.853899	0.857026	0.861206
+wasm/simd	RSS_KiB	zig	rust	3	0	0	21	0	0	0.296568	0.294233	0.308958
+wasm/simd	RSS_KiB	zig	v8	3	0	0	21	0	0	0.185231	0.185415	0.194680
+wasm/simd	RSS_KiB	rust	v8	3	0	0	21	0	0	0.624582	0.630162	0.630120
+wasm/stencil	ns/op	zig	rust	0	0	3	0	0	21	1.253328	1.260033	1.247195
+wasm/stencil	ns/op	zig	v8	0	0	3	0	0	21	1.349502	1.361966	1.355105
+wasm/stencil	ns/op	rust	v8	0	0	3	0	0	21	1.076735	1.080897	1.086522
+wasm/stencil	RSS_KiB	zig	rust	3	0	0	21	0	0	0.312022	0.313436	0.325211
+wasm/stencil	RSS_KiB	zig	v8	3	0	0	21	0	0	0.226412	0.211597	0.223166
+wasm/stencil	RSS_KiB	rust	v8	3	0	0	21	0	0	0.725630	0.675090	0.686219
+zig/allocation	ns/op	zig	rust	3	0	0	21	0	0	0.049892	0.050215	0.050968
+zig/allocation	ns/op	zig	v8	3	0	0	21	0	0	0.080280	0.078395	0.085914
+zig/allocation	ns/op	rust	v8	0	0	3	0	0	21	1.609069	1.561190	1.685655
+zig/allocation	RSS_KiB	zig	rust	3	0	0	21	0	0	0.314146	0.314403	0.338920
+zig/allocation	RSS_KiB	zig	v8	3	0	0	21	0	0	0.139153	0.138987	0.150776
+zig/allocation	RSS_KiB	rust	v8	3	0	0	21	0	0	0.442956	0.442067	0.444873
+zig/bitwise	ns/op	zig	rust	3	0	0	21	0	0	0.738907	0.681340	0.735695
+zig/bitwise	ns/op	zig	v8	3	0	0	21	0	0	0.159193	0.161997	0.159355
+zig/bitwise	ns/op	rust	v8	3	0	0	21	0	0	0.215444	0.237762	0.216605
+zig/bitwise	RSS_KiB	zig	rust	3	0	0	21	0	0	0.324728	0.325977	0.342956
+zig/bitwise	RSS_KiB	zig	v8	3	0	0	21	0	0	0.212794	0.217421	0.239325
+zig/bitwise	RSS_KiB	rust	v8	3	0	0	21	0	0	0.655300	0.666982	0.697829
+zig/branch	ns/op	zig	rust	3	0	0	21	0	0	0.853545	0.860426	0.858130
+zig/branch	ns/op	zig	v8	3	0	0	21	0	0	0.722425	0.729553	0.718461
+zig/branch	ns/op	rust	v8	3	0	0	21	0	0	0.846381	0.847897	0.837240
+zig/branch	RSS_KiB	zig	rust	3	0	0	21	0	0	0.324080	0.324537	0.341983
+zig/branch	RSS_KiB	zig	v8	3	0	0	21	0	0	0.224874	0.225189	0.239461
+zig/branch	RSS_KiB	rust	v8	3	0	0	21	0	0	0.693886	0.693878	0.700213
+zig/calls	ns/op	zig	rust	3	0	0	21	0	0	0.201442	0.201831	0.199853
+zig/calls	ns/op	zig	v8	3	0	0	21	0	0	0.006083	0.006135	0.006227
+zig/calls	ns/op	rust	v8	3	0	0	21	0	0	0.030198	0.030396	0.031159
+zig/calls	RSS_KiB	zig	rust	3	0	0	21	0	0	0.326179	0.325187	0.340400
+zig/calls	RSS_KiB	zig	v8	3	0	0	21	0	0	0.213349	0.213217	0.232969
+zig/calls	RSS_KiB	rust	v8	3	0	0	21	0	0	0.654086	0.655675	0.684400
+zig/dense-read	ns/op	zig	rust	0	0	3	0	0	21	3.009506	2.962384	2.745640
+zig/dense-read	ns/op	zig	v8	2	0	1	11	0	10	1.701373	0.847055	0.835498
+zig/dense-read	ns/op	rust	v8	3	0	0	21	0	0	0.565333	0.285937	0.304300
+zig/dense-read	RSS_KiB	zig	rust	3	0	0	21	0	0	0.324014	0.324210	0.340121
+zig/dense-read	RSS_KiB	zig	v8	3	0	0	21	0	0	0.217028	0.217321	0.231349
+zig/dense-read	RSS_KiB	rust	v8	3	0	0	21	0	0	0.669810	0.670309	0.680197
+zig/f64-dot	ns/op	zig	rust	3	0	0	21	0	0	0.855578	0.862063	0.850359
+zig/f64-dot	ns/op	zig	v8	0	0	3	4	0	17	1.015657	1.019014	1.011052
+zig/f64-dot	ns/op	rust	v8	0	0	3	1	0	20	1.187100	1.182065	1.188971
+zig/f64-dot	RSS_KiB	zig	rust	3	0	0	21	0	0	0.323618	0.325389	0.341844
+zig/f64-dot	RSS_KiB	zig	v8	3	0	0	21	0	0	0.210100	0.211334	0.228622
+zig/f64-dot	RSS_KiB	rust	v8	3	0	0	21	0	0	0.649224	0.649482	0.668790
+zig/i32-write	ns/op	zig	rust	0	0	3	1	0	20	1.191665	1.199335	1.214905
+zig/i32-write	ns/op	zig	v8	3	0	0	20	0	1	0.984397	0.984129	0.983933
+zig/i32-write	ns/op	rust	v8	3	0	0	21	0	0	0.826068	0.820562	0.809885
+zig/i32-write	RSS_KiB	zig	rust	3	0	0	21	0	0	0.323748	0.325126	0.339300
+zig/i32-write	RSS_KiB	zig	v8	3	0	0	21	0	0	0.215933	0.216940	0.228963
+zig/i32-write	RSS_KiB	rust	v8	3	0	0	21	0	0	0.666980	0.667250	0.674810
+zig/json	ns/op	zig	rust	3	0	0	21	0	0	0.757946	0.787676	0.749211
+zig/json	ns/op	zig	v8	3	0	0	21	0	0	0.635347	0.641148	0.598157
+zig/json	ns/op	rust	v8	3	0	0	21	0	0	0.838248	0.813974	0.798382
+zig/json	RSS_KiB	zig	rust	3	0	0	21	0	0	0.292379	0.292223	0.311206
+zig/json	RSS_KiB	zig	v8	3	0	0	21	0	0	0.216166	0.215655	0.238308
+zig/json	RSS_KiB	rust	v8	3	0	0	21	0	0	0.739336	0.737983	0.765758
+zig/map	ns/op	zig	rust	3	0	0	21	0	0	0.623291	0.860836	0.655948
+zig/map	ns/op	zig	v8	3	0	0	21	0	0	0.126242	0.173904	0.131761
+zig/map	ns/op	rust	v8	3	0	0	21	0	0	0.202540	0.202017	0.200871
+zig/map	RSS_KiB	zig	rust	0	0	3	5	0	16	1.035056	1.027822	1.068383
+zig/map	RSS_KiB	zig	v8	3	0	0	21	0	0	0.615559	0.611746	0.643645
+zig/map	RSS_KiB	rust	v8	3	0	0	21	0	0	0.594711	0.595187	0.602448
+zig/map-mixed	ns/op	zig	rust	3	0	0	21	0	0	0.282763	0.284889	0.284318
+zig/map-mixed	ns/op	zig	v8	3	0	0	21	0	0	0.835442	0.834408	0.834489
+zig/map-mixed	ns/op	rust	v8	0	0	3	0	0	21	2.954560	2.928888	2.935050
+zig/map-mixed	RSS_KiB	zig	rust	3	0	0	21	0	0	0.970765	0.970188	0.982404
+zig/map-mixed	RSS_KiB	zig	v8	3	0	0	21	0	0	0.589422	0.594677	0.613818
+zig/map-mixed	RSS_KiB	rust	v8	3	0	0	21	0	0	0.607173	0.612951	0.624813
+zig/properties	ns/op	zig	rust	0	0	3	0	0	21	14.044610	14.039196	13.482037
+zig/properties	ns/op	zig	v8	3	0	0	21	0	0	0.763092	0.758457	0.754441
+zig/properties	ns/op	rust	v8	3	0	0	21	0	0	0.054333	0.054024	0.055959
+zig/properties	RSS_KiB	zig	rust	3	0	0	21	0	0	0.325850	0.325586	0.342886
+zig/properties	RSS_KiB	zig	v8	3	0	0	21	0	0	0.225535	0.226105	0.240040
+zig/properties	RSS_KiB	rust	v8	3	0	0	21	0	0	0.692146	0.694456	0.700057
+zig/recursive	ns/op	zig	rust	0	0	3	0	0	21	19.455596	19.499345	19.373881
+zig/recursive	ns/op	zig	v8	3	0	0	21	0	0	0.723954	0.731522	0.716167
+zig/recursive	ns/op	rust	v8	3	0	0	21	0	0	0.037211	0.037515	0.036966
+zig/recursive	RSS_KiB	zig	rust	3	0	0	21	0	0	0.308384	0.309451	0.324860
+zig/recursive	RSS_KiB	zig	v8	3	0	0	21	0	0	0.226487	0.225283	0.242315
+zig/recursive	RSS_KiB	rust	v8	3	0	0	21	0	0	0.734430	0.728010	0.745906
+zig/regexp	ns/op	zig	rust	0	0	3	0	0	21	1.890593	1.899853	1.918733
+zig/regexp	ns/op	zig	v8	3	0	0	21	0	0	0.577929	0.573744	0.576574
+zig/regexp	ns/op	rust	v8	3	0	0	21	0	0	0.305687	0.301994	0.300498
+zig/regexp	RSS_KiB	zig	rust	3	0	0	21	0	0	0.338453	0.339645	0.354118
+zig/regexp	RSS_KiB	zig	v8	3	0	0	21	0	0	0.225987	0.226887	0.240319
+zig/regexp	RSS_KiB	rust	v8	3	0	0	21	0	0	0.667705	0.668014	0.678643
+zig/string	ns/op	zig	rust	3	0	0	21	0	0	0.047904	0.049552	0.050805
+zig/string	ns/op	zig	v8	3	0	0	21	0	0	0.059512	0.061124	0.062269
+zig/string	ns/op	rust	v8	0	0	3	1	0	20	1.242315	1.233531	1.225659
+zig/string	RSS_KiB	zig	rust	3	0	0	21	0	0	0.324335	0.325581	0.344082
+zig/string	RSS_KiB	zig	v8	3	0	0	21	0	0	0.206941	0.206225	0.220076
+zig/string	RSS_KiB	rust	v8	3	0	0	21	0	0	0.638046	0.633406	0.639603
+zig/sum	ns/op	zig	rust	0	0	3	0	0	21	2.638868	2.766971	2.754520
+zig/sum	ns/op	zig	v8	3	0	0	21	0	0	0.001577	0.001676	0.001639
+zig/sum	ns/op	rust	v8	3	0	0	21	0	0	0.000598	0.000606	0.000595
+zig/sum	RSS_KiB	zig	rust	3	0	0	21	0	0	0.310751	0.309213	0.325173
+zig/sum	RSS_KiB	zig	v8	3	0	0	21	0	0	0.215673	0.218204	0.234306
+zig/sum	RSS_KiB	rust	v8	3	0	0	21	0	0	0.694039	0.705675	0.720556

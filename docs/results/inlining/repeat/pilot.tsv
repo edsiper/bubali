@@ -1,0 +1,5 @@
+program	seed	pairs	wins	speedup	paired	low	high	sibling_busy_over10	cpu_below90
+rust/json	87181	51	27	1.01006	1.001	0.98632	1.01842	50	4
+wasm/stencil	87182	51	30	0.97559	1.00724	0.99489	1.03374	38	29
+rust/bitwise	87183	51	28	1.00028	1.00068	0.99892	1.00213	17	0
+guarded/word-fold	87184	51	17	1.00187	0.99582	0.99466	0.99944	16	0

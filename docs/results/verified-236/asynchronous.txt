@@ -1,0 +1,11 @@
+[hot236-asynchronous-zig]
+mjsunit-asynchronous 15/15 passed, 0 failed
+
+[hot236arm-asynchronous-zig]
+mjsunit-asynchronous 15/15 passed, 0 failed
+
+[hot236-asynchronous-rust]
+mjsunit-asynchronous 15/15 passed, 0 failed
+
+[hot236-asynchronous-d8]
+mjsunit-asynchronous 15/15 passed, 0 failed

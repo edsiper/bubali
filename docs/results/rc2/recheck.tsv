@@ -1,0 +1,25 @@
+engine	suite	passed	total	same_failures_as_original
+zig	mjs	633	634	yes
+rust	mjs	632	634	yes
+d8	mjs	633	634	yes
+zig	more	301	301	yes
+rust	more	277	301	yes
+d8	more	301	301	yes
+zig	compiler	268	268	yes
+rust	compiler	267	268	yes
+d8	compiler	268	268	yes
+zig	optimizer	35	35	yes
+rust	optimizer	35	35	yes
+d8	optimizer	35	35	yes
+zig	tier	237	237	yes
+rust	tier	237	237	yes
+d8	tier	237	237	yes
+zig	runtime	95	95	yes
+rust	runtime	93	95	yes
+d8	runtime	95	95	yes
+zig	intl	318	319	yes
+rust	intl	318	319	yes
+d8	intl	319	319	yes
+zig	modules	101	165	new suite
+rust	modules	162	165	new suite
+d8	modules	164	165	new suite

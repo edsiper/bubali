@@ -1,0 +1,17 @@
+Build Summary: 14/14 steps succeeded; 957/957 tests passed
+test success
++- run test 934 pass (934 total) 22s MaxRSS:180M
+|  +- compile test safe aarch64-linux success 1m MaxRSS:3G
++- test-bench success
+|  +- run test 12 pass (12 total) 2ms MaxRSS:1M
+|  |  +- compile test safe native success 22s MaxRSS:503M
+|  +- run test 2 pass (2 total) 963us MaxRSS:1M
+|  |  +- compile test safe native success 14s MaxRSS:406M
+|  +- run test 2 pass (2 total) 998us MaxRSS:1M
+|     +- compile test safe native success 15s MaxRSS:446M
++- run test 5 pass (5 total) 922us MaxRSS:1M
+|  +- compile test safe native success 12s MaxRSS:399M
++- run test 2 pass (2 total) 1ms MaxRSS:1M
+   +- compile test safe native success 18s MaxRSS:394M
+
+elapsed 172.25 peak RSS 3291 MiB, available initially 5594 minimum 3840

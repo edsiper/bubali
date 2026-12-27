@@ -1,0 +1,229 @@
+workload	engine	trials	ns/op	MAD%	RSS_KiB	process_CPU_us
+guarded/array-copy	zig	33	5632.34	3.92	7592	957464
+guarded/array-copy	v8	33	4919.57	2.09	30724	1054049
+guarded/array-copy	zig-previous	33	7909.80	3.58	7212	979289
+guarded/array-moves	zig	33	10594.89	3.78	7336	1004156
+guarded/array-moves	v8	33	5246.84	3.03	30972	965836
+guarded/array-moves	zig-previous	33	16044.34	3.48	6956	1024128
+guarded/array-wrapper	zig	33	5192.81	3.02	6696	1043334
+guarded/array-wrapper	v8	33	1437.30	2.50	30500	1018401
+guarded/array-wrapper	zig-previous	33	23366.07	3.03	6316	1031962
+guarded/column-read	zig	33	3143.01	1.94	6696	1033077
+guarded/column-read	v8	33	3163.46	2.35	30172	1043168
+guarded/column-read	zig-previous	33	6564.62	2.31	6316	966581
+guarded/construct	zig	33	4997.46	5.27	7464	1049580
+guarded/construct	v8	33	781.59	3.37	33060	972868
+guarded/construct	zig-previous	33	7735.29	3.53	7084	979508
+guarded/dictionary	zig	33	1496.41	1.98	6696	1015652
+guarded/dictionary	v8	33	4263.61	3.49	29576	1050931
+guarded/dictionary	zig-previous	33	6991.38	1.62	6316	970121
+guarded/field-read	zig	33	1166.22	1.36	6696	993459
+guarded/field-read	v8	33	549.71	3.45	30600	1052914
+guarded/field-read	zig-previous	33	5578.22	2.11	6316	957770
+guarded/field-write	zig	33	1245.86	2.25	6696	997490
+guarded/field-write	v8	33	487.79	2.23	30356	1049986
+guarded/field-write	zig-previous	33	6373.51	3.04	6316	966075
+guarded/gaps	zig	33	4187.30	2.81	28840	1040894
+guarded/gaps	v8	33	679.09	23.50	37964	1053881
+guarded/gaps	zig-previous	33	6268.11	2.05	28460	965010
+guarded/integer-join	zig	33	5946.85	2.96	6696	961793
+guarded/integer-join	v8	33	3163.52	3.57	31152	1042719
+guarded/integer-join	zig-previous	33	11050.71	2.63	6316	1009390
+guarded/iterators	zig	33	8814.61	3.58	7720	987356
+guarded/iterators	v8	33	965.11	2.64	31140	988716
+guarded/iterators	zig-previous	33	10555.99	3.58	7340	1004011
+guarded/keyed	zig	33	1532.05	2.83	6700	1018108
+guarded/keyed	v8	33	4277.60	4.17	29584	1050395
+guarded/keyed	zig-previous	33	7108.56	3.34	6316	970797
+guarded/lexical	zig	33	721.89	2.25	6696	959613
+guarded/lexical	v8	33	328.44	2.95	30464	1035880
+guarded/lexical	zig-previous	33	4038.30	2.50	6316	1041923
+guarded/literal-keys	zig	33	1519.75	1.69	6696	1017020
+guarded/literal-keys	v8	33	5320.56	1.83	29340	962547
+guarded/literal-keys	zig-previous	33	7009.32	2.10	6316	970406
+guarded/math-call	zig	33	1031.25	1.98	6696	982331
+guarded/math-call	v8	33	2565.93	2.86	30364	1036080
+guarded/math-call	zig-previous	33	21738.91	2.19	6316	1030009
+guarded/math-forward	zig	33	998.31	2.67	6828	982013
+guarded/math-forward	v8	33	111.13	2.93	30460	980694
+guarded/math-forward	zig-previous	33	25102.51	3.22	6444	1033041
+guarded/math-map	zig	33	3351.04	4.37	9384	1038191
+guarded/math-map	v8	33	8552.05	4.98	30724	994479
+guarded/math-map	zig-previous	33	6320.49	3.31	9004	963973
+guarded/math-reduce	zig	33	3857.64	2.40	6696	1040993
+guarded/math-reduce	v8	33	10674.27	3.41	30212	1010948
+guarded/math-reduce	zig-previous	33	8646.45	1.68	6316	985661
+guarded/predicates	zig	33	3309.72	2.43	6696	1035334
+guarded/predicates	v8	33	1020.24	2.98	27996	990515
+guarded/predicates	zig-previous	33	14030.07	2.82	6444	1021193
+guarded/record-assign	zig	33	4072.48	3.72	7464	1043276
+guarded/record-assign	v8	33	6186.98	3.17	30212	970100
+guarded/record-assign	zig-previous	33	17692.23	4.55	7212	1025931
+guarded/record-attrs	zig	33	5781.68	3.90	7464	959755
+guarded/record-attrs	v8	33	941.05	2.48	30428	984005
+guarded/record-attrs	zig-previous	33	8387.12	3.42	7212	985615
+guarded/record-freeze	zig	33	9177.38	3.45	9768	990721
+guarded/record-freeze	v8	33	2278.87	2.22	30216	1032649
+guarded/record-freeze	zig-previous	33	21089.02	3.96	9516	1031304
+guarded/record-spread	zig	33	3944.83	4.99	7464	1041292
+guarded/record-spread	v8	33	955.95	4.52	30352	983438
+guarded/record-spread	zig-previous	33	5753.52	4.78	7212	960667
+guarded/ref-write	zig	33	977.54	3.10	6696	977949
+guarded/ref-write	v8	33	808.50	2.49	30080	1104587
+guarded/ref-write	zig-previous	33	5002.04	3.69	6316	1048409
+guarded/sum-array	zig	33	649.32	2.12	6696	1051924
+guarded/sum-array	v8	33	554.99	2.02	27816	1052073
+guarded/sum-array	zig-previous	33	761.56	3.04	7340	961933
+guarded/sum-floats	zig	33	605.97	2.44	6700	1049478
+guarded/sum-floats	v8	33	765.00	2.26	27760	967727
+guarded/sum-floats	zig-previous	33	833.14	2.71	7340	968350
+guarded/sum-integers	zig	33	145.19	3.05	6700	992039
+guarded/sum-integers	v8	33	2951.05	3.21	30032	1037414
+guarded/sum-integers	zig-previous	33	339.00	2.94	7340	1031494
+guarded/sum-set	zig	33	639.62	3.16	6696	959502
+guarded/sum-set	v8	33	1032.57	4.14	29972	987215
+guarded/sum-set	zig-previous	33	809.50	4.37	7340	965430
+guarded/text-fold	zig	33	1142.48	1.81	6696	989302
+guarded/text-fold	v8	33	1622.99	2.57	30780	1006671
+guarded/text-fold	zig-previous	33	1141.21	1.41	6316	990063
+guarded/typed-fields	zig	33	982.50	2.29	6696	979024
+guarded/typed-fields	v8	33	444.28	2.86	30480	1027933
+guarded/typed-fields	zig-previous	33	984.11	2.85	6316	979042
+guarded/typed-getters	zig	33	4783.04	2.94	6696	1049492
+guarded/typed-getters	v8	33	1884.09	3.22	30464	1031351
+guarded/typed-getters	zig-previous	33	23623.21	2.04	6444	1031306
+guarded/typed-transfer	zig	33	2618.59	2.75	6696	1028360
+guarded/typed-transfer	v8	33	461.85	2.93	30340	1046479
+guarded/typed-transfer	zig-previous	33	17978.50	3.94	6440	1024997
+guarded/view-copy	zig	33	6905.55	4.45	7720	967423
+guarded/view-copy	v8	33	1763.75	3.23	30636	1026432
+guarded/view-copy	zig-previous	33	24525.88	3.77	7340	1033206
+guarded/word-fold	zig	33	1773.50	2.17	6696	1020201
+guarded/word-fold	v8	33	1661.38	2.33	30252	1025310
+guarded/word-fold	zig-previous	33	1766.38	1.88	6316	1020814
+guarded/word-offsets	zig	33	713.11	1.98	6696	957745
+guarded/word-offsets	v8	33	445.59	1.61	30376	1040345
+guarded/word-offsets	zig-previous	33	714.60	2.37	6316	958607
+
+group	engine	cases	lowest_median	geomean_time_over_zig
+all-except-startup	zig	35	11	1.0000
+all-except-startup	v8	35	23	0.6678
+all-except-startup	zig-previous	35	1	2.6684
+all-except-startup-and-sums	zig	35	11	1.0000
+all-except-startup-and-sums	v8	35	23	0.6678
+all-except-startup-and-sums	zig-previous	35	1	2.6684
+
+group	first	second	shared	total	first_faster	ties	second_faster	geomean_time_first_over_second	RSS_cases	geomean_RSS_first_over_second
+all-except-startup	zig	v8	35	35	12	0	23	1.4974	35	0.2408
+all-except-startup	zig	zig-previous	35	35	33	0	2	0.3748	35	1.0344
+all-except-startup	v8	zig-previous	35	35	30	0	5	0.2503	35	4.2951
+all-except-startup-and-sums	zig	v8	35	35	12	0	23	1.4974	35	0.2408
+all-except-startup-and-sums	zig	zig-previous	35	35	33	0	2	0.3748	35	1.0344
+all-except-startup-and-sums	v8	zig-previous	35	35	30	0	5	0.2503	35	4.2951
+
+workload	first	second	matched	first_faster	ties	second_faster	median_time_first_over_second	min_time_first_over_second	max_time_first_over_second
+guarded/array-copy	zig	v8	33	0	0	33	1.142233	1.076426	1.743469
+guarded/array-copy	zig	zig-previous	33	33	0	0	0.720372	0.659471	0.793826
+guarded/array-copy	v8	zig-previous	33	33	0	0	0.625372	0.454571	0.677851
+guarded/array-moves	zig	v8	33	0	0	33	2.017187	1.870955	2.154953
+guarded/array-moves	zig	zig-previous	33	33	0	0	0.669797	0.610349	0.716946
+guarded/array-moves	v8	zig-previous	33	33	0	0	0.334472	0.289230	0.353890
+guarded/array-wrapper	zig	v8	33	0	0	33	3.610566	3.298737	4.155350
+guarded/array-wrapper	zig	zig-previous	33	33	0	0	0.223880	0.215723	0.259956
+guarded/array-wrapper	v8	zig-previous	33	33	0	0	0.061919	0.058166	0.068558
+guarded/column-read	zig	v8	33	24	0	9	0.992993	0.910172	1.543931
+guarded/column-read	zig	zig-previous	33	33	0	0	0.481067	0.412612	0.758603
+guarded/column-read	v8	zig-previous	33	33	0	0	0.486177	0.418791	0.539482
+guarded/construct	zig	v8	33	0	0	33	6.402592	5.945002	7.201505
+guarded/construct	zig	zig-previous	33	33	0	0	0.632990	0.458812	0.695338
+guarded/construct	v8	zig-previous	33	33	0	0	0.099488	0.064494	0.105255
+guarded/dictionary	zig	v8	33	33	0	0	0.356240	0.341887	0.372828
+guarded/dictionary	zig	zig-previous	33	33	0	0	0.214153	0.205171	0.222407
+guarded/dictionary	v8	zig-previous	33	33	0	0	0.601652	0.569908	0.628741
+guarded/field-read	zig	v8	33	0	0	33	2.123858	2.014769	3.711890
+guarded/field-read	zig	zig-previous	33	33	0	0	0.209869	0.194702	0.340264
+guarded/field-read	v8	zig-previous	33	33	0	0	0.097875	0.089216	0.104252
+guarded/field-write	zig	v8	33	0	0	33	2.555237	2.432615	4.256128
+guarded/field-write	zig	zig-previous	33	33	0	0	0.196519	0.188417	0.229214
+guarded/field-write	v8	zig-previous	33	33	0	0	0.076907	0.053855	0.080725
+guarded/gaps	zig	v8	33	0	0	33	6.327109	3.105132	8.229680
+guarded/gaps	zig	zig-previous	33	33	0	0	0.656665	0.457577	0.935724
+guarded/gaps	v8	zig-previous	33	33	0	0	0.105242	0.079658	0.221362
+guarded/integer-join	zig	v8	33	0	0	33	1.883594	1.739951	2.012585
+guarded/integer-join	zig	zig-previous	33	33	0	0	0.540058	0.461220	0.865493
+guarded/integer-join	v8	zig-previous	33	33	0	0	0.287615	0.247170	0.486803
+guarded/iterators	zig	v8	33	0	0	33	9.134913	8.600177	10.622884
+guarded/iterators	zig	zig-previous	33	33	0	0	0.840757	0.716028	0.973610
+guarded/iterators	v8	zig-previous	33	33	0	0	0.091513	0.079769	0.095460
+guarded/keyed	zig	v8	33	33	0	0	0.364430	0.197871	0.542839
+guarded/keyed	zig	zig-previous	33	33	0	0	0.216727	0.200018	0.329688
+guarded/keyed	v8	zig-previous	33	32	0	1	0.595143	0.557023	1.090492
+guarded/lexical	zig	v8	33	0	0	33	2.213858	2.133439	2.346995
+guarded/lexical	zig	zig-previous	33	33	0	0	0.179156	0.129552	0.186024
+guarded/lexical	v8	zig-previous	33	33	0	0	0.080897	0.059677	0.083334
+guarded/literal-keys	zig	v8	33	33	0	0	0.283103	0.258347	0.291803
+guarded/literal-keys	zig	zig-previous	33	33	0	0	0.216832	0.205833	0.235484
+guarded/literal-keys	v8	zig-previous	33	33	0	0	0.763899	0.731066	0.911503
+guarded/math-call	zig	v8	33	33	0	0	0.404851	0.380802	0.433948
+guarded/math-call	zig	zig-previous	33	33	0	0	0.047676	0.045040	0.052626
+guarded/math-call	v8	zig-previous	33	33	0	0	0.117946	0.114482	0.123910
+guarded/math-forward	zig	v8	33	0	0	33	9.002281	8.270798	9.544747
+guarded/math-forward	zig	zig-previous	33	33	0	0	0.040060	0.035326	0.043789
+guarded/math-forward	v8	zig-previous	33	33	0	0	0.004476	0.003916	0.004864
+guarded/math-map	zig	v8	33	33	0	0	0.391838	0.298576	0.408681
+guarded/math-map	zig	zig-previous	33	33	0	0	0.522415	0.501681	0.552449
+guarded/math-map	v8	zig-previous	33	0	0	33	1.342576	1.263939	1.801189
+guarded/math-reduce	zig	v8	33	33	0	0	0.365666	0.338843	0.376702
+guarded/math-reduce	zig	zig-previous	33	33	0	0	0.447825	0.436207	0.467267
+guarded/math-reduce	v8	zig-previous	33	0	0	33	1.228062	1.184903	1.343794
+guarded/predicates	zig	v8	33	0	0	33	3.256652	1.881767	4.648059
+guarded/predicates	zig	zig-previous	33	33	0	0	0.237461	0.222678	0.341538
+guarded/predicates	v8	zig-previous	33	33	0	0	0.072733	0.068833	0.139114
+guarded/record-assign	zig	v8	33	33	0	0	0.660480	0.611939	0.853064
+guarded/record-assign	zig	zig-previous	33	33	0	0	0.230811	0.193628	0.379493
+guarded/record-assign	v8	zig-previous	33	33	0	0	0.349644	0.275584	0.615257
+guarded/record-attrs	zig	v8	33	0	0	33	6.024808	5.668216	6.587260
+guarded/record-attrs	zig	zig-previous	33	33	0	0	0.682515	0.641343	0.771220
+guarded/record-attrs	v8	zig-previous	33	33	0	0	0.114201	0.101639	0.118607
+guarded/record-freeze	zig	v8	33	0	0	33	4.009577	3.577109	4.274435
+guarded/record-freeze	zig	zig-previous	33	33	0	0	0.438481	0.400947	0.663194
+guarded/record-freeze	v8	zig-previous	33	33	0	0	0.110286	0.103016	0.185399
+guarded/record-spread	zig	v8	33	0	0	33	4.108981	2.230228	4.597903
+guarded/record-spread	zig	zig-previous	33	33	0	0	0.692462	0.635117	0.740187
+guarded/record-spread	v8	zig-previous	33	33	0	0	0.167836	0.160126	0.284777
+guarded/ref-write	zig	v8	33	0	0	33	1.197374	1.053948	1.252708
+guarded/ref-write	zig	zig-previous	33	33	0	0	0.194831	0.113803	0.209646
+guarded/ref-write	v8	zig-previous	33	33	0	0	0.162930	0.107977	0.174303
+guarded/sum-array	zig	v8	33	0	0	33	1.172702	1.068142	1.349197
+guarded/sum-array	zig	zig-previous	33	33	0	0	0.864435	0.818725	0.970663
+guarded/sum-array	v8	zig-previous	33	33	0	0	0.734090	0.699039	0.811534
+guarded/sum-floats	zig	v8	33	33	0	0	0.786619	0.679067	0.842794
+guarded/sum-floats	zig	zig-previous	33	33	0	0	0.724881	0.680094	0.758991
+guarded/sum-floats	v8	zig-previous	33	32	0	1	0.923113	0.861926	1.022101
+guarded/sum-integers	zig	v8	33	33	0	0	0.048624	0.044738	0.049978
+guarded/sum-integers	zig	zig-previous	33	33	0	0	0.420986	0.324525	0.436012
+guarded/sum-integers	v8	zig-previous	33	0	0	33	8.609905	6.839391	9.554318
+guarded/sum-set	zig	v8	33	33	0	0	0.617897	0.295385	0.645947
+guarded/sum-set	zig	zig-previous	33	33	0	0	0.795263	0.477930	0.838888
+guarded/sum-set	v8	zig-previous	33	0	0	33	1.285241	1.165964	1.617989
+guarded/text-fold	zig	v8	33	33	0	0	0.707366	0.642694	0.749968
+guarded/text-fold	zig	zig-previous	33	13	0	20	1.001259	0.976375	1.058198
+guarded/text-fold	v8	zig-previous	33	0	0	33	1.418420	1.382430	1.565218
+guarded/typed-fields	zig	v8	33	0	0	33	2.218970	2.062958	2.316237
+guarded/typed-fields	zig	zig-previous	33	18	0	15	0.997865	0.745870	1.066506
+guarded/typed-fields	v8	zig-previous	33	33	0	0	0.450595	0.324376	0.476651
+guarded/typed-getters	zig	v8	33	0	0	33	2.531819	1.795646	2.727292
+guarded/typed-getters	zig	zig-previous	33	33	0	0	0.201702	0.188832	0.220223
+guarded/typed-getters	v8	zig-previous	33	33	0	0	0.079718	0.074650	0.112238
+guarded/typed-transfer	zig	v8	33	0	0	33	5.654573	5.425641	5.933217
+guarded/typed-transfer	zig	zig-previous	33	33	0	0	0.145693	0.095368	0.154884
+guarded/typed-transfer	v8	zig-previous	33	33	0	0	0.025907	0.016073	0.027660
+guarded/view-copy	zig	v8	33	0	0	33	3.857233	3.441362	4.438074
+guarded/view-copy	zig	zig-previous	33	33	0	0	0.278685	0.267021	0.549132
+guarded/view-copy	v8	zig-previous	33	33	0	0	0.072151	0.068569	0.159568
+guarded/word-fold	zig	v8	33	0	0	33	1.071284	1.040277	1.156626
+guarded/word-fold	zig	zig-previous	33	15	0	18	1.001305	0.971893	1.073134
+guarded/word-fold	v8	zig-previous	33	33	0	0	0.933565	0.906206	0.970599
+guarded/word-offsets	zig	v8	33	0	0	33	1.601765	1.572052	1.780546
+guarded/word-offsets	zig	zig-previous	33	12	0	21	1.002632	0.973471	1.057399
+guarded/word-offsets	v8	zig-previous	33	33	0	0	0.626099	0.569117	0.633642

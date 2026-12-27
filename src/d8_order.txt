@@ -1,0 +1,55 @@
+$ Object Function Array Number parseFloat parseInt Infinity NaN undefined Boolean String Symbol Date Promise RegExp Error AggregateError EvalError RangeError ReferenceError SyntaxError TypeError URIError SuppressedError globalThis JSON Math Intl ArrayBuffer Atomics Uint8Array Int8Array Uint16Array Int16Array Uint32Array Int32Array BigUint64Array BigInt64Array Uint8ClampedArray Float32Array Float64Array Float16Array DataView Map BigInt Set Iterator WeakMap WeakSet Proxy Reflect FinalizationRegistry WeakRef DisposableStack AsyncDisposableStack decodeURI decodeURIComponent encodeURI encodeURIComponent escape unescape eval isFinite isNaN console onerror version print printErr write writeFile read readbuffer readline load setTimeout setInterval clearTimeout clearInterval requestAnimationFrame cancelAnimationFrame queueMicrotask quit Realm performance Worker os d8 Temporal ShadowRealm SharedArrayBuffer gc WebAssembly arguments @toStringTag
+Array length name prototype isArray from fromAsync of @species
+Array.prototype length constructor at concat copyWithin fill find findIndex findLast findLastIndex lastIndexOf pop push reverse shift unshift slice sort splice includes indexOf join keys entries values forEach filter flat flatMap map every some reduce reduceRight toReversed toSorted toSpliced with toLocaleString toString @iterator @unscopables
+ArrayBuffer.prototype constructor byteLength slice maxByteLength resizable resize transfer transferToFixedLength detached immutable transferToImmutable sliceToImmutable @toStringTag
+AsyncDisposableStack.prototype constructor use disposeAsync adopt defer move disposed @asyncDispose @toStringTag
+Atomics load store add sub and or xor exchange compareExchange isLockFree wait waitAsync notify pause @toStringTag
+BigInt length name prototype asUintN asIntN
+BigInt.prototype constructor toLocaleString toString valueOf @toStringTag
+Boolean.prototype constructor toString valueOf
+Date length name prototype now parse UTC
+Date.prototype constructor toString toDateString toTimeString toISOString toUTCString toGMTString getDate setDate getDay getFullYear setFullYear getHours setHours getMilliseconds setMilliseconds getMinutes setMinutes getMonth setMonth getSeconds setSeconds getTime setTime getTimezoneOffset getUTCDate setUTCDate getUTCDay getUTCFullYear setUTCFullYear getUTCHours setUTCHours getUTCMilliseconds setUTCMilliseconds getUTCMinutes setUTCMinutes getUTCMonth setUTCMonth getUTCSeconds setUTCSeconds valueOf getYear setYear toJSON toLocaleString toLocaleDateString toLocaleTimeString toTemporalInstant @toPrimitive
+DisposableStack.prototype constructor use dispose adopt defer move disposed @dispose @toStringTag
+Error length name prototype captureStackTrace isError stackTraceLimit
+Intl getCanonicalLocales supportedValuesOf DateTimeFormat NumberFormat Collator v8BreakIterator PluralRules RelativeTimeFormat ListFormat Locale DisplayNames Segmenter DurationFormat @toStringTag
+Intl.DateTimeFormat.prototype constructor resolvedOptions formatToParts format formatRange formatRangeToParts @toStringTag
+Intl.Locale.prototype constructor toString maximize minimize language script region variants baseName calendar caseFirst collation firstDayOfWeek hourCycle numeric numberingSystem getCalendars getCollations getHourCycles getNumberingSystems getTimeZones getTextInfo getWeekInfo @toStringTag
+Intl.NumberFormat.prototype constructor resolvedOptions formatToParts format formatRange formatRangeToParts @toStringTag
+Map.prototype constructor get set has delete clear entries forEach keys size values getOrInsert getOrInsertComputed @toStringTag @iterator
+Math abs acos acosh asin asinh atan atanh atan2 ceil cbrt expm1 clz32 cos cosh exp floor f16round fround hypot imul log log1p log2 log10 max min pow random round sign sin sinh sqrt sumPrecise tan tanh trunc E LN10 LN2 LOG10E LOG2E PI SQRT1_2 SQRT2 @toStringTag
+Number length name prototype isFinite isInteger isNaN isSafeInteger parseFloat parseInt MAX_VALUE MIN_VALUE NaN NEGATIVE_INFINITY POSITIVE_INFINITY MAX_SAFE_INTEGER MIN_SAFE_INTEGER EPSILON
+Number.prototype constructor toExponential toFixed toPrecision toString valueOf toLocaleString
+Object length name prototype assign getOwnPropertyDescriptor getOwnPropertyDescriptors getOwnPropertyNames getOwnPropertySymbols hasOwn is preventExtensions seal create defineProperties defineProperty freeze getPrototypeOf setPrototypeOf isExtensible isFrozen isSealed keys entries fromEntries values groupBy
+Object.prototype constructor __defineGetter__ __defineSetter__ hasOwnProperty __lookupGetter__ __lookupSetter__ isPrototypeOf propertyIsEnumerable toString valueOf __proto__ toLocaleString
+Promise length name prototype all allSettled any race resolve reject withResolvers try @species
+Realm shared current owner global create createAllowCrossRealmAccess navigate navigateSameOrigin detachGlobal dispose switch eval
+Reflect defineProperty deleteProperty apply construct get getOwnPropertyDescriptor getPrototypeOf has isExtensible ownKeys preventExtensions set setPrototypeOf @toStringTag
+RegExp length name prototype input $_ lastMatch $& lastParen $+ leftContext $` rightContext $' $1 $2 $3 $4 $5 $6 $7 $8 $9 escape @species
+RegExp.prototype constructor exec dotAll flags global hasIndices ignoreCase multiline source sticky unicode unicodeSets compile toString test @match @matchAll @replace @search @split
+Set.prototype constructor has add delete difference clear entries forEach intersection isSubsetOf isSupersetOf isDisjointFrom size symmetricDifference union values keys @toStringTag @iterator
+SharedArrayBuffer.prototype constructor byteLength slice maxByteLength growable grow @toStringTag
+String.prototype length constructor anchor at big blink bold charAt charCodeAt codePointAt concat endsWith fontcolor fontsize fixed includes indexOf isWellFormed italics lastIndexOf link localeCompare match matchAll normalize padEnd padStart repeat replace replaceAll search slice small split strike sub substr substring sup startsWith toString toWellFormed trim trimStart trimLeft trimEnd trimRight toLocaleLowerCase toLocaleUpperCase toLowerCase toUpperCase valueOf @iterator
+Symbol length name prototype for keyFor asyncIterator hasInstance isConcatSpreadable iterator match matchAll replace search species split toPrimitive toStringTag unscopables dispose asyncDispose
+Symbol.prototype constructor toString valueOf description @toStringTag @toPrimitive
+Temporal Now PlainDate PlainTime PlainDateTime ZonedDateTime Duration Instant PlainYearMonth PlainMonthDay @toStringTag
+Temporal.Duration.prototype constructor years months weeks days hours minutes seconds milliseconds microseconds nanoseconds sign blank with negated abs add subtract round total toLocaleString toString toJSON valueOf @toStringTag
+Temporal.Instant length name prototype from fromEpochMilliseconds fromEpochNanoseconds compare
+Temporal.Instant.prototype constructor epochMilliseconds epochNanoseconds add subtract until since round equals toLocaleString toString toJSON valueOf toZonedDateTimeISO @toStringTag
+Temporal.Now instant timeZoneId plainDateTimeISO zonedDateTimeISO plainDateISO plainTimeISO @toStringTag
+Temporal.PlainDate.prototype constructor era eraYear calendarId year month monthCode day dayOfWeek dayOfYear weekOfYear yearOfWeek daysInWeek daysInMonth daysInYear monthsInYear inLeapYear toPlainYearMonth toPlainMonthDay add subtract with withCalendar until since equals toPlainDateTime toZonedDateTime toString toLocaleString toJSON valueOf @toStringTag
+Temporal.PlainDateTime.prototype constructor calendarId era eraYear year month monthCode day hour minute second millisecond microsecond nanosecond dayOfWeek dayOfYear weekOfYear yearOfWeek daysInWeek daysInMonth daysInYear monthsInYear inLeapYear with withCalendar withPlainTime add subtract until since round equals toLocaleString toJSON toString valueOf toZonedDateTime toPlainDate toPlainTime @toStringTag
+Temporal.PlainMonthDay.prototype constructor calendarId monthCode day with equals toLocaleString toString toJSON valueOf toPlainDate @toStringTag
+Temporal.PlainTime.prototype constructor hour minute second millisecond microsecond nanosecond add subtract with until since round equals toLocaleString toString toJSON valueOf @toStringTag
+Temporal.PlainYearMonth.prototype constructor calendarId era eraYear year month monthCode daysInYear daysInMonth monthsInYear inLeapYear with add subtract until since equals toLocaleString toString toJSON valueOf toPlainDate @toStringTag
+Temporal.ZonedDateTime.prototype constructor timeZoneId calendarId era eraYear year month monthCode day hour minute second millisecond microsecond nanosecond epochMilliseconds epochNanoseconds dayOfWeek dayOfYear weekOfYear yearOfWeek hoursInDay daysInWeek daysInMonth daysInYear monthsInYear inLeapYear offsetNanoseconds offset with withCalendar withPlainTime withTimeZone add subtract until since round equals toLocaleString toString toJSON valueOf startOfDay getTimeZoneTransition toInstant toPlainDate toPlainTime toPlainDateTime @toStringTag
+WeakMap.prototype constructor delete get set has getOrInsert getOrInsertComputed @toStringTag
+WeakSet.prototype constructor delete has add @toStringTag
+Worker.prototype terminate terminateAndWait postMessage getMessage onmessage constructor
+d8 file log dom test promise debugger serializer wasm profiler constants getContinuationPreservedEmbedderDataViaAPIForTesting terminateNow terminate getExtrasBindingObject quit
+performance now mark measure measureMemory
+%iterator constructor reduce toArray forEach some every find map filter take drop flatMap join includes @iterator @toStringTag @dispose
+%generator_function prototype constructor @toStringTag
+%generator constructor next return throw @toStringTag
+%async_generator_function prototype constructor @toStringTag
+%async_generator constructor next return throw @toStringTag
+%typed_array_constructor length name prototype of from @species

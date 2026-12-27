@@ -1,0 +1,30 @@
+--- a/src/jit_inline_lower.zig
++++ b/src/jit_inline_lower.zig
+@@ -809,4 +809,19 @@
+     var forwarded: ?usize = null;
+     for (steps, 0..) |s, step_index| {
++        const label_start = as.position();
++        defer if (as.position() > label_start) {
++            const key: ?[]const u8 = switch (s.op) {
++                .field => |p| p.key,
++                .property => |p| p.key,
++                .wide => |p| p.key,
++                .primitive => |p| p.key,
++                .element, .keyed, .metadata => "-",
++                .view => |v| if (v.write) null else "-",
++                else => null,
++            };
++            if (key) |k| std.debug.print("slice {d} {d} {d} {d} {t} {s}\n", .{
++                label_start, as.position(), g.pc, step_index, s.op, k,
++            });
++        };
+         switch (s.op) {
+             .elided => continue,
+--- a/tools/sampling/profile_pc.zig
++++ b/tools/sampling/profile_pc.zig
+@@ -51,4 +51,5 @@
+ // offsets for a forwarded value can point into a cold reload block.
+ pub fn publish(code: *const bc.Code, memory: []const u8, offsets: []const u32) void {
++    std.debug.print("map {x} {x} {d}\n", .{ @intFromPtr(code), @intFromPtr(memory.ptr), memory.len });
+     const buf = allocator.alloc(u8, 24 + memory.len) catch @panic("profile map");
+     defer allocator.free(buf);

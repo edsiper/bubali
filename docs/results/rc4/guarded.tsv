@@ -1,0 +1,217 @@
+workload	engine	trials	ns/op	MAD%	RSS_KiB	process_CPU_us
+guarded/array-copy	zig	7	7448.00	2.52	7148	976078
+guarded/array-copy	rust	7	30397.99	0.93	23028	1047835
+guarded/array-copy	v8	7	4745.27	1.82	30240	1055238
+guarded/array-moves	zig	7	15895.61	4.05	6892	1022336
+guarded/array-moves	rust	7	36417.92	3.00	23480	1053883
+guarded/array-moves	v8	7	5103.98	1.68	30588	960957
+guarded/array-wrapper	zig	7	23004.65	2.87	6252	1029724
+guarded/array-wrapper	rust	7	112853.87	4.31	20968	1026600
+guarded/array-wrapper	v8	7	1416.53	1.58	30068	1021141
+guarded/column-read	zig	7	6475.72	2.33	6252	969482
+guarded/column-read	rust	7	23815.83	9.92	21384	1038977
+guarded/column-read	v8	7	3167.12	3.51	29636	1040636
+guarded/construct	zig	7	11728.81	1.92	7020	1013487
+guarded/construct	rust	7	48341.76	2.21	23548	976567
+guarded/construct	v8	7	1312.50	4.68	32432	1015125
+guarded/dictionary	zig	7	6914.10	2.49	6252	967129
+guarded/dictionary	rust	7	26551.99	1.96	21560	1040297
+guarded/dictionary	v8	7	4116.37	2.54	28996	1049318
+guarded/field-read	zig	7	5472.89	0.73	6252	955506
+guarded/field-read	rust	7	19887.71	0.98	21652	1033546
+guarded/field-read	v8	7	542.18	3.82	30032	1052944
+guarded/field-write	zig	7	6263.22	1.28	6252	964424
+guarded/field-write	rust	7	21317.89	3.22	21680	1039056
+guarded/field-write	v8	7	480.36	1.04	29800	1045777
+guarded/gaps	zig	7	6276.81	3.16	28396	964142
+guarded/gaps	rust	7	1500.32	1.32	20940	1020896
+guarded/gaps	v8	7	721.99	13.48	37544	1054883
+guarded/integer-join	zig	7	10718.31	0.36	6252	1005663
+guarded/integer-join	rust	7	13892.45	0.83	20984	1024216
+guarded/integer-join	v8	7	3096.74	0.46	30908	1042110
+guarded/iterators	zig	7	10451.71	2.79	7276	1008955
+guarded/iterators	rust	7	10499.95	2.22	22032	1010483
+guarded/iterators	v8	7	973.57	3.03	30700	987481
+guarded/keyed	zig	7	7150.70	3.95	6252	970343
+guarded/keyed	rust	7	27883.32	5.50	21684	1041013
+guarded/keyed	v8	7	4327.94	5.08	28944	1050162
+guarded/lexical	zig	7	4144.78	6.28	6252	1044382
+guarded/lexical	rust	7	9705.75	2.66	21368	1004432
+guarded/lexical	v8	7	323.04	1.63	29956	1033946
+guarded/literal-keys	zig	7	6842.60	0.50	6252	968579
+guarded/literal-keys	rust	7	12737.53	0.30	21632	1024716
+guarded/literal-keys	v8	7	5200.83	0.99	28756	960183
+guarded/math-call	zig	7	21236.19	0.53	6252	1029852
+guarded/math-call	rust	7	10208.25	1.08	21684	1005901
+guarded/math-call	v8	7	2505.55	1.28	29892	1036755
+guarded/math-forward	zig	7	24768.84	1.42	6508	1035185
+guarded/math-forward	rust	7	9419.44	1.17	21952	999252
+guarded/math-forward	v8	7	110.63	0.78	29984	979211
+guarded/math-map	zig	7	6175.61	2.03	8940	963435
+guarded/math-map	rust	7	36019.23	3.44	23032	1049707
+guarded/math-map	v8	7	8185.85	3.51	30164	996148
+guarded/math-reduce	zig	7	8442.33	0.40	6252	983699
+guarded/math-reduce	rust	7	16378.07	1.83	20784	1028320
+guarded/math-reduce	v8	7	10291.43	1.46	29884	1009637
+guarded/predicates	zig	7	13574.98	2.01	6380	1019507
+guarded/predicates	rust	7	36121.04	1.41	21736	1053052
+guarded/predicates	v8	7	978.25	1.15	27512	986259
+guarded/record-assign	zig	7	17667.31	2.57	7144	1026654
+guarded/record-assign	rust	7	21579.56	4.95	24620	1039422
+guarded/record-assign	v8	7	6088.02	1.16	29720	969139
+guarded/record-attrs	zig	7	8227.83	1.32	7148	981301
+guarded/record-attrs	rust	7	20200.23	1.31	24496	1038418
+guarded/record-attrs	v8	7	931.11	2.32	29840	982476
+guarded/record-freeze	zig	7	20591.00	0.37	9580	1029449
+guarded/record-freeze	rust	7	21351.38	1.07	24120	1038484
+guarded/record-freeze	v8	7	2206.48	1.06	30044	1031221
+guarded/record-spread	zig	7	5587.76	2.21	7148	956937
+guarded/record-spread	rust	7	20602.20	1.19	24408	1042033
+guarded/record-spread	v8	7	921.71	1.31	30076	981097
+guarded/ref-write	zig	7	4806.12	1.26	6252	1046134
+guarded/ref-write	rust	7	12189.16	2.37	21712	1025379
+guarded/ref-write	v8	7	789.55	0.67	29764	1099405
+guarded/sum-array	zig	7	784.78	7.12	7276	964043
+guarded/sum-array	rust	7	1321.43	2.85	20764	1006608
+guarded/sum-array	v8	7	576.52	7.64	27356	993278
+guarded/sum-floats	zig	7	859.00	6.05	7276	970282
+guarded/sum-floats	rust	7	1492.86	9.96	20756	1024928
+guarded/sum-floats	v8	7	823.10	10.97	27296	974931
+guarded/sum-integers	zig	7	533.25	12.09	7276	1045640
+guarded/sum-integers	rust	7	2135.75	9.44	20772	1014964
+guarded/sum-integers	v8	7	3103.50	6.31	29664	1041876
+guarded/sum-set	zig	7	1250.31	7.44	7276	980130
+guarded/sum-set	rust	7	1265.33	1.28	20768	1009411
+guarded/sum-set	v8	7	1784.02	22.77	29564	1026632
+guarded/text-fold	zig	7	1145.82	1.26	6252	990472
+guarded/text-fold	rust	7	2615.32	3.11	20952	1032491
+guarded/text-fold	v8	7	1624.78	3.46	30088	1004468
+guarded/typed-fields	zig	7	976.28	2.11	6252	976119
+guarded/typed-fields	rust	7	1886.30	0.33	20936	1027678
+guarded/typed-fields	v8	7	433.80	1.00	30116	1024397
+guarded/typed-getters	zig	7	24233.22	6.22	6380	1038699
+guarded/typed-getters	rust	7	15654.45	2.08	21668	1029205
+guarded/typed-getters	v8	7	1833.05	0.83	30060	1019220
+guarded/typed-transfer	zig	7	17827.78	2.76	6248	1024736
+guarded/typed-transfer	rust	7	16098.67	1.60	21368	1028852
+guarded/typed-transfer	v8	7	451.76	1.77	29944	1046680
+guarded/view-copy	zig	7	24306.24	3.07	7276	1034691
+guarded/view-copy	rust	7	14378.69	4.28	22504	1025492
+guarded/view-copy	v8	7	1730.28	1.26	30156	1026632
+guarded/word-fold	zig	7	1760.51	1.27	6252	1020378
+guarded/word-fold	rust	7	3593.24	3.51	20940	1041550
+guarded/word-fold	v8	7	1656.05	1.88	29856	1024203
+guarded/word-offsets	zig	7	713.03	1.86	6252	959353
+guarded/word-offsets	rust	7	742.67	1.48	20984	967383
+guarded/word-offsets	v8	7	444.93	1.68	29828	1040791
+
+group	engine	cases	lowest_median	geomean_time_over_zig
+
+group	first	second	shared	total	first_faster	ties	second_faster	geomean_time_first_over_second	RSS_cases	geomean_RSS_first_over_second
+
+workload	first	second	matched	first_faster	ties	second_faster	median_time_first_over_second	min_time_first_over_second	max_time_first_over_second
+guarded/array-copy	zig	rust	7	7	0	0	0.240690	0.199594	0.259978
+guarded/array-copy	zig	v8	7	1	0	6	1.558447	0.566998	1.664554
+guarded/array-copy	rust	v8	7	0	0	7	6.406853	2.840760	6.572056
+guarded/array-moves	zig	rust	7	7	0	0	0.432794	0.359789	0.449963
+guarded/array-moves	zig	v8	7	0	0	7	3.052648	2.490288	3.347283
+guarded/array-moves	rust	v8	7	0	0	7	7.074295	6.921532	7.734118
+guarded/array-wrapper	zig	rust	7	7	0	0	0.204694	0.193292	0.209176
+guarded/array-wrapper	zig	v8	7	0	0	7	16.175528	15.532839	17.971478
+guarded/array-wrapper	rust	v8	7	0	0	7	78.294412	74.257286	89.752156
+guarded/column-read	zig	rust	7	7	0	0	0.285610	0.185707	0.301381
+guarded/column-read	zig	v8	7	0	0	7	2.068848	1.151048	2.147707
+guarded/column-read	rust	v8	7	0	0	7	6.864566	4.777700	7.519714
+guarded/construct	zig	rust	7	7	0	0	0.247289	0.160272	0.267209
+guarded/construct	zig	v8	7	0	0	7	8.951587	5.935160	10.083586
+guarded/construct	rust	v8	7	0	0	7	37.031851	33.856452	38.392492
+guarded/dictionary	zig	rust	7	7	0	0	0.256215	0.160114	0.264575
+guarded/dictionary	zig	v8	7	0	0	7	1.664153	1.098952	1.860376
+guarded/dictionary	rust	v8	7	0	0	7	6.450340	6.074948	7.378489
+guarded/field-read	zig	rust	7	7	0	0	0.275676	0.238559	0.278525
+guarded/field-read	zig	v8	7	0	0	7	10.631416	9.917780	13.065773
+guarded/field-read	rust	v8	7	0	0	7	38.235033	35.848496	54.769499
+guarded/field-write	zig	rust	7	7	0	0	0.297366	0.289874	0.485120
+guarded/field-write	zig	v8	7	0	0	7	12.983339	10.473125	13.816296
+guarded/field-write	rust	v8	7	0	0	7	42.955907	28.480181	44.440610
+guarded/gaps	zig	rust	7	0	0	7	4.051484	2.571401	4.233075
+guarded/gaps	zig	v8	7	0	0	7	9.005939	6.756747	12.524713
+guarded/gaps	rust	v8	7	0	0	7	2.349617	1.695238	3.502348
+guarded/integer-join	zig	rust	7	7	0	0	0.775702	0.754283	0.940991
+guarded/integer-join	zig	v8	7	0	0	7	3.476997	1.178516	3.579656
+guarded/integer-join	rust	v8	7	0	0	7	4.486154	1.252419	4.614733
+guarded/iterators	zig	rust	7	5	0	2	0.967615	0.848965	1.002611
+guarded/iterators	zig	v8	7	0	0	7	10.531740	7.732296	10.933027
+guarded/iterators	rust	v8	7	0	0	7	10.560460	8.472917	10.922889
+guarded/keyed	zig	rust	7	7	0	0	0.256451	0.108547	0.262443
+guarded/keyed	zig	v8	7	1	0	6	1.652219	0.683168	1.698737
+guarded/keyed	rust	v8	7	0	0	7	6.370225	5.425906	6.526206
+guarded/lexical	zig	rust	7	7	0	0	0.414138	0.271237	0.520631
+guarded/lexical	zig	v8	7	0	0	7	12.312056	9.263017	15.229150
+guarded/lexical	rust	v8	7	0	0	7	30.008252	26.839942	34.151026
+guarded/literal-keys	zig	rust	7	7	0	0	0.537414	0.531690	0.542193
+guarded/literal-keys	zig	v8	7	0	0	7	1.313594	1.277041	1.326059
+guarded/literal-keys	rust	v8	7	0	0	7	2.438387	2.376272	2.476278
+guarded/math-call	zig	rust	7	0	0	7	2.091872	1.811416	2.213186
+guarded/math-call	zig	v8	7	0	0	7	8.565351	8.357367	14.545039
+guarded/math-call	rust	v8	7	0	0	7	4.035317	3.988957	8.029651
+guarded/math-forward	zig	rust	7	0	0	7	2.592105	1.558497	3.631960
+guarded/math-forward	zig	v8	7	0	0	7	223.587783	200.550728	230.470620
+guarded/math-forward	rust	v8	7	0	0	7	85.320832	62.687176	142.961922
+guarded/math-map	zig	rust	7	7	0	0	0.170151	0.087310	0.173959
+guarded/math-map	zig	v8	7	7	0	0	0.754425	0.326217	0.855508
+guarded/math-map	rust	v8	7	0	0	7	4.403491	3.736297	6.267707
+guarded/math-reduce	zig	rust	7	7	0	0	0.519145	0.498828	0.531001
+guarded/math-reduce	zig	v8	7	7	0	0	0.823611	0.802222	0.835423
+guarded/math-reduce	rust	v8	7	0	0	7	1.591427	1.510773	1.651092
+guarded/predicates	zig	rust	7	7	0	0	0.374033	0.074990	0.946181
+guarded/predicates	zig	v8	7	0	0	7	13.766109	2.361154	30.441727
+guarded/predicates	rust	v8	7	0	0	7	36.810127	31.486055	36.979917
+guarded/record-assign	zig	rust	7	7	0	0	0.823993	0.759602	0.959825
+guarded/record-assign	zig	v8	7	0	0	7	2.942314	1.805829	3.602233
+guarded/record-assign	rust	v8	7	0	0	7	3.518024	2.226773	3.900964
+guarded/record-attrs	zig	rust	7	7	0	0	0.407303	0.322349	0.757489
+guarded/record-attrs	zig	v8	7	0	0	7	8.810609	5.108750	14.388526
+guarded/record-attrs	rust	v8	7	0	0	7	21.522395	12.673994	27.413024
+guarded/record-freeze	zig	rust	7	6	0	1	0.982324	0.934893	1.007055
+guarded/record-freeze	zig	v8	7	0	0	7	9.421247	9.209541	9.519730
+guarded/record-freeze	rust	v8	7	0	0	7	9.676680	9.324960	10.163662
+guarded/record-spread	zig	rust	7	7	0	0	0.271080	0.183862	0.274918
+guarded/record-spread	zig	v8	7	0	0	7	6.029977	3.375570	6.732033
+guarded/record-spread	rust	v8	7	0	0	7	22.247850	13.028923	36.614534
+guarded/ref-write	zig	rust	7	7	0	0	0.402265	0.394295	0.413823
+guarded/ref-write	zig	v8	7	0	0	7	6.072645	5.580615	6.209607
+guarded/ref-write	rust	v8	7	0	0	7	15.199153	13.485501	15.438121
+guarded/sum-array	zig	rust	7	5	0	2	0.563254	0.344514	1.391458
+guarded/sum-array	zig	v8	7	2	0	5	1.349334	0.758597	3.320151
+guarded/sum-array	rust	v8	7	0	0	7	2.386094	1.272863	2.445154
+guarded/sum-floats	zig	rust	7	7	0	0	0.585019	0.571738	0.637621
+guarded/sum-floats	zig	v8	7	1	0	6	1.085646	0.942165	1.119341
+guarded/sum-floats	rust	v8	7	0	0	7	1.800943	1.647896	1.882091
+guarded/sum-integers	zig	rust	7	7	0	0	0.258998	0.247522	0.273196
+guarded/sum-integers	zig	v8	7	7	0	0	0.106660	0.102007	0.182328
+guarded/sum-integers	rust	v8	7	7	0	0	0.414525	0.389411	0.730255
+guarded/sum-set	zig	rust	7	5	0	2	0.625416	0.227302	1.061653
+guarded/sum-set	zig	v8	7	6	0	1	0.747703	0.549638	1.337414
+guarded/sum-set	rust	v8	7	1	0	6	1.251490	0.684839	2.418098
+guarded/text-fold	zig	rust	7	7	0	0	0.434063	0.251574	0.441243
+guarded/text-fold	zig	v8	7	7	0	0	0.705213	0.269019	0.719402
+guarded/text-fold	rust	v8	7	2	0	5	1.615519	0.726028	1.801483
+guarded/typed-fields	zig	rust	7	7	0	0	0.508771	0.410009	0.708348
+guarded/typed-fields	zig	v8	7	0	0	7	2.217383	1.675595	2.250532
+guarded/typed-fields	rust	v8	7	0	0	7	4.351241	2.365498	4.392406
+guarded/typed-getters	zig	rust	7	0	0	7	1.525371	1.482671	2.006094
+guarded/typed-getters	zig	v8	7	0	0	7	12.611156	10.870824	16.777426
+guarded/typed-getters	rust	v8	7	0	0	7	8.368139	7.004010	8.701557
+guarded/typed-transfer	zig	rust	7	0	0	7	1.078433	1.000897	1.215362
+guarded/typed-transfer	zig	v8	7	0	0	7	39.131768	34.438088	51.455298
+guarded/typed-transfer	rust	v8	7	0	0	7	35.588312	32.420183	51.409166
+guarded/view-copy	zig	rust	7	0	0	7	1.674693	1.127609	1.788712
+guarded/view-copy	zig	v8	7	0	0	7	14.018951	13.815464	15.220452
+guarded/view-copy	rust	v8	7	0	0	7	8.347553	8.015738	12.378733
+guarded/word-fold	zig	rust	7	7	0	0	0.487431	0.194974	0.501319
+guarded/word-fold	zig	v8	7	1	0	6	1.068692	0.909809	1.161574
+guarded/word-fold	rust	v8	7	0	0	7	2.191045	2.133808	4.666298
+guarded/word-offsets	zig	rust	7	5	0	2	0.959074	0.823955	1.401110
+guarded/word-offsets	zig	v8	7	0	0	7	1.602569	1.589409	2.261350
+guarded/word-offsets	rust	v8	7	0	0	7	1.669175	1.547239	2.744506

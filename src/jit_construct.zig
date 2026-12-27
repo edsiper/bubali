@@ -1,0 +1,620 @@
+//! Specialize straightforward constructors as private field calculations
+//! followed by one allocation. The generated code passes a contiguous
+//! array of tagged values on the machine stack. No JS runs before commit.
+//! A guard failure enters ordinary [[Construct]] at the original call site.
+const std = @import("std");
+const rt = @import("vm.zig");
+const bc = @import("bytecode.zig");
+const mem = @import("heap.zig");
+const loop = @import("jit_loop.zig");
+const arrays = @import("jit_new_array.zig");
+const V = bc.Value;
+const Object = mem.Object;
+const shapes = @import("shapes.zig");
+
+pub const Hook = *const fn (*anyopaque, *Program, [*]const V) callconv(.c) bc.Status;
+
+/// Recognize constructors whose entire body forwards the receiver and
+/// the unmodified arguments list to a method. Track register provenance:
+/// even an extra property read or a different receiver is observable.
+pub fn member(code: *const bc.Code) ?mem.Name {
+    if (code.forward_pc == bc.none or code.regs > 64 or code.insts.len > 40 or
+        code.kind != .function or code.async_fn or code.generator or code.eval_mode) return null;
+    const list_slot = code.forward_slot;
+    const Kind = enum { unknown, receiver, list, method, apply, constant, result };
+    const Source = struct { kind: Kind = .unknown, key: bc.Index = 0 };
+    var slots: [64]Source = @splat(.{});
+    var name: ?mem.Name = null;
+    var applied = false;
+    var called = false;
+    for (code.insts, 0..) |ins, pc| {
+        if (ins.handler != bc.none or ins.evalScope() != null) return null;
+        switch (ins.op) {
+            .declare_local => {},
+            .constant => slots[ins.a] = .{ .kind = .constant, .key = ins.b },
+            .move => slots[ins.a] = slots[ins.b],
+            .read_local => {
+                if (ins.b == 1) slots[ins.a] = .{ .kind = .receiver } else if (ins.b == list_slot) slots[ins.a] = .{ .kind = .list } else return null;
+            },
+            .get => {
+                if (ins.d != bc.none or slots[ins.c].kind != .constant) return null;
+                const key = code.constants[slots[ins.c].key];
+                if (!key.isString()) return null;
+                if (slots[ins.b].kind == .receiver and name == null) {
+                    name = key.bytes();
+                    slots[ins.a] = .{ .kind = .method };
+                } else if (slots[ins.b].kind == .method and !applied and std.mem.eql(u8, key.bytes(), "apply")) {
+                    applied = true;
+                    slots[ins.a] = .{ .kind = .apply };
+                } else return null;
+            },
+            .call => {
+                if (pc != code.forward_pc or ins.e != 2 or ins.c == bc.none or slots[ins.b].kind != .apply or
+                    slots[ins.c].kind != .method or slots[ins.d].kind != .receiver or slots[ins.d + 1].kind != .list) return null;
+                called = true;
+                slots[ins.a] = .{ .kind = .result };
+            },
+            .ret => {
+                if (!called) return null;
+                return switch (slots[ins.a].kind) {
+                    .constant, .receiver, .result => name,
+                    else => null,
+                };
+            },
+            else => return null,
+        }
+    }
+    return null;
+}
+
+/// A revision belongs to exactly one live object and is retired before
+/// descriptor storage moves. Updating the value in place need not change
+/// it, so every invocation must still load the slot. The weak address is
+/// never followed on a revision mismatch, including after address reuse.
+const Slot = struct {
+    revision: u32 = 0,
+    address: usize = 0,
+
+    inline fn current(slot: *const Slot, object: *const Object) ?V {
+        if (slot.revision == 0 or slot.revision != object.header.revision) return null;
+        return slot.load();
+    }
+
+    inline fn load(slot: *const Slot) V {
+        std.debug.assert(slot.revision != 0);
+        const value: *const V = @ptrFromInt(slot.address);
+        return value.*;
+    }
+
+    inline fn read(slot: *Slot, vm: *rt.Engine, object: *Object, name: mem.Name) ?V {
+        if (slot.current(object)) |value| return value;
+        const value = object.props.valuePtr(name, false) orelse return null;
+        slot.revision = vm.heap.revision(object) orelse 0;
+        slot.address = @intFromPtr(value);
+        return value.*;
+    }
+};
+
+const Forward = struct {
+    key: mem.Name,
+    code: *bc.Code,
+    method: Slot = .{},
+    apply: Slot = .{},
+    method_revision: u32 = 0,
+    builtin_revision: u32 = 0,
+
+    /// A hit proves the same function object, its lack of an own
+    /// 'apply', and the same Function.prototype link. Always reload
+    /// the initializer. A live apply protector covers the final slot
+    /// after a successful check of the original builtin. A retired
+    /// protector requires a live slot read, even after restoration.
+    inline fn matches(f: *const Forward, vm: *const rt.Engine, parent: *const Object) bool {
+        // The checked first link also proves the initializer slot.
+        std.debug.assert(f.method.revision == parent.header.revision);
+        const value = f.method.load();
+        if (!value.isObject()) return false;
+        const method = Object.from(value);
+        if (method.header.revision != f.method_revision or f.code.tiering.request != .normal) return false;
+        std.debug.assert(method.function_code == f.code);
+        if (f.builtin_revision != 0 and vm.protectors.function_apply) return true;
+        const apply = f.apply.current(Object.from(method.proto)) orelse return false;
+        return apply.isObject() and f.builtin_revision != 0 and Object.from(apply).header.revision == f.builtin_revision;
+    }
+};
+
+fn initializer(vm: *rt.Engine, proto: V, name: mem.Name, cache: ?*Forward) ?*bc.Code {
+    if (!proto.isObject()) return null;
+    const parent = Object.from(proto);
+    if (parent.realm != vm.realm or parent.data != .ordinary or proto.is(vm.realm.global)) return null;
+    const value = if (cache) |f| f.method.read(vm, parent, name) orelse return null else (parent.props.valuePtr(name, false) orelse return null).*;
+    if (!value.isObject()) return null;
+    const method = Object.from(value);
+    const code = method.function_code orelse return null;
+    code.prepare(vm) catch return null;
+    if (code.tiering.request != .normal) return null;
+    if (cache == null or cache.?.method_revision == 0 or cache.?.method_revision != method.header.revision) {
+        if (method.realm != vm.realm or !method.proto.is(vm.proto(.function)) or method.props.contains("apply")) return null;
+        if (cache) |c| c.method_revision = vm.heap.revision(method) orelse 0;
+    }
+    const owner = Object.from(method.proto);
+    const apply = if (cache) |f| f.apply.read(vm, owner, "apply") orelse return null else (owner.props.valuePtr("apply", false) orelse return null).*;
+    if (!apply.isObject()) return null;
+    const fn_obj = Object.from(apply);
+    if (cache == null or cache.?.builtin_revision == 0 or cache.?.builtin_revision != fn_obj.header.revision) {
+        if (fn_obj.realm != vm.realm or fn_obj.data != .native or fn_obj.data.native.family != .function or
+            !std.mem.eql(u8, fn_obj.data.native.name, "apply")) return null;
+        if (cache) |c| c.builtin_revision = vm.heap.revision(fn_obj) orelse 0;
+    }
+    return code;
+}
+
+/// Retain feedback for a single nested construction among ordinary
+/// field assignments. SSA validates register provenance and both live
+/// constructors after the two sites have executed.
+pub fn nestedInitializer(code: *const bc.Code) ?bc.Index {
+    const body = code.insts;
+    if ((code.kind != .function and code.kind != .method) or code.async_fn or code.generator or code.eval_mode or
+        code.regs > @import("jit_resume.zig").max_regs or std.mem.findScalar(bool, code.boxed, true) != null or
+        body.len < 4 or body.len > 64) return null;
+    const end = body.len - 2;
+    const literal = body[end];
+    const ret = body[end + 1];
+    if (literal.op != .constant or !code.constants[literal.b].is(V.undef) or
+        ret.op != .ret or ret.a != literal.a) return null;
+    for (body) |ins| if (ins.handler != bc.none or ins.evalScope() != null) return null;
+    var pc: ?bc.Index = null;
+    var fields: u8 = 0;
+    for (body[0..end], 0..) |ins, i| switch (ins.op) {
+        .move => if (ins.a < 3 and ins.a != ins.b) return null,
+        .read_local => if (ins.a < 3 and (ins.a != 1 or ins.b != 1)) return null,
+        .declare_local, .init_local, .constant, .argument, .read_global, .get => if (ins.a < 3) return null,
+        .set => {
+            if (ins.d != bc.none or ins.e == 0 or ins.a != 1 or fields == loop.max_fields) return null;
+            fields += 1;
+        },
+        .if_true, .if_false => {
+            // A short circuit with a literal RHS can select between
+            // two pure values. Exclude branch-specific register clears.
+            if (ins.a < 3 or ins.c != 0 or ins.b != i + 3 or ins.b > end) return null;
+            const rhs = body[i + 1];
+            const take = body[i + 2];
+            if (rhs.op != .constant or rhs.a == ins.a or take.op != .move or take.a != ins.a or take.b != rhs.a) return null;
+        },
+        .construct => {
+            if (pc != null or ins.a < 3 or ins.e == bc.none or ins.d == bc.none or i + 1 >= end) return null;
+            const put = body[i + 1];
+            if (put.op != .set or put.c != ins.a or put.b == ins.a) return null;
+            pc = @intCast(i);
+        },
+        else => return null,
+    };
+    return pc;
+}
+
+/// A call from an ordinary constructor can inline after allocating
+/// its actual receiver. Tail transfers in the constructor itself would
+/// require a separate return continuation, so leave those to direct entry.
+pub fn resumable(call: bc.Inst) bool {
+    if (!@import("jit_global.zig").direct(call) or call.tail or call.evalScope() != null) return false;
+    const body = call.callTarget().?;
+    if (!body.activated or body.has_tail_calls or body.heat < 16 or body.call_sites == 0) return false;
+    for (body.insts) |op| {
+        if (op.op == .call and (op.callTarget() != null or op.builtinCall().intrinsic == .function_call)) return true;
+    }
+    return false;
+}
+
+/// A standalone 'new' needs the SSA constructor path when a child
+/// literal supplies a field. Preflight before recording a delegated
+/// target or invalidating code for the first observation at a site.
+pub fn composed(call: bc.Inst, method: ?*bc.Code) bool {
+    const body = method orelse call.callTarget() orelse return false;
+    if (nestedInitializer(body) != null) return true;
+    if (body.insts.len > loop.max_inline_body) return false;
+    for (body.insts) |ins| {
+        if (ins.op != .object and ins.op != .array) continue;
+        var child = loop.ChildLiteral{};
+        const plan = loop.Plan.instance(call, method, &child) orelse return false;
+        return child.pc != bc.none and plan.num_calls == 0 and plan.num_regions == 0 and plan.num_distinct == 0;
+    }
+    return false;
+}
+
+/// Store the method's bytecode in the caller's traced target set. The
+/// method, its current apply property and receiver are checked again at
+/// commit. A new closure may share code but have a different prototype.
+pub fn observe(vm: *rt.Engine, owner: ?*bc.Program, site: *bc.Inst, ctor: *Object) bool {
+    if (ctor.realm != vm.realm or ctor.items.items.len != 0) return false;
+    const wrapper = site.callTarget() orelse return false;
+    const name = member(wrapper) orelse return false;
+    const proto = ctor.props.valuePtr("prototype", false) orelse return false;
+    const target = initializer(vm, proto.*, name, null) orelse return false;
+    const unit = owner orelse return false;
+    if (unit.extra.items.len >= std.math.maxInt(u16)) return false;
+    if (!target.activated) target.activate(vm) catch return false;
+    if (loop.Plan.initializer(site.*, target) == null and !composed(site.*, target)) return false;
+    var set = bc.TargetSet{ .count = 1 };
+    set.targets[0] = target;
+    unit.extra.append(unit.arena.allocator(), set) catch return false;
+    site.extra_targets = @intCast(unit.extra.items.len);
+    return true;
+}
+
+pub const Program = struct {
+    pc: bc.Index,
+    prototype: Slot = .{},
+    forwarded: ?Forward = null,
+    names: [loop.max_fields]mem.Name = undefined,
+    count: u8 = 0,
+    // Slots proved numeric by the caller's guards or SSA operations.
+    numbers: u8 = 0,
+    sparse: bool = false,
+    pair: bool = false,
+    layout: ?*@import("shapes.zig").Layout = null,
+    revisions: [6]u32 = @splat(0),
+
+    pub fn init(pc: bc.Index, p: *const loop.Plan) Program {
+        var out = Program{ .pc = pc };
+        for (p.fields[0..p.num_fields]) |field| if (field.write) {
+            out.names[out.count] = field.name;
+            out.count += 1;
+            if (field.name.len != 0 and std.ascii.isDigit(field.name[0])) out.sparse = true;
+        };
+        return out;
+    }
+
+    /// The assignment of every field must create an own data property.
+    /// A setter, a non-writable inherited property, a proxy or an exotic
+    /// prototype requires full construction. Check every link even on a
+    /// revision hit, since setPrototypeOf can replace the next link.
+    fn permits(p: *Program, vm: *rt.Engine, start: V) bool {
+        if (p.count == 0) return true;
+        var proto = start;
+        for (&p.revisions, 0..) |*stamp, i| {
+            if (proto.is(V.nil)) {
+                // Publish only after every check succeeded. A partial
+                // refresh may leave usable slots but cannot prove the
+                // length of the chain or the initializer's identity.
+                p.pair = i == 2 and p.revisions[0] != 0 and p.revisions[1] != 0 and
+                    (p.forwarded == null or p.forwarded.?.method_revision != 0);
+                return true;
+            }
+            if (!proto.isObject()) return false;
+            const obj = Object.from(proto);
+            if (stamp.* == 0 or obj.header.revision != stamp.*) {
+                if (obj.data != .ordinary or obj.realm != vm.realm or proto.is(vm.realm.global)) return false;
+                for (p.names[0..p.count]) |name| {
+                    if (obj.props.get(name)) |d| if (d.accessor or !d.writable) return false;
+                }
+                stamp.* = vm.heap.revision(obj) orelse 0;
+            }
+            proto = obj.proto;
+        }
+        return proto.is(V.nil);
+    }
+
+    pub fn enclosing(pc: bc.Index, fields: []const mem.Name, key: ?mem.Name, method: *bc.Code) Program {
+        var p = Program{ .pc = pc, .count = @intCast(fields.len) };
+        if (key) |k| p.forwarded = .{ .key = k, .code = method };
+        @memcpy(p.names[0..fields.len], fields);
+        for (fields) |field| {
+            if (field.len != 0 and std.ascii.isDigit(field[0])) p.sparse = true;
+        }
+        return p;
+    }
+
+    /// Both constructions must create the same own data properties,
+    /// and a forwarding constructor must invoke the same initializer.
+    pub fn sameChecks(p: *const Program, other: *const Program) bool {
+        if (p.count != other.count or (p.forwarded == null) != (other.forwarded == null)) return false;
+        if (p.forwarded) |*init_fn| {
+            const prior = &other.forwarded.?;
+            if (init_fn.code != prior.code or !std.mem.eql(u8, init_fn.key, prior.key)) return false;
+        }
+        for (p.names[0..p.count], other.names[0..other.count]) |a, b|
+            if (!std.mem.eql(u8, a, b)) return false;
+        return true;
+    }
+
+    /// The common two-link chain can share the first object's checks
+    /// with a forwarded initializer. Both revisions have to be live.
+    /// Longer chains, primitive prototypes and partial cache fills use
+    /// the complete descriptor walk.
+    inline fn cached(p: *const Program, vm: *const rt.Engine, ctor: *const Object) ?V {
+        if (!p.pair) return null;
+        const proto = p.prototype.current(ctor) orelse return null;
+        if (!proto.isObject()) return null;
+        const parent = Object.from(proto);
+        if (parent.header.revision != p.revisions[0]) return null;
+        // replacePrototype retires the revision before changing a link.
+        // The exact revisions prove both the tags and the null tail.
+        std.debug.assert(parent.proto.isObject());
+        const last = Object.from(parent.proto);
+        if (last.header.revision != p.revisions[1]) return null;
+        std.debug.assert(last.proto.is(V.nil));
+        if (p.forwarded) |*f| if (!f.matches(vm, parent)) return null;
+        return proto;
+    }
+
+    fn validate(p: *Program, vm: *rt.Engine, ctor: *Object) ?V {
+        if (ctor.realm != vm.realm) return null;
+        if (p.forwarded != null and vm.options.max_call_depth -| vm.call_depth < 3) return null;
+        return p.validateInline(vm, ctor);
+    }
+
+    // The SSA target guard proved the live closure's realm. The region
+    // entry also reserved every projected call, including the forwarding
+    // builtin. Keep the actual prototype and descriptor checks local.
+    inline fn validateInline(p: *Program, vm: *rt.Engine, ctor: *Object) ?V {
+        std.debug.assert(ctor.realm == vm.realm);
+        std.debug.assert(p.forwarded == null or vm.options.max_call_depth -| vm.call_depth >= 3);
+        if (ctor.items.items.len != 0) return null;
+        return p.cached(vm, ctor) orelse p.refresh(vm, ctor);
+    }
+
+    noinline fn refresh(p: *Program, vm: *rt.Engine, ctor: *Object) ?V {
+        p.pair = false;
+        const prop = p.prototype.read(vm, ctor, "prototype") orelse return null;
+        const proto = if (prop.isObject()) prop else vm.proto(.object);
+        if (p.forwarded) |*expected| {
+            if (initializer(vm, proto, expected.key, expected) != expected.code) return null;
+        }
+        if (!p.permits(vm, proto)) return null;
+        return proto;
+    }
+
+    fn allocate(p: *Program, f: *rt.Frame, ctor: *Object, values: [*]const V) rt.Error!?V {
+        const proto = p.validate(f.vm, ctor) orelse return null;
+        return try p.create(f, ctor, proto, values);
+    }
+
+    fn create(p: *Program, f: *rt.Frame, ctor: *Object, proto: V, values: [*]const V) rt.Error!V {
+        return p.createFields(f, ctor, proto, values[0..p.count]);
+    }
+
+    inline fn createFields(p: *Program, f: *rt.Frame, ctor: *Object, proto: V, values: []const V) rt.Error!V {
+        const count = values.len;
+        std.debug.assert(count == p.count);
+        const vm = f.vm;
+        var site = bc.Literal{ .names = p.names[0..count], .sparse_indices = p.sparse, .layout = p.layout };
+        // The verifier has already excluded exotic construction. Use
+        // the ordinary receiver path, with its usual GC publication.
+        const instance = try vm.heap.createRecord(proto, &site, values, .constructor, p.numbers);
+        p.layout = site.layout;
+        // A multi-field ordinary instance with a custom prototype already
+        // shares offsets with sibling classes. It never joins a family.
+        if (count <= 1 or proto.is(vm.proto(.object)))
+            @import("jit_field.zig").constructed(vm, ctor.function_code.?, instance);
+        f.needs_poll = true;
+        vm.stats.constructor_hits += 1;
+        if (p.forwarded != null) vm.stats.forwarded_constructors += 1;
+        return instance;
+    }
+};
+
+pub const Destination = union(enum) {
+    instance: Program,
+    array: struct { count: u8, small: bool },
+};
+
+/// Materialize a real object in an SSA region. Source descriptors are
+/// copied into the caller's image. They never refer to a transient plan
+/// or hold a live closure from compilation. The allocator only requests
+/// collection. If a safepoint is due, link baseline frames before it.
+pub const Inline = struct {
+    const Source = @import("jit_resume.zig").Source;
+    program: Destination,
+    callee: Source,
+    fields: @import("jit_resume.zig").Inputs,
+    // A dominating instance supplies its live prototype. Never keep a
+    // heap pointer from a previous execution in the compiled plan.
+    prior_instance: ?Source = null,
+    literal: ?*const Literal = null,
+    // Inner first. Projection never contributes a suspended JS frame:
+    // every failure resumes at the outermost evaluated constructor.
+    parents: []Parent = &.{},
+
+    pub const max_parents = 3;
+    pub const Parent = struct {
+        program: Program,
+        callee: Source,
+        // Absent for a single-field enclosing initializer. A wider
+        // record holds only input descriptors and the child's index.
+        extra: ?*const Extra = null,
+
+        pub const Extra = struct { fields: []const Source, child_index: u8 };
+
+        inline fn wrap(p: *Parent, f: *rt.Frame, ctor: *Object, proto: V, child: V, spills: [*]const V) rt.Error!V {
+            if (p.extra) |extra| {
+                var values: [loop.max_fields]V = undefined;
+                for (extra.fields, 0..) |input, i| values[i] = if (i == extra.child_index) child else input.read(f, spills);
+                return p.program.create(f, ctor, proto, &values);
+            }
+            return p.program.createFields(f, ctor, proto, &.{child});
+        }
+    };
+    pub const Literal = struct { plan: @import("jit_literal.zig").Plan, fields: u8 };
+
+    inline fn prototype(site: *Inline, f: *rt.Frame, ctor: *Object, spills: [*]const V) ?V {
+        if (site.prior_instance) |prior| return Object.from(prior.read(f, spills)).proto;
+        return site.program.instance.validateInline(f.vm, ctor);
+    }
+
+    /// The outer guard already proved the actual function's code and
+    /// realm. Only pre-allocation exits can retry the original new.
+    pub fn begin(f: *rt.Frame, site: *Inline, spills: [*]const V) callconv(.c) u64 {
+        if (f.vm.needsSafepoint()) return V.empty.bits;
+        const ctor = Object.from(site.callee.read(f, spills));
+        if (ctor.items.items.len != 0) return V.empty.bits;
+        const property = site.program.instance.prototype.read(f.vm, ctor, "prototype") orelse return V.empty.bits;
+        const proto = if (property.isObject()) property else f.vm.proto(.object);
+        const receiver = f.vm.heap.plain(proto, .ordinary) catch |err| {
+            f.failure = err;
+            return V.empty.bits;
+        };
+        f.needs_poll = true;
+        return receiver.bits;
+    }
+
+    /// Contiguous inputs are already in field order in the register
+    /// save area and following stack slots. Resolve the source kinds
+    /// once when lowering, including the location of the live callee.
+    pub fn entry(site: *const Inline) usize {
+        if (site.program == .instance and site.literal == null and
+            site.callee == .spill and (site.fields == .spills or site.fields == .constants))
+        {
+            if (site.parents.len == 0) return direct(site.program.instance.count, false);
+            if (site.parents.len == 1 and site.parents[0].callee == .spill and site.parents[0].extra == null)
+                return direct(site.program.instance.count, true);
+        }
+        return @intFromPtr(&Inline.commit);
+    }
+
+    // Resolve both the inner width and a one-field outer allocation
+    // once at lowering. The generic helper handles wider parents.
+    fn direct(count: u8, comptime nested: bool) usize {
+        inline for (1..shapes.inline_count + 1) |n| {
+            if (count == n) return fixed(n, nested);
+        }
+        return fixed(null, nested);
+    }
+
+    fn fixed(comptime width: ?u8, comptime nested: bool) usize {
+        return @intFromPtr(&struct {
+            fn run(f: *rt.Frame, site: *Inline, spills: [*]const V) callconv(.c) u64 {
+                return contiguous(f, site, spills, nested, width);
+            }
+        }.run);
+    }
+
+    inline fn contiguous(f: *rt.Frame, site: *Inline, spills: [*]const V, comptime nested: bool, comptime width: ?u8) u64 {
+        if (f.vm.needsSafepoint()) return V.empty.bits;
+        // Keep both constructor checks before either allocation. The
+        // original new expression may only be retried before publication.
+        const outer = if (nested) &site.parents[0] else {};
+        const parent = if (nested) Object.from(spills[outer.callee.spill]) else {};
+        const base = if (nested) outer.program.validateInline(f.vm, parent) orelse return V.empty.bits else {};
+        const ctor = Object.from(spills[site.callee.spill]);
+        const proto = site.prototype(f, ctor, spills) orelse return V.empty.bits;
+        const values = if (site.fields == .constants) site.fields.constants.ptr else spills + site.fields.spills;
+        const program = &site.program.instance;
+        const child = blk: {
+            if (width) |n| {
+                // An untrained or out-of-line site still needs the ordinary
+                // field initializer. Recheck the live layout on every call.
+                if (program.layout) |layout| if (shapes.inlineSlots(layout.id))
+                    break :blk program.createFields(f, ctor, proto, values[0..n]);
+            }
+            break :blk program.create(f, ctor, proto, values);
+        } catch |err| {
+            f.failure = err;
+            return V.empty.bits;
+        };
+        if (!nested) return child.bits;
+        std.debug.assert(outer.extra == null and outer.program.count == 1);
+        const result = outer.program.createFields(f, parent, base, &.{child}) catch |err| {
+            f.failure = err;
+            return V.empty.bits;
+        };
+        return result.bits;
+    }
+
+    fn materialize(site: *Inline, f: *rt.Frame, spills: [*]const V) rt.Error!?V {
+        // Finish all checks, including any containing constructor's
+        // writable field, before the first allocation. Neither allocation
+        // can run JS or trigger a collection between child and parent.
+        var ctors: [max_parents]*Object = undefined;
+        var protos: [max_parents]V = undefined;
+        for (site.parents, 0..) |*p, i| {
+            ctors[i] = Object.from(p.callee.read(f, spills));
+            protos[i] = p.program.validateInline(f.vm, ctors[i]) orelse return null;
+        }
+        const target = site.callee.read(f, spills);
+        const count = switch (site.program) {
+            .instance => |*p| p.count,
+            .array => |a| a.count,
+        };
+        var scratch: [loop.max_fields]V = undefined;
+        const values = site.fields.read(f, spills, scratch[0..count]);
+        var child = switch (site.program) {
+            .instance => |*p| blk: {
+                const ctor = Object.from(target);
+                const proto = site.prototype(f, ctor, spills) orelse return null;
+                if (site.literal) |literal| {
+                    // All possible exits precede both allocations. A
+                    // shared child is created once, even when it supplies
+                    // more than one field. Never patch caller registers.
+                    const nested = try literal.plan.create(f, spills);
+                    for (values, 0..) |v, i| {
+                        scratch[i] = if (literal.fields & (@as(u8, 1) << @intCast(i)) != 0) nested else v;
+                    }
+                    break :blk try p.create(f, ctor, proto, &scratch);
+                }
+                break :blk try p.create(f, ctor, proto, values.ptr);
+            },
+            .array => |a| blk: {
+                if (!target.is(f.vm.realm.array_ctor) or f.vm.realm.profiler.recording != null) return null;
+                const input = arrays.Input.init(values) orelse return null;
+                if (a.small and input.size > arrays.capacity) return null;
+                break :blk try input.allocate(f, a.small);
+            },
+        };
+        for (site.parents, 0..) |*p, i|
+            child = try p.wrap(f, ctors[i], protos[i], child, spills);
+        return child;
+    }
+
+    pub fn commit(f: *rt.Frame, site: *Inline, spills: [*]const V) callconv(.c) u64 {
+        if (f.vm.needsSafepoint()) return V.empty.bits;
+        const result = site.materialize(f, spills) catch |err| {
+            // An allocation failure is terminal. Do not retry the operation.
+            f.failure = err;
+            return V.empty.bits;
+        };
+        return (result orelse return V.empty.bits).bits;
+    }
+};
+
+pub fn commit(ptr: *anyopaque, p: *Program, values: [*]const V) callconv(.c) bc.Status {
+    const f: *rt.Frame = @ptrCast(@alignCast(ptr));
+    const ins = f.code.insts[p.pc];
+    const ctor = Object.from(f.registers[ins.b]);
+    const instance = p.allocate(f, ctor, values) catch |err| {
+        f.pc = p.pc;
+        f.failure = err;
+        return .failed;
+    };
+    f.registers[ins.a] = instance orelse return .deopt;
+    return .done;
+}
+
+test "SSA constructor link proof is discarded after a partial refresh and renewed only at a null tail" {
+    var vm = try rt.Engine.init(std.testing.allocator, .{});
+    defer vm.deinit();
+    const ctor = Object.from(try vm.eval(
+        \\function Box(x){this.x=x}
+        \\let base=Object.create(null), proto=Object.create(base);
+        \\Box.prototype=proto;
+        \\Box
+    , "ctor-links.js"));
+    var site = Program{ .pc = 0, .count = 1 };
+    site.names[0] = "x";
+    try std.testing.expect(site.validateInline(&vm, ctor) != null);
+    try std.testing.expect(site.pair);
+    try vm.collect();
+    try std.testing.expect(site.validateInline(&vm, ctor) != null);
+
+    _ = try vm.eval("Object.setPrototypeOf(base,{set x(v){throw v}})", "ctor-tail.js");
+    // The first two revisions now match, but this chain never passed
+    // the third descriptor check. A second attempt must reject it too.
+    for (0..2) |_| {
+        try std.testing.expect(site.validateInline(&vm, ctor) == null);
+        try std.testing.expect(!site.pair);
+    }
+    _ = try vm.eval("Object.setPrototypeOf(base,null)", "ctor-restore.js");
+    try std.testing.expect(site.validateInline(&vm, ctor) != null);
+    try std.testing.expect(site.pair);
+    _ = try vm.eval("Object.setPrototypeOf(proto,null)", "ctor-short.js");
+    try std.testing.expect(site.validateInline(&vm, ctor) != null);
+    try std.testing.expect(!site.pair);
+}

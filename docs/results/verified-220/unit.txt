@@ -1,0 +1,18 @@
+Build Summary: 14/14 steps succeeded; 498/498 tests passed
+test success
++- run test 479 pass (479 total) 4m MaxRSS:3G
+|  +- compile test debug native success 3s MaxRSS:372M
++- test-bench success
+|  +- run test 10 pass (10 total) 9ms MaxRSS:5M
+|  |  +- compile test debug native success 1s MaxRSS:138M
+|  +- run test 2 pass (2 total) 5ms MaxRSS:4M
+|  |  +- compile test debug native success 1s MaxRSS:130M
+|  +- run test 2 pass (2 total) 6ms MaxRSS:5M
+|     +- compile test debug native success 622ms MaxRSS:141M
++- run test 3 pass (3 total) 5ms MaxRSS:4M
+|  +- compile test debug native success 562ms MaxRSS:134M
++- run test 2 pass (2 total) 5ms MaxRSS:4M
+   +- compile test debug native success 544ms MaxRSS:134M
+
+479/479 conformance_test.test.full and abridged Lao and Khmer word and line dictionaries...OK
+All 479 tests passed.

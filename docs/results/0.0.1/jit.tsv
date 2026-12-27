@@ -1,0 +1,284 @@
+workload	engine	trials	ns/op	MAD%	RSS_KiB	process_CPU_us
+rust/bigint	zig	5	1141.77	11.96	4916	469157
+rust/bigint	rust	5	4033.20	11.08	19944	505324
+rust/bigint	v8	5	2644.28	11.26	30076	495854
+rust/bigint	zig-off	5	57293.08	16.03	4492	472578
+rust/bigint	rust-off	5	162668.35	15.00	16824	502859
+rust/bigint	v8-off	5	5060.69	11.36	21052	509345
+rust/bitwise	zig	5	5111.22	3.78	4528	506142
+rust/bitwise	rust	5	6278.52	1.34	19840	515510
+rust/bitwise	v8	5	4919.35	0.91	27928	511379
+rust/bitwise	zig-off	5	1117090.39	10.98	4156	506438
+rust/bitwise	rust-off	5	1821229.16	4.36	15580	512587
+rust/bitwise	v8-off	5	134223.21	1.26	20840	498236
+rust/branches	zig	5	16302.72	8.39	4528	492902
+rust/branches	rust	5	32202.03	26.12	19436	499693
+rust/branches	v8	5	12220.68	2.52	27856	492578
+rust/branches	zig-off	5	3582963.62	4.60	4156	575710
+rust/branches	rust-off	5	5519680.88	7.52	15364	614043
+rust/branches	v8-off	5	306885.00	6.86	18708	514614
+rust/callbacks	zig	5	1860.00	3.81	8752	488160
+rust/callbacks	rust	5	5616.83	1.97	21716	514367
+rust/callbacks	v8	5	2691.07	1.69	30932	485258
+rust/callbacks	zig-off	5	62409.08	0.32	9612	458790
+rust/callbacks	rust-off	5	271661.90	1.00	16664	509747
+rust/callbacks	v8-off	5	6944.70	3.04	20992	458746
+rust/denseArray	zig	5	1893.24	12.21	21552	473029
+rust/denseArray	rust	5	3671.38	10.68	19836	502930
+rust/denseArray	v8	5	1939.76	14.98	32684	497593
+rust/denseArray	zig-off	5	698218.34	7.86	6792	487580
+rust/denseArray	rust-off	5	1922012.75	13.33	16544	533199
+rust/denseArray	v8-off	5	69875.00	9.65	20780	473621
+rust/json	zig	5	14497.60	0.45	5424	490824
+rust/json	rust	5	19597.21	0.48	21340	504676
+rust/json	v8	5	13883.76	0.88	32564	493413
+rust/json	zig-off	5	30223.20	0.25	5000	500789
+rust/json	rust-off	5	172712.31	1.24	18700	499237
+rust/json	v8-off	5	16733.20	0.27	23188	493724
+rust/maps	zig	5	1040.47	10.51	15664	466203
+rust/maps	rust	5	2138.34	7.68	19792	497867
+rust/maps	v8	5	3973.02	5.78	30584	503426
+rust/maps	zig-off	5	119285.65	4.52	14476	491885
+rust/maps	rust-off	5	258474.07	5.13	36356	507201
+rust/maps	v8-off	5	13664.99	3.93	20912	494058
+rust/objects	zig	5	2538.02	6.96	5168	492474
+rust/objects	rust	5	1337.00	2.08	19864	480303
+rust/objects	v8	5	1167.02	1.39	30092	474377
+rust/objects	zig-off	5	328448.23	5.28	4364	511506
+rust/objects	rust-off	5	720816.74	8.09	16552	484919
+rust/objects	v8-off	5	28977.01	8.03	19084	502682
+rust/recursion	zig	5	3050.74	12.40	4528	495275
+rust/recursion	rust	5	6628.60	1.23	19680	457316
+rust/recursion	v8	5	3760.41	2.60	27332	502101
+rust/recursion	zig-off	5	366870.37	0.73	4156	503996
+rust/recursion	rust-off	5	1038756.93	2.05	16724	482924
+rust/recursion	v8-off	5	35026.66	6.33	18484	504877
+rust/regexp	zig	5	2543.83	0.54	6836	492278
+rust/regexp	rust	5	10559.01	0.62	22140	487146
+rust/regexp	v8	5	7151.34	2.04	30412	465471
+rust/regexp	zig-off	5	102814.76	2.43	4748	483989
+rust/regexp	rust-off	5	295297.18	4.70	21068	512991
+rust/regexp	v8-off	5	17713.78	0.48	21236	496395
+rust/strings	zig	5	3472.41	2.54	9136	497351
+rust/strings	rust	5	5854.52	1.44	20052	460393
+rust/strings	v8	5	1652.70	1.32	33104	481410
+rust/strings	zig-off	5	27057.47	1.12	8584	496064
+rust/strings	rust-off	5	108573.02	1.38	31424	492842
+rust/strings	v8-off	5	4369.61	1.22	23228	509154
+rust/sumSquares	zig	5	93.13	2.88	4532	510233
+rust/sumSquares	rust	5	13291.92	2.50	19796	487016
+rust/sumSquares	v8	5	12406.52	3.74	28684	490377
+rust/sumSquares	zig-off	5	3209990.62	1.80	4156	519139
+rust/sumSquares	rust-off	5	5415315.38	4.47	15492	616933
+rust/sumSquares	v8-off	5	278370.37	5.31	20856	509793
+rust/typedArray	zig	5	1543.96	13.29	13876	477159
+rust/typedArray	rust	5	3737.26	11.59	19936	498499
+rust/typedArray	v8	5	3598.98	8.21	72668	499622
+rust/typedArray	zig-off	5	716607.67	12.00	7176	475101
+rust/typedArray	rust-off	5	1265551.13	21.51	17708	523888
+rust/typedArray	v8-off	5	59721.73	17.71	22108	517053
+startup/print	zig	17	1443609.00	4.32	3500	1182
+startup/print	rust	17	4002851.00	3.77	13720	3750
+startup/print	v8	17	9028556.00	3.29	16912	5665
+startup/print	zig-off	17	1433911.00	3.08	3244	1161
+startup/print	rust-off	17	3936333.00	4.21	13692	3675
+startup/print	v8-off	17	8947792.00	2.95	16804	5610
+zig/allocation	zig	5	15576.82	7.46	5548	500397
+zig/allocation	rust	5	672071.86	6.09	18000	511031
+zig/allocation	v8	5	2337.72	17.27	37740	511376
+zig/allocation	zig-off	5	210278.13	2.98	5740	461199
+zig/allocation	rust-off	5	1290276.15	9.01	18404	527984
+zig/allocation	v8-off	5	36468.56	7.89	23464	474004
+zig/bitwise	zig	5	19753.78	0.66	5292	507101
+zig/bitwise	rust	5	9184832.67	4.78	16620	944743
+zig/bitwise	v8	5	125217.57	1.28	29936	512807
+zig/bitwise	zig-off	5	5622286.80	0.71	4908	710696
+zig/bitwise	rust-off	5	9774802.17	0.58	16328	1010581
+zig/bitwise	v8-off	5	795947.37	1.11	21128	507589
+zig/branch	zig	5	33045.50	12.41	5288	459241
+zig/branch	rust	5	9359949.83	1.30	16472	963609
+zig/branch	v8	5	44542.46	10.26	28552	485206
+zig/branch	zig-off	5	6730449.88	9.21	4904	797013
+zig/branch	rust-off	5	11173687.67	3.92	16348	1130416
+zig/branch	v8-off	5	529973.68	9.66	19292	502317
+zig/calls	zig	5	33361.31	2.26	5420	462580
+zig/calls	rust	5	10370761.00	3.32	19236	1046332
+zig/calls	v8	5	25903.70	3.14	29372	463940
+zig/calls	zig-off	5	10475403.83	1.30	4908	1053091
+zig/calls	rust-off	5	23114863.00	2.55	16864	1807583
+zig/calls	v8-off	5	889015.15	3.09	21264	505109
+zig/dense-read	zig	5	10934.08	4.96	5292	494490
+zig/dense-read	rust	5	3563256.00	9.67	16356	586245
+zig/dense-read	v8	5	12902.02	8.41	28824	514435
+zig/dense-read	zig-off	5	2868121.30	3.60	4908	546276
+zig/dense-read	rust-off	5	5195930.33	8.00	16228	739115
+zig/dense-read	v8-off	5	248058.33	17.54	19280	467018
+zig/f64-dot	zig	5	10167.38	2.52	5416	496064
+zig/f64-dot	rust	5	4702427.25	2.10	16380	657749
+zig/f64-dot	v8	5	11467.85	1.97	29860	504739
+zig/f64-dot	zig-off	5	4031487.21	2.60	4908	590791
+zig/f64-dot	rust-off	5	6483383.00	0.99	16304	834453
+zig/f64-dot	v8-off	5	377487.34	2.24	21676	486127
+zig/i32-write	zig	5	6087.72	1.84	5420	479956
+zig/i32-write	rust	5	4013183.86	0.98	16396	617259
+zig/i32-write	v8	5	10986.46	2.59	28688	503223
+zig/i32-write	zig-off	5	3124852.20	2.95	4908	570803
+zig/i32-write	rust-off	5	5381150.08	3.61	16340	738926
+zig/i32-write	v8-off	5	258836.21	1.97	19552	466111
+zig/json	zig	5	36980.26	6.00	5544	469442
+zig/json	rust	5	26212.17	5.15	21192	478658
+zig/json	v8	5	31012.89	4.09	30396	470687
+zig/json	zig-off	5	76179.20	4.94	5036	501304
+zig/json	rust-off	5	335014.95	6.86	18184	497339
+zig/json	v8-off	5	37957.22	3.41	21284	474117
+zig/map	zig	5	2426.53	3.05	18364	514646
+zig/map	rust	5	684704.25	3.52	69868	519491
+zig/map	v8	5	17715.67	3.14	32736	514475
+zig/map	zig-off	5	432903.30	1.12	20268	492452
+zig/map	rust-off	5	969035.56	1.25	52532	531171
+zig/map	v8-off	5	49895.17	4.69	21432	490097
+zig/map-mixed	zig	5	76223.27	9.13	21484	487640
+zig/map-mixed	rust	5	1015269.65	3.04	52328	526673
+zig/map-mixed	v8	5	23726.31	5.21	33384	495079
+zig/map-mixed	zig-off	5	635415.53	1.26	20396	503283
+zig/map-mixed	rust-off	5	1416476.24	0.99	40348	532336
+zig/map-mixed	v8-off	5	74496.39	5.33	21292	499090
+zig/properties	zig	5	20574.04	0.18	5420	507766
+zig/properties	rust	5	10334318.17	0.61	16380	1056687
+zig/properties	v8	5	26826.49	0.41	28612	467611
+zig/properties	zig-off	5	6244891.20	1.15	4908	784638
+zig/properties	rust-off	5	9575691.67	1.64	16272	991607
+zig/properties	v8-off	5	504508.47	0.78	19332	498925
+zig/recursive	zig	5	19747.83	24.78	5420	501186
+zig/recursive	rust	5	4934397.08	7.51	17132	675393
+zig/recursive	v8	5	20677.62	3.78	28324	507269
+zig/recursive	zig-off	5	1727977.50	1.52	4908	496422
+zig/recursive	rust-off	5	4129570.00	3.29	16892	601784
+zig/recursive	v8-off	5	186074.53	4.79	19404	512787
+zig/regexp	zig	5	15769.59	1.01	7172	500641
+zig/regexp	rust	5	25809.53	0.43	20304	476274
+zig/regexp	v8	5	21789.76	2.66	30552	518310
+zig/regexp	zig-off	5	286645.62	2.04	5164	471683
+zig/regexp	rust-off	5	936137.26	0.64	19400	523539
+zig/regexp	v8-off	5	54600.91	0.46	21564	492994
+zig/string	zig	5	1417.76	1.15	5416	496056
+zig/string	rust	5	14377.97	1.63	20100	517096
+zig/string	v8	5	2496.44	0.52	30328	512759
+zig/string	zig-off	5	465517.45	0.56	4908	498704
+zig/string	rust-off	5	823775.51	0.89	16256	521554
+zig/string	v8-off	5	38346.20	1.06	19428	472360
+zig/sum	zig	5	145.71	7.61	5416	493482
+zig/sum	rust	5	21748036.50	11.94	16432	1775915
+zig/sum	v8	5	80405.08	0.66	29952	506328
+zig/sum	zig-off	5	16173001.50	3.32	4908	1568878
+zig/sum	rust-off	5	27275680.50	3.03	16328	2109038
+zig/sum	v8-off	5	1361409.09	10.15	21292	476444
+
+group	engine	cases	lowest_median	geomean_time_over_zig
+zig/	zig	15	11	1.0000
+zig/	rust	15	1	139.3690
+zig/	v8	15	3	1.8258
+zig/	zig-off	15	0	154.8696
+zig/	rust-off	15	0	343.3519
+zig/	v8-off	15	0	17.8639
+rust/	zig	13	8	1.0000
+rust/	rust	13	0	2.6898
+rust/	v8	13	5	1.8033
+rust/	zig-off	13	0	114.1535
+rust/	rust-off	13	0	294.6499
+rust/	v8-off	13	0	13.7156
+micro	zig	28	19	1.0000
+micro	rust	28	1	22.2934
+micro	v8	28	8	1.8154
+micro	zig-off	28	0	134.4185
+micro	rust-off	28	0	319.8125
+micro	v8-off	28	0	15.8014
+micro-without-sums	zig	26	17	1.0000
+micro-without-sums	rust	26	1	14.7918
+micro-without-sums	v8	26	8	1.2351
+micro-without-sums	zig-off	26	0	83.8728
+micro-without-sums	rust-off	26	0	204.9031
+micro-without-sums	v8-off	26	0	10.1045
+startup/	zig	1	0	1.0000
+startup/	rust	1	0	2.7728
+startup/	v8	1	0	6.2542
+startup/	zig-off	1	1	0.9933
+startup/	rust-off	1	0	2.7267
+startup/	v8-off	1	0	6.1982
+
+group	first	second	shared	total	first_faster	ties	second_faster	geomean_time_first_over_second	RSS_cases	geomean_RSS_first_over_second
+zig/	zig	rust	15	15	14	0	1	0.0072	15	0.3145
+zig/	zig	v8	15	15	11	0	4	0.5477	15	0.2156
+zig/	zig	zig-off	15	15	15	0	0	0.0065	15	1.0878
+zig/	zig	rust-off	15	15	15	0	0	0.0029	15	0.3392
+zig/	zig	v8-off	15	15	14	0	1	0.0560	15	0.3169
+zig/	rust	v8	15	15	1	0	14	76.3319	15	0.6856
+zig/	rust	zig-off	15	15	4	0	11	0.8999	15	3.4590
+zig/	rust	rust-off	15	15	13	0	2	0.4059	15	1.0785
+zig/	rust	v8-off	15	15	3	0	12	7.8017	15	1.0078
+zig/	v8	zig-off	15	15	15	0	0	0.0118	15	5.0454
+zig/	v8	rust-off	15	15	15	0	0	0.0053	15	1.5732
+zig/	v8	v8-off	15	15	15	0	0	0.1022	15	1.4701
+zig/	zig-off	rust-off	15	15	15	0	0	0.4511	15	0.3118
+zig/	zig-off	v8-off	15	15	0	0	15	8.6694	15	0.2914
+zig/	rust-off	v8-off	15	15	0	0	15	19.2204	15	0.9345
+rust/	zig	rust	13	13	12	0	1	0.3718	13	0.3573
+rust/	zig	v8	13	13	8	0	5	0.5545	13	0.2244
+rust/	zig	zig-off	13	13	13	0	0	0.0088	13	1.2509
+rust/	zig	rust-off	13	13	13	0	0	0.0034	13	0.3837
+rust/	zig	v8-off	13	13	13	0	0	0.0729	13	0.3472
+rust/	rust	v8	13	13	1	0	12	1.4916	13	0.6279
+rust/	rust	zig-off	13	13	13	0	0	0.0236	13	3.5007
+rust/	rust	rust-off	13	13	13	0	0	0.0091	13	1.0739
+rust/	rust	v8-off	13	13	11	0	2	0.1961	13	0.9716
+rust/	v8	zig-off	13	13	13	0	0	0.0158	13	5.5755
+rust/	v8	rust-off	13	13	13	0	0	0.0061	13	1.7103
+rust/	v8	v8-off	13	13	13	0	0	0.1315	13	1.5475
+rust/	zig-off	rust-off	13	13	13	0	0	0.3874	13	0.3068
+rust/	zig-off	v8-off	13	13	0	0	13	8.3229	13	0.2776
+rust/	rust-off	v8-off	13	13	0	0	13	21.4828	13	0.9048
+micro	zig	rust	28	28	26	0	2	0.0449	28	0.3337
+micro	zig	v8	28	28	19	0	9	0.5509	28	0.2196
+micro	zig	zig-off	28	28	28	0	0	0.0074	28	1.1607
+micro	zig	rust-off	28	28	28	0	0	0.0031	28	0.3592
+micro	zig	v8-off	28	28	27	0	1	0.0633	28	0.3307
+micro	rust	v8	28	28	2	0	26	12.2805	28	0.6582
+micro	rust	zig-off	28	28	17	0	11	0.1659	28	3.4783
+micro	rust	rust-off	28	28	26	0	2	0.0697	28	1.0764
+micro	rust	v8-off	28	28	14	0	14	1.4109	28	0.9909
+micro	v8	zig-off	28	28	28	0	0	0.0135	28	5.2849
+micro	v8	rust-off	28	28	28	0	0	0.0057	28	1.6354
+micro	v8	v8-off	28	28	28	0	0	0.1149	28	1.5055
+micro	zig-off	rust-off	28	28	28	0	0	0.4203	28	0.3094
+micro	zig-off	v8-off	28	28	0	0	28	8.5068	28	0.2849
+micro	rust-off	v8-off	28	28	0	0	28	20.2395	28	0.9206
+micro-without-sums	zig	rust	26	26	24	0	2	0.0676	26	0.3387
+micro-without-sums	zig	v8	26	26	17	0	9	0.8096	26	0.2241
+micro-without-sums	zig	zig-off	26	26	26	0	0	0.0119	26	1.1658
+micro-without-sums	zig	rust-off	26	26	26	0	0	0.0049	26	0.3631
+micro-without-sums	zig	v8-off	26	26	25	0	1	0.0990	26	0.3394
+micro-without-sums	rust	v8	26	26	2	0	24	11.9759	26	0.6616
+micro-without-sums	rust	zig-off	26	26	16	0	10	0.1764	26	3.4415
+micro-without-sums	rust	rust-off	26	26	24	0	2	0.0722	26	1.0720
+micro-without-sums	rust	v8-off	26	26	13	0	13	1.4639	26	1.0021
+micro-without-sums	v8	zig-off	26	26	26	0	0	0.0147	26	5.2021
+micro-without-sums	v8	rust-off	26	26	26	0	0	0.0060	26	1.6205
+micro-without-sums	v8	v8-off	26	26	26	0	0	0.1222	26	1.5147
+micro-without-sums	zig-off	rust-off	26	26	26	0	0	0.4093	26	0.3115
+micro-without-sums	zig-off	v8-off	26	26	0	0	26	8.3005	26	0.2912
+micro-without-sums	rust-off	v8-off	26	26	0	0	26	20.2783	26	0.9348
+startup/	zig	rust	1	1	1	0	0	0.3606	1	0.2551
+startup/	zig	v8	1	1	1	0	0	0.1599	1	0.2070
+startup/	zig	zig-off	1	1	0	0	1	1.0068	1	1.0789
+startup/	zig	rust-off	1	1	1	0	0	0.3667	1	0.2556
+startup/	zig	v8-off	1	1	1	0	0	0.1613	1	0.2083
+startup/	rust	v8	1	1	1	0	0	0.4434	1	0.8113
+startup/	rust	zig-off	1	1	0	0	1	2.7916	1	4.2293
+startup/	rust	rust-off	1	1	0	0	1	1.0169	1	1.0020
+startup/	rust	v8-off	1	1	1	0	0	0.4474	1	0.8165
+startup/	v8	zig-off	1	1	0	0	1	6.2965	1	5.2133
+startup/	v8	rust-off	1	1	0	0	1	2.2936	1	1.2352
+startup/	v8	v8-off	1	1	0	0	1	1.0090	1	1.0064
+startup/	zig-off	rust-off	1	1	1	0	0	0.3643	1	0.2369
+startup/	zig-off	v8-off	1	1	1	0	0	0.1603	1	0.1930
+startup/	rust-off	v8-off	1	1	1	0	0	0.4399	1	0.8148

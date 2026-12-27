@@ -1,0 +1,12 @@
+(module
+  (type (func (param i32 i32) (result i32)))
+  (import "foo" "report" (func $report (param i32)))
+  (memory (export "mem") 1 5)
+  (global $counter (export "count") (mut i32) (i32.const 10))
+  (func $f (export "add") (param i32 i32) (result i32)
+    (local $x i32)
+    (global.set $counter (i32.add (global.get $counter) (i32.const 1)))
+    (i32.store (i32.const 0) (i32.add (local.get 0) (local.get 1)))
+    (call $report (i32.load (i32.const 0)))
+    (i32.load (i32.const 0)))
+)

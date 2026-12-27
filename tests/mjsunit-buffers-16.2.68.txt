@@ -1,0 +1,7 @@
+test/mjsunit/array-buffer-detach-key.js
+test/mjsunit/array-buffer-transfer-detach-key.js
+test/mjsunit/compiler/typed-array-constructor.js
+test/mjsunit/es6/typedarray-construct-by-array-like.js
+test/mjsunit/es6/typedarray-detached.js
+test/mjsunit/es6/typedarray.js
+test/mjsunit/harmony/sharedarraybuffer.js

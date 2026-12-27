@@ -1,0 +1,18 @@
+Build Summary: 7/7 steps succeeded; 16/16 tests passed
+test-bench success
++- run test 12 pass (12 total) 11ms MaxRSS:5M
+|  +- compile test debug native success 1s MaxRSS:143M
++- run test 2 pass (2 total) 12ms MaxRSS:4M
+|  +- compile test debug native success 1s MaxRSS:133M
++- run test 2 pass (2 total) 14ms MaxRSS:5M
+   +- compile test debug native success 2s MaxRSS:138M
+
+1/5 check_js.test.zero-exit async harness failures are detected after warnings...OK
+2/5 check_js.test.module flags are probed independently on a Rust shell...OK
+3/5 check_js.test.only the last scavenger mode flag takes effect...OK
+4/5 check_js.test.compiler manifests confine engine-specific switches and preserve native syntax...OK
+5/5 check_js.test.fixture switches are isolated to the selected shell case and variant...OK
+All 5 tests passed.
+1/2 external262.test.async completion is a single successful line...OK
+2/2 external262.test.negative tests require the expected error and clean error exit...OK
+All 2 tests passed.

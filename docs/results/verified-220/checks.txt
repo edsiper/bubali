@@ -1,0 +1,74 @@
+[zig-mjs]
+FAIL es6/unicode-regexp-ignore-case-noi18n.js ChildFailed
+mjsunit 633/634 passed, 1 failed
+
+[zig-more]
+mjsunit-extra 301/301 passed, 0 failed
+
+[zig-compiler]
+mjsunit-compiler 268/268 passed, 0 failed
+
+[zig-optimizer]
+mjsunit-optimizer 35/35 passed, 0 failed
+
+[zig-tier]
+mjsunit-tier 237/237 passed, 0 failed
+
+[zig-runtime]
+mjsunit-runtime 95/95 passed, 0 failed
+
+[zig-modules]
+FAIL test/mjsunit/wasm/esm/module-import-source-dynamic-not-found.mjs ChildFailed
+mjsunit-modules 164/165 passed, 1 failed
+
+[zig-intl]
+FAIL overrides/caching.js ChildFailed
+V8 Intl 318/319 passed, 1 failed
+
+[zig-compat]
+compat-table 1058 / 1058
+
+[lowering]
+mjsunit-lowering 140/140 passed, 0 failed
+
+[status]
+FAIL test/mjsunit/turboshaft/extras-cped.js ChildFailed
+mjsunit-status 296/297 passed, 1 failed
+
+[protectors]
+mjsunit-protectors 121/121 passed, 0 failed
+
+[weak-zig]
+mjsunit-weakrefs 64/64 passed, 0 failed
+
+[weak-d8]
+mjsunit-weakrefs 64/64 passed, 0 failed
+
+[weak-rust]
+mjsunit-weakrefs 64/64 passed, 0 failed
+
+[builtins-zig]
+mjsunit-builtins 30/30 passed, 0 failed
+
+[builtins-d8]
+mjsunit-builtins 30/30 passed, 0 failed
+
+[builtins-rust]
+mjsunit-builtins 30/30 passed, 0 failed
+
+[es-zig]
+mjsunit-es 54/54 passed, 0 failed
+
+[es-d8]
+mjsunit-es 54/54 passed, 0 failed
+
+[es-rust]
+mjsunit-es 54/54 passed, 0 failed
+
+[zig-rustfix]
+FAIL tests/js/math.js [UTC] output
+Rust JS fixtures 22/23 passed across 19 files, 28202 reference lines
+
+[zig-wasmlite]
+WebAssembly JS API 1056/1057 passed, 1 failed, 0 harness errors, 47 files
+

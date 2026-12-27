@@ -1,0 +1,11 @@
+[hot236-realms-zig]
+mjsunit-realms 8/8 passed, 0 failed
+
+[hot236arm-realms-zig]
+mjsunit-realms 8/8 passed, 0 failed
+
+[hot236-realms-rust]
+mjsunit-realms 8/8 passed, 0 failed
+
+[hot236-realms-d8]
+mjsunit-realms 8/8 passed, 0 failed

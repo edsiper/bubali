@@ -1,0 +1,7 @@
+Exception.length 2
+one memory true accepted
+two memories true accepted
+table at limit true accepted
+table over limit false CompileError
+large table maximum true accepted
+async accepted,accepted,accepted,CompileError,accepted

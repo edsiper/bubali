@@ -1,0 +1,60 @@
+constructor/compile.any.js 9/9
+constructor/instantiate-bad-imports.any.js 212/212
+constructor/instantiate.any.js 57/57
+constructor/multi-value.any.js 3/3
+constructor/toStringTag.any.js 4/4
+constructor/validate.any.js 62/62
+exception/basic.tentative.any.js 6/6
+exception/constructor.tentative.any.js FAIL length assert_equals: WebAssembly.Exception length should be 1 expected 1 but got 2
+exception/constructor.tentative.any.js 5/6
+exception/getArg.tentative.any.js 5/5
+exception/identity.tentative.any.js 1/1
+exception/is.tentative.any.js 3/3
+exception/jsTag.tentative.any.js 3/3
+exception/toString.tentative.any.js 2/2
+gc/casts.tentative.any.js 11/11
+gc/default-value.tentative.any.js 4/4
+gc/exported-object.tentative.any.js 19/19
+gc/i31.tentative.any.js 6/6
+global/constructor.any.js 60/60
+global/toString.any.js 2/2
+global/value-get-set.any.js 68/68
+global/valueOf.any.js 2/2
+instance/constructor-bad-imports.any.js 106/106
+instance/constructor-caching.any.js 1/1
+instance/constructor.any.js 29/29
+instance/exports.any.js 4/4
+instance/toString.any.js 2/2
+interface.any.js 72/72
+js-string/basic.any.js 5/5
+js-string/constants.any.js 40/40
+js-string/imports.any.js 1/1
+limits.any.js FAIL Validate memories over limit assert_false: expected false got true
+limits.any.js FAIL Compile memories over limit assert_throws_js: function "() => new WebAssembly.Module(buffer_with_limit_plus_1)" did not throw
+limits.any.js FAIL Async compile memories over limit assert_unreached: Should have rejected: undefined Reached unreachable code
+limits.any.js FAIL Validate initial table size beyond its dynamic limit assert_true: expected true got false
+limits.any.js FAIL Compile initial table size beyond its dynamic limit WebAssembly.Module(): initial table size (10000001 elements) is larger than implementation limit (10000000 elements) @+13
+limits.any.js FAIL Async compile initial table size beyond its dynamic limit. promise_test: Unhandled rejection with value: object "CompileError: WebAssembly.compile(): initial table size (10000001 elements) is larger than implementation limit (10000000 elements) @+13"
+limits.any.js FAIL Instantiate initial table size over limit WebAssembly.Module(): initial table size (10000001 elements) is larger than implementation limit (10000000 elements) @+13
+limits.any.js 136/143
+memory/buffer.any.js 4/4
+memory/constructor.any.js 39/39
+memory/grow.any.js 27/27
+memory/toString.any.js 2/2
+module/constructor.any.js 10/10
+module/customSections.any.js 9/9
+module/exports.any.js 11/11
+module/imports.any.js 11/11
+module/toString.any.js 2/2
+prototypes.any.js 5/5
+table/constructor.any.js 53/53
+table/get-set.any.js 41/41
+table/grow.any.js 24/24
+table/length.any.js 4/4
+table/toString.any.js 2/2
+tag/constructor.tentative.any.js 6/6
+tag/toString.tentative.any.js 2/2
+WebAssembly JS API 1192/1200 passed, 8 failed, 0 harness errors, 48 files
+Sampled peak KiB 4503432 virtual KiB 7999296
+Command exited with non-zero status 1
+115.58 sec 4503432 KiB

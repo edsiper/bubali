@@ -1,0 +1,4 @@
+engine	suite	passed	total
+zig	mjsunit-optimizer	35	35
+rust	mjsunit-optimizer	35	35
+d8	mjsunit-optimizer	35	35

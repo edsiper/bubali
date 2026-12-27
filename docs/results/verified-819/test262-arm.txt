@@ -1,0 +1,25 @@
+Tue Dec 22 11:51:18 UTC 2026
+stress
+failed_shards=0
+deopts=46458 fail=0 fallbacks=0 files=54110 fuel_exhausted=0 harness=0 interpreter_entries=0 native_entries=105354323 optimized_entries=103132670 osr=38923 parse=0 pass=103968 runtime=0 shards=8 skipped_files=0 variants=103968
+Tue Dec 22 12:16:01 UTC 2026
+Tue Dec 22 12:16:14 UTC 2026
+auto
+failed_shards=0
+deopts=6771 fail=0 fallbacks=0 files=54110 fuel_exhausted=0 harness=0 interpreter_entries=0 native_entries=105548254 optimized_entries=101371440 osr=18762 parse=0 pass=103968 runtime=0 shards=8 skipped_files=0 variants=103968
+Tue Dec 22 12:36:06 UTC 2026
+Tue Dec 22 12:36:06 UTC 2026
+optimized
+failed_shards=0
+deopts=46401 fail=0 fallbacks=0 files=54110 fuel_exhausted=0 harness=0 interpreter_entries=0 native_entries=105354058 optimized_entries=103132517 osr=38863 parse=0 pass=103968 runtime=0 shards=8 skipped_files=0 variants=103968
+Tue Dec 22 12:55:39 UTC 2026
+Tue Dec 22 12:55:39 UTC 2026
+baseline
+failed_shards=0
+deopts=0 fail=0 fallbacks=0 files=54110 fuel_exhausted=0 harness=0 interpreter_entries=0 native_entries=135881741 optimized_entries=0 osr=0 parse=0 pass=103968 runtime=0 shards=8 skipped_files=0 variants=103968
+Tue Dec 22 13:15:21 UTC 2026
+Tue Dec 22 13:15:21 UTC 2026
+off
+failed_shards=0
+deopts=0 fail=0 fallbacks=0 files=54110 fuel_exhausted=0 harness=0 interpreter_entries=135882036 native_entries=0 optimized_entries=0 osr=0 parse=0 pass=103968 runtime=0 shards=8 skipped_files=0 variants=103968
+Tue Dec 22 13:42:46 UTC 2026

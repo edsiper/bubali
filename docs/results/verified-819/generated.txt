@@ -1,0 +1,1 @@
+2072 input files, 6149 executions and 88927 output lines matched d8

@@ -1,0 +1,8 @@
+native v2
+WebAssembly 52915/52915 passed, 0 failed, 148 files, 1091 text-only modules excluded
+native v3
+WebAssembly 63970/63970 passed, 0 failed, 258 files, 1229 text-only modules excluded
+arm64 v2
+WebAssembly 52915/52915 passed, 0 failed, 148 files, 1091 text-only modules excluded
+arm64 v3
+WebAssembly 63970/63970 passed, 0 failed, 258 files, 1229 text-only modules excluded

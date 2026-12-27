@@ -1,0 +1,427 @@
+workload	engine	trials	ns/op	MAD%	RSS_KiB	process_CPU_us
+libraries/acorn	zig	7	68935419.00	2.10	42676	1024006
+libraries/acorn	rust	7	711813076.00	1.93	105736	8804531
+libraries/acorn	v8	7	3700814.81	3.36	124620	1398171
+libraries/babel	zig	7	92885612.50	0.81	186736	2232142
+libraries/babel	rust	7	474229015.00	0.34	125140	9987803
+libraries/babel	v8	7	4397708.33	6.23	194856	2782477
+libraries/handlebars	zig	7	1165644.43	2.62	16320	1049966
+libraries/handlebars	rust	7	8817122.79	14.69	30976	1114358
+libraries/handlebars	v8	7	138498.61	1.43	49284	1069840
+libraries/lodash	zig	7	3370323.17	1.53	29724	999463
+libraries/lodash	rust	7	30301019.75	0.37	30892	1245243
+libraries/lodash	v8	7	336932.89	2.13	44032	1028904
+libraries/marked	zig	7	5112174.00	1.35	18368	1029420
+libraries/marked	rust	7	39417748.50	1.77	30120	985022
+libraries/marked	v8	7	636644.74	1.05	67188	1108977
+libraries/mustache	zig	7	1739798.93	0.82	9748	1044519
+libraries/mustache	rust	7	9964582.10	7.32	29744	1044808
+libraries/mustache	v8	7	151219.22	1.81	39136	1063365
+libraries/pako	zig	7	5054726.20	2.10	27864	1044711
+libraries/pako	rust	7	70434927.00	0.31	29960	1454077
+libraries/pako	v8	7	837432.20	0.93	96060	1145692
+libraries/prettier	zig	7	74085021.00	0.53	119600	1630025
+libraries/prettier	rust	7	536004106.50	6.65	83180	12492982
+libraries/prettier	v8	7	4369916.67	1.16	129432	1582132
+libraries/react	zig	7	3320440.90	1.19	17552	978753
+libraries/react	rust	7	17146074.00	4.80	30312	1090545
+libraries/react	v8	7	134993.28	1.86	65732	1066652
+libraries/typescript	zig	7	67326734.50	1.74	226268	1831664
+libraries/typescript	rust	7	345237951.50	0.94	177160	7300713
+libraries/typescript	v8	7	3164968.75	2.88	227988	2300172
+load/acorn	zig	7	145852935.00	3.43	25448	145300
+load/acorn	rust	7	1121927794.00	6.10	57460	1121333
+load/acorn	v8	7	43565699.00	4.72	42528	85468
+load/babel	zig	7	573036102.00	1.49	186432	572156
+load/babel	rust	7	1396100713.00	0.50	114912	1395184
+load/babel	v8	7	158970344.00	3.86	52444	216438
+load/handlebars	zig	7	29952807.00	5.14	16140	29341
+load/handlebars	rust	7	59239006.00	2.20	29664	58220
+load/handlebars	v8	7	21641255.00	4.86	30816	22025
+load/lodash	zig	7	35946964.00	0.27	22468	35431
+load/lodash	rust	7	94079453.00	0.93	29520	93498
+load/lodash	v8	7	24538626.00	1.14	34940	29355
+load/marked	zig	7	30361237.00	1.68	18448	29821
+load/marked	rust	7	115886255.00	1.17	28616	115214
+load/marked	v8	7	28532677.00	0.68	38832	39606
+load/mustache	zig	7	11769554.00	3.06	9504	11253
+load/mustache	rust	7	44697906.00	1.95	22632	44132
+load/mustache	v8	7	14006569.00	3.69	29188	15037
+load/pako	zig	7	40830703.00	2.45	11944	40227
+load/pako	rust	7	188165446.00	2.14	25768	187463
+load/pako	v8	7	25573885.00	1.55	33160	46987
+load/prettier	zig	7	304926119.00	0.80	120100	304095
+load/prettier	rust	7	1087202766.00	1.64	74696	1086348
+load/prettier	v8	7	83847330.00	3.80	45516	137545
+load/react	zig	7	22723259.00	3.52	17328	22207
+load/react	rust	7	65338274.00	1.50	25904	64725
+load/react	v8	7	18267533.00	7.81	31560	21773
+load/typescript	zig	7	598234189.00	0.86	226268	597670
+load/typescript	rust	7	1053739371.00	2.42	177044	1052877
+load/typescript	v8	7	162775391.00	2.90	64736	230552
+octane/deltablue	zig	7	1485821.25	1.33	10564	1017688
+octane/deltablue	rust	7	7442746.14	2.88	24040	1003801
+octane/deltablue	v8	7	41188.16	1.54	39220	1093710
+octane/navier-stokes	zig	7	3922363.88	1.27	9928	285391
+octane/navier-stokes	rust	7	4171361.13	1.10	22784	344953
+octane/navier-stokes	v8	7	2165625.00	0.25	34868	202947
+octane/raytrace	zig	7	11572363.00	1.24	17620	1049271
+octane/raytrace	rust	7	32416637.33	0.86	24784	1087210
+octane/raytrace	v8	7	360953.07	1.62	40444	1102940
+octane/richards	zig	7	710407.62	1.23	7772	959870
+octane/richards	rust	7	2734342.69	2.22	22316	1086285
+octane/richards	v8	7	41751.05	0.76	32320	1061529
+octane/splay	zig	7	1385355.56	0.81	155356	501234
+octane/splay	rust	7	9205864.66	1.03	607132	3923903
+octane/splay	v8	7	219718.75	2.39	154640	400764
+rust/bigint	zig	7	999.45	1.64	6108	1040105
+rust/bigint	rust	7	945.19	0.93	19428	1042216
+rust/bigint	v8	7	2305.37	1.32	29580	1005961
+rust/bitwise	zig	7	4871.07	0.12	5724	1023181
+rust/bitwise	rust	7	5907.67	0.24	19340	1033830
+rust/bitwise	v8	7	4826.01	0.08	28752	1038026
+rust/branches	zig	7	14332.06	3.64	5724	969209
+rust/branches	rust	7	16377.83	0.44	19412	983888
+rust/branches	v8	7	10022.87	0.36	27420	1061992
+rust/callbacks	zig	7	1873.89	5.00	9820	981183
+rust/callbacks	rust	7	1062.35	5.48	19484	1049302
+rust/callbacks	v8	7	2584.04	2.77	30556	1024227
+rust/denseArray	zig	7	1617.35	0.92	22620	970451
+rust/denseArray	rust	7	2598.89	0.62	19400	1006357
+rust/denseArray	v8	7	1609.03	1.26	32128	997450
+rust/json	zig	7	8666.36	3.62	6492	1043372
+rust/json	rust	7	18978.55	1.97	21984	1002414
+rust/json	v8	7	13770.27	3.60	32084	993134
+rust/maps	zig	7	723.67	3.20	16732	1033666
+rust/maps	rust	7	1076.82	2.38	19448	1047404
+rust/maps	v8	7	3687.41	1.07	32328	1053611
+rust/objects	zig	7	686.61	0.22	6364	1029026
+rust/objects	rust	7	1072.15	0.30	19220	1047654
+rust/objects	v8	7	1140.62	1.19	29460	1056264
+rust/recursion	zig	7	2764.04	4.31	5724	1006664
+rust/recursion	rust	7	295.99	1.73	20384	1023843
+rust/recursion	v8	7	3642.93	1.77	26960	1031003
+rust/regexp	zig	7	2504.82	1.44	7260	1000500
+rust/regexp	rust	7	3421.91	1.56	22940	1034214
+rust/regexp	v8	7	6984.73	0.56	30104	1066851
+rust/strings	zig	7	3324.13	1.74	10204	1013866
+rust/strings	rust	7	5630.35	2.11	19812	1036373
+rust/strings	v8	7	1610.21	2.49	32484	994722
+rust/sumSquares	zig	7	80.95	1.58	5716	1027061
+rust/sumSquares	rust	7	49.73	1.15	20292	1025300
+rust/sumSquares	v8	7	11894.62	0.49	28084	972427
+rust/typedArray	zig	7	778.61	1.29	14940	1037671
+rust/typedArray	rust	7	2098.70	2.14	19504	987823
+rust/typedArray	v8	7	2783.08	2.75	69996	1111744
+startup/print	zig	41	2480991.00	10.21	4572	2156
+startup/print	rust	41	4329364.00	3.94	14172	3968
+startup/print	v8	41	9622447.00	3.72	16932	6748
+wasm/integer	zig	7	22693.57	0.19	6236	960022
+wasm/integer	rust	7	23560.52	0.98	20292	1001593
+wasm/integer	v8	7	22206.33	0.27	30348	968583
+wasm/interop	zig	7	1636.42	1.37	6236	1034698
+wasm/interop	rust	7	636.51	1.09	20016	1003243
+wasm/interop	v8	7	2247.15	1.41	30544	1058208
+wasm/oscillator	zig	7	102713.94	0.98	6236	1034617
+wasm/oscillator	rust	7	102491.76	0.35	19912	1071763
+wasm/oscillator	v8	7	102036.73	0.65	30932	1047355
+wasm/recursion	zig	7	9353.11	0.86	6236	1024838
+wasm/recursion	rust	7	5557.33	1.86	20420	1015190
+wasm/recursion	v8	7	4854.24	3.91	29424	1009392
+wasm/simd	zig	7	5623.50	0.11	6236	1010514
+wasm/simd	rust	7	5376.46	0.69	20184	1018797
+wasm/simd	v8	7	6242.95	0.17	32032	1032121
+wasm/stencil	zig	7	31980.10	0.56	6620	985585
+wasm/stencil	rust	7	25641.62	2.26	20356	1016619
+wasm/stencil	v8	7	23599.72	0.70	29664	973631
+zig/allocation	zig	7	184.67	1.41	6876	1014285
+zig/allocation	rust	7	3623.28	0.31	20288	1050041
+zig/allocation	v8	7	2149.48	1.32	45604	1064620
+zig/bitwise	zig	7	19425.83	0.31	6748	1028433
+zig/bitwise	rust	7	26404.74	0.73	19676	1047191
+zig/bitwise	v8	7	121902.95	0.18	28196	1032810
+zig/branch	zig	7	28266.36	0.76	6748	1037552
+zig/branch	rust	7	32939.47	0.40	19732	1055275
+zig/branch	v8	7	39342.91	1.16	28180	968060
+zig/calls	zig	7	151.29	1.80	6744	993874
+zig/calls	rust	7	756.99	0.63	19812	983724
+zig/calls	v8	7	24294.79	0.29	28948	1044923
+zig/dense-read	zig	7	9795.18	0.66	6748	995978
+zig/dense-read	rust	7	3567.54	8.48	19840	1049486
+zig/dense-read	v8	7	11723.76	14.90	29168	974513
+zig/f64-dot	zig	7	9829.26	0.16	6748	997033
+zig/f64-dot	rust	7	11558.95	0.73	19740	1022977
+zig/f64-dot	v8	7	9721.81	0.70	29516	1010882
+zig/i32-write	zig	7	5911.74	0.80	6748	961091
+zig/i32-write	rust	7	4866.01	1.26	19888	1060393
+zig/i32-write	v8	7	6008.28	1.75	29472	969865
+zig/json	zig	7	18464.83	3.12	7032	1027247
+zig/json	rust	7	24645.68	4.60	22596	1052121
+zig/json	v8	7	30869.52	4.17	29508	1053806
+zig/map	zig	7	1922.54	2.66	21248	1031851
+zig/map	rust	7	2930.94	0.79	19888	1043678
+zig/map	v8	7	14591.16	1.92	33012	1042341
+zig/map-mixed	zig	7	18663.81	0.57	19652	1016671
+zig/map-mixed	rust	7	65644.04	0.91	20004	995554
+zig/map-mixed	v8	7	22365.56	0.63	32016	1055163
+zig/properties	zig	7	20172.15	0.09	6748	1027531
+zig/properties	rust	7	1496.22	1.52	19680	1027607
+zig/properties	v8	7	26737.89	2.44	28112	1050318
+zig/recursive	zig	7	14531.12	2.95	6748	1020883
+zig/recursive	rust	7	750.04	1.68	20772	974257
+zig/recursive	v8	7	20290.13	3.63	27848	1032800
+zig/regexp	zig	7	11984.85	0.78	7224	1016567
+zig/regexp	rust	7	6246.23	0.61	20400	976133
+zig/regexp	v8	7	20786.31	1.42	30060	1058826
+zig/string	zig	7	154.40	6.43	6744	997599
+zig/string	rust	7	3039.14	2.22	19600	1045101
+zig/string	v8	7	2479.59	0.89	30644	1030229
+zig/sum	zig	7	130.19	0.66	6748	983060
+zig/sum	rust	7	47.26	0.91	20752	1047830
+zig/sum	v8	7	79412.38	1.47	28800	1009038
+
+group	engine	cases	lowest_median	geomean_time_over_zig
+zig/	zig	15	8	1.0000
+zig/	rust	15	6	1.1216
+zig/	v8	15	1	4.6222
+rust/	zig	13	5	1.0000
+rust/	rust	13	4	1.0728
+rust/	v8	13	4	2.1957
+micro	zig	28	13	1.0000
+micro	rust	28	10	1.0987
+micro	v8	28	5	3.2716
+micro-without-sums	zig	26	13	1.0000
+micro-without-sums	rust	26	8	1.1724
+micro-without-sums	v8	26	5	2.3114
+micro-without-sums-or-calls	zig	25	12	1.0000
+micro-without-sums-or-calls	rust	25	8	1.1063
+micro-without-sums-or-calls	v8	25	5	1.9507
+octane/	zig	5	0	1.0000
+octane/	rust	5	0	3.2835
+octane/	v8	5	5	0.0850
+libraries/	zig	10	0	1.0000
+libraries/	rust	10	0	7.2878
+libraries/	v8	10	10	0.0756
+load/	zig	10	1	1.0000
+load/	rust	10	0	3.2124
+load/	v8	10	9	0.5292
+wasm/	zig	6	0	1.0000
+wasm/	rust	6	2	0.7539
+wasm/	v8	6	4	0.9099
+startup/	zig	1	1	1.0000
+startup/	rust	1	0	1.7450
+startup/	v8	1	0	3.8785
+
+group	first	second	shared	total	first_faster	ties	second_faster	geomean_time_first_over_second	RSS_cases	geomean_RSS_first_over_second
+zig/	zig	rust	15	15	9	0	6	0.8916	15	0.3912
+zig/	zig	v8	15	15	14	0	1	0.2163	15	0.2598
+zig/	rust	v8	15	15	11	0	4	0.2427	15	0.6640
+rust/	zig	rust	13	13	9	0	4	0.9321	13	0.4218
+rust/	zig	v8	13	13	9	0	4	0.4554	13	0.2643
+rust/	rust	v8	13	13	8	0	5	0.4886	13	0.6265
+micro	zig	rust	28	28	18	0	10	0.9102	28	0.4051
+micro	zig	v8	28	28	23	0	5	0.3057	28	0.2619
+micro	rust	v8	28	28	19	0	9	0.3358	28	0.6463
+micro-without-sums	zig	rust	26	26	18	0	8	0.8529	26	0.4143
+micro-without-sums	zig	v8	26	26	21	0	5	0.4326	26	0.2655
+micro-without-sums	rust	v8	26	26	17	0	9	0.5072	26	0.6409
+micro-without-sums-or-calls	zig	rust	25	25	17	0	8	0.9039	25	0.4176
+micro-without-sums-or-calls	zig	v8	25	25	20	0	5	0.5126	25	0.2669
+micro-without-sums-or-calls	rust	v8	25	25	16	0	9	0.5671	25	0.6392
+octane/	zig	rust	5	5	5	0	0	0.3046	5	0.4138
+octane/	zig	v8	5	5	0	0	5	11.7580	5	0.3814
+octane/	rust	v8	5	5	0	0	5	38.6075	5	0.9217
+libraries/	zig	rust	10	10	10	0	0	0.1372	10	0.7552
+libraries/	zig	v8	10	10	0	0	10	13.2264	10	0.4519
+libraries/	rust	v8	10	10	0	0	10	96.3919	10	0.5983
+load/	zig	rust	10	10	10	0	0	0.3113	10	0.7431
+load/	zig	v8	10	10	1	0	9	1.8897	10	0.8522
+load/	rust	v8	10	10	0	0	10	6.0705	10	1.1469
+wasm/	zig	rust	6	6	1	0	5	1.3265	6	0.3119
+wasm/	zig	v8	6	6	2	0	4	1.0990	6	0.2066
+wasm/	rust	v8	6	6	2	0	4	0.8285	6	0.6626
+startup/	zig	rust	1	1	1	0	0	0.5731	1	0.3226
+startup/	zig	v8	1	1	1	0	0	0.2578	1	0.2700
+startup/	rust	v8	1	1	1	0	0	0.4499	1	0.8370
+
+workload	first	second	matched	first_faster	ties	second_faster	median_time_first_over_second	min_time_first_over_second	max_time_first_over_second
+libraries/acorn	zig	rust	7	7	0	0	0.095779	0.082446	0.098747
+libraries/acorn	zig	v8	7	0	0	7	18.671571	11.158956	19.531570
+libraries/acorn	rust	v8	7	0	0	7	195.192216	119.655629	236.899947
+libraries/babel	zig	rust	7	7	0	0	0.195747	0.183508	0.203194
+libraries/babel	zig	v8	7	0	0	7	21.235664	19.448355	22.652930
+libraries/babel	rust	v8	7	0	0	7	108.514577	99.432660	115.242464
+libraries/handlebars	zig	rust	7	7	0	0	0.136966	0.131245	0.156524
+libraries/handlebars	zig	v8	7	0	0	7	8.538636	8.288783	8.836367
+libraries/handlebars	rust	v8	7	0	0	7	63.301487	54.427006	64.845542
+libraries/lodash	zig	rust	7	7	0	0	0.109933	0.100971	0.118428
+libraries/lodash	zig	v8	7	0	0	7	10.002674	9.322073	10.842325
+libraries/lodash	rust	v8	7	0	0	7	91.552356	86.017497	93.021326
+libraries/marked	zig	rust	7	7	0	0	0.129011	0.119146	0.151086
+libraries/marked	zig	v8	7	0	0	7	7.951659	4.456275	8.143328
+libraries/marked	rust	v8	7	0	0	7	61.743542	29.494981	64.486345
+libraries/mustache	zig	rust	7	7	0	0	0.173417	0.080713	0.189330
+libraries/mustache	zig	v8	7	0	0	7	11.625038	5.502324	11.682404
+libraries/mustache	rust	v8	7	0	0	7	65.921330	61.703990	76.166101
+libraries/pako	zig	rust	7	7	0	0	0.071892	0.070256	0.073838
+libraries/pako	zig	v8	7	0	0	7	6.013773	5.909065	6.353591
+libraries/pako	rust	v8	7	0	0	7	84.108214	83.088533	86.125784
+libraries/prettier	zig	rust	7	7	0	0	0.142055	0.101577	0.255620
+libraries/prettier	zig	v8	7	0	0	7	17.023578	6.230133	17.306215
+libraries/prettier	rust	v8	7	0	0	7	115.851411	24.372660	170.375779
+libraries/react	zig	rust	7	7	0	0	0.203430	0.188578	0.210334
+libraries/react	zig	v8	7	0	0	7	24.600489	19.610097	26.634392
+libraries/react	rust	v8	7	0	0	7	125.083030	93.233101	131.554185
+libraries/typescript	zig	rust	7	7	0	0	0.194939	0.187721	0.346647
+libraries/typescript	zig	v8	7	0	0	7	21.272480	19.200488	49.513954
+libraries/typescript	rust	v8	7	0	0	7	109.080999	98.463737	142.836658
+load/acorn	zig	rust	7	7	0	0	0.135100	0.122202	0.176551
+load/acorn	zig	v8	7	0	0	7	3.241862	3.157602	3.428866
+load/acorn	rust	v8	7	0	0	7	25.097561	18.362192	26.354234
+load/babel	zig	rust	7	7	0	0	0.406371	0.340010	0.410555
+load/babel	zig	v8	7	0	0	7	3.653717	3.451618	3.795612
+load/babel	rust	v8	7	0	0	7	9.011296	8.455793	10.728162
+load/handlebars	zig	rust	7	7	0	0	0.494957	0.447806	0.521740
+load/handlebars	zig	v8	7	0	0	7	1.392424	1.281494	1.508118
+load/handlebars	rust	v8	7	0	0	7	2.813935	2.602222	3.343364
+load/lodash	zig	rust	7	7	0	0	0.380665	0.376558	0.397782
+load/lodash	zig	v8	7	0	0	7	1.459087	1.400858	1.648410
+load/lodash	rust	v8	7	0	0	7	3.832992	3.708445	4.144002
+load/marked	zig	rust	7	7	0	0	0.263771	0.247517	0.278803
+load/marked	zig	v8	7	0	0	7	1.088322	1.042482	1.204216
+load/marked	rust	v8	7	0	0	7	4.128136	3.985161	4.319230
+load/mustache	zig	rust	7	7	0	0	0.255260	0.236480	0.297076
+load/mustache	zig	v8	7	7	0	0	0.857627	0.694911	0.953334
+load/mustache	rust	v8	7	0	0	7	3.183086	2.777362	3.588857
+load/pako	zig	rust	7	7	0	0	0.216731	0.212446	0.308538
+load/pako	zig	v8	7	0	0	7	1.634621	1.566747	1.958668
+load/pako	rust	v8	7	0	0	7	7.357718	6.348215	7.678728
+load/prettier	zig	rust	7	7	0	0	0.281000	0.278165	0.373424
+load/prettier	zig	v8	7	0	0	7	3.723336	3.397816	5.360866
+load/prettier	rust	v8	7	0	0	7	13.235226	11.977363	14.355961
+load/react	zig	rust	7	7	0	0	0.341222	0.332822	0.360676
+load/react	zig	v8	7	0	0	7	1.356692	1.128126	1.538203
+load/react	rust	v8	7	0	0	7	3.959391	3.317509	4.537942
+load/typescript	zig	rust	7	7	0	0	0.571506	0.549511	0.598456
+load/typescript	zig	v8	7	0	0	7	3.703767	3.633542	3.836964
+load/typescript	rust	v8	7	0	0	7	6.501826	6.188875	6.652801
+octane/deltablue	zig	rust	7	7	0	0	0.205995	0.196976	0.217036
+octane/deltablue	zig	v8	7	0	0	7	36.352233	20.291594	37.036940
+octane/deltablue	rust	v8	7	0	0	7	177.535991	93.494317	184.916365
+octane/navier-stokes	zig	rust	7	7	0	0	0.950800	0.827388	0.956635
+octane/navier-stokes	zig	v8	7	0	0	7	1.790274	1.657399	1.848862
+octane/navier-stokes	rust	v8	7	0	0	7	1.920295	1.879000	2.003170
+octane/raytrace	zig	rust	7	7	0	0	0.354143	0.307515	0.360061
+octane/raytrace	zig	v8	7	0	0	7	31.836570	30.147690	32.789999
+octane/raytrace	rust	v8	7	0	0	7	90.578932	89.347211	98.036389
+octane/richards	zig	rust	7	7	0	0	0.261807	0.251122	0.273393
+octane/richards	zig	v8	7	0	0	7	17.110177	16.174645	17.671629
+octane/richards	rust	v8	7	0	0	7	64.787677	63.641962	66.438470
+octane/splay	zig	rust	7	7	0	0	0.150040	0.115489	0.154267
+octane/splay	zig	v8	7	0	0	7	6.253764	5.632983	6.762987
+octane/splay	rust	v8	7	0	0	7	42.317567	40.498887	48.775100
+rust/bigint	zig	rust	7	0	0	7	1.057403	1.032527	1.081103
+rust/bigint	zig	v8	7	7	0	0	0.432376	0.431658	0.445874
+rust/bigint	rust	v8	7	7	0	0	0.411441	0.404746	0.418523
+rust/bitwise	zig	rust	7	7	0	0	0.822578	0.817605	0.827492
+rust/bitwise	zig	v8	7	0	0	7	1.009325	1.004175	1.013229
+rust/bitwise	rust	v8	7	0	0	7	1.225123	1.222220	1.232768
+rust/branches	zig	rust	7	7	0	0	0.844683	0.814744	0.894410
+rust/branches	zig	v8	7	0	0	7	1.381687	1.316099	1.464660
+rust/branches	rust	v8	7	0	0	7	1.633356	1.615353	1.648180
+rust/callbacks	zig	rust	7	0	0	7	1.763913	1.264960	1.811110
+rust/callbacks	zig	v8	7	6	0	1	0.711037	0.703835	1.030900
+rust/callbacks	rust	v8	7	7	0	0	0.407494	0.398641	0.814966
+rust/denseArray	zig	rust	7	7	0	0	0.616575	0.590964	0.625723
+rust/denseArray	zig	v8	7	2	0	5	1.001822	0.979208	1.017984
+rust/denseArray	rust	v8	7	0	0	7	1.625907	1.602381	1.656968
+rust/json	zig	rust	7	7	0	0	0.458111	0.441491	0.553371
+rust/json	zig	v8	7	7	0	0	0.630049	0.624856	0.659969
+rust/json	rust	v8	7	0	0	7	1.386442	1.129317	1.421010
+rust/maps	zig	rust	7	7	0	0	0.689636	0.650623	0.799795
+rust/maps	zig	v8	7	7	0	0	0.196255	0.190388	0.240534
+rust/maps	rust	v8	7	7	0	0	0.293173	0.284577	0.311915
+rust/objects	zig	rust	7	7	0	0	0.641051	0.631786	0.650327
+rust/objects	zig	v8	7	7	0	0	0.602296	0.563394	0.625294
+rust/objects	rust	v8	7	7	0	0	0.949357	0.878860	0.961506
+rust/recursion	zig	rust	7	0	0	7	8.991270	8.935958	10.250510
+rust/recursion	zig	v8	7	7	0	0	0.735781	0.725482	0.820187
+rust/recursion	rust	v8	7	7	0	0	0.081509	0.080014	0.084055
+rust/regexp	zig	rust	7	6	0	1	0.734404	0.715251	1.432269
+rust/regexp	zig	v8	7	7	0	0	0.357250	0.348537	0.400101
+rust/regexp	rust	v8	7	7	0	0	0.485860	0.270541	0.497297
+rust/strings	zig	rust	7	7	0	0	0.585076	0.529316	0.602782
+rust/strings	zig	v8	7	0	0	7	2.064352	1.854497	2.135938
+rust/strings	rust	v8	7	0	0	7	3.530992	3.463464	3.777131
+rust/sumSquares	zig	rust	7	0	0	7	1.646676	1.568575	1.804693
+rust/sumSquares	zig	v8	7	7	0	0	0.006764	0.006357	0.007002
+rust/sumSquares	rust	v8	7	7	0	0	0.004157	0.003522	0.004245
+rust/typedArray	zig	rust	7	7	0	0	0.368337	0.367489	0.441949
+rust/typedArray	zig	v8	7	7	0	0	0.284200	0.279726	0.354534
+rust/typedArray	rust	v8	7	7	0	0	0.773358	0.749112	0.809790
+startup/print	zig	rust	41	41	0	0	0.591882	0.437381	0.695966
+startup/print	zig	v8	41	41	0	0	0.262618	0.202305	0.363196
+startup/print	rust	v8	41	41	0	0	0.459560	0.379390	0.559747
+wasm/integer	zig	rust	7	7	0	0	0.962406	0.941457	0.972475
+wasm/integer	zig	v8	7	2	0	5	1.021942	0.993267	1.043258
+wasm/integer	rust	v8	7	0	0	7	1.051784	1.042537	1.108132
+wasm/interop	zig	rust	7	0	0	7	2.566098	2.122383	2.590770
+wasm/interop	zig	v8	7	7	0	0	0.728219	0.632095	0.731839
+wasm/interop	rust	v8	7	7	0	0	0.283897	0.273187	0.297823
+wasm/oscillator	zig	rust	7	4	0	3	0.997583	0.990864	1.006842
+wasm/oscillator	zig	v8	7	0	0	7	1.008600	1.001573	1.026591
+wasm/oscillator	rust	v8	7	0	0	7	1.006056	1.002429	1.036057
+wasm/recursion	zig	rust	7	0	0	7	1.688171	1.634826	1.745458
+wasm/recursion	zig	v8	7	0	0	7	1.988759	1.919681	2.033578
+wasm/recursion	rust	v8	7	0	0	7	1.176123	1.137137	1.191478
+wasm/simd	zig	rust	7	0	0	7	1.052433	1.019978	1.054589
+wasm/simd	zig	v8	7	7	0	0	0.902796	0.900250	0.915916
+wasm/simd	rust	v8	7	7	0	0	0.860896	0.854847	0.885113
+wasm/stencil	zig	rust	7	0	0	7	1.261466	1.244115	1.696548
+wasm/stencil	zig	v8	7	0	0	7	1.361115	1.339909	2.468107
+wasm/stencil	rust	v8	7	0	0	7	1.089212	1.062184	1.454781
+zig/allocation	zig	rust	7	7	0	0	0.050968	0.049105	0.055407
+zig/allocation	zig	v8	7	7	0	0	0.089074	0.083562	0.132215
+zig/allocation	rust	v8	7	0	0	7	1.701700	1.668809	2.386272
+zig/bitwise	zig	rust	7	7	0	0	0.735695	0.717438	0.740888
+zig/bitwise	zig	v8	7	7	0	0	0.159453	0.157079	0.159963
+zig/bitwise	rust	v8	7	7	0	0	0.216293	0.215219	0.218944
+zig/branch	zig	rust	7	7	0	0	0.854996	0.830069	0.869784
+zig/branch	zig	v8	7	7	0	0	0.720753	0.709811	0.723508
+zig/branch	rust	v8	7	7	0	0	0.841658	0.829308	0.857286
+zig/calls	zig	rust	7	7	0	0	0.197511	0.177627	0.221257
+zig/calls	zig	v8	7	7	0	0	0.006230	0.006111	0.006894
+zig/calls	rust	v8	7	7	0	0	0.031141	0.030704	0.037018
+zig/dense-read	zig	rust	7	0	0	7	2.997069	1.693079	3.020277
+zig/dense-read	zig	v8	7	4	0	3	0.990041	0.824912	1.704283
+zig/dense-read	rust	v8	7	7	0	0	0.560839	0.273125	0.584758
+zig/f64-dot	zig	rust	7	7	0	0	0.853386	0.753943	0.872223
+zig/f64-dot	zig	v8	7	3	0	4	1.009434	0.844598	1.018158
+zig/f64-dot	rust	v8	7	1	0	6	1.188634	0.968328	1.210067
+zig/i32-write	zig	rust	7	0	0	7	1.208435	1.145337	1.225231
+zig/i32-write	zig	v8	7	6	0	1	0.985302	0.554865	1.149856
+zig/i32-write	rust	v8	7	7	0	0	0.813923	0.484456	0.971098
+zig/json	zig	rust	7	7	0	0	0.754504	0.678261	0.802674
+zig/json	zig	v8	7	7	0	0	0.607697	0.589996	0.649928
+zig/json	rust	v8	7	7	0	0	0.809704	0.797767	0.908506
+zig/map	zig	rust	7	7	0	0	0.657753	0.636947	0.988748
+zig/map	zig	v8	7	7	0	0	0.132637	0.128427	0.195168
+zig/map	rust	v8	7	7	0	0	0.200871	0.195657	0.205369
+zig/map-mixed	zig	rust	7	7	0	0	0.285452	0.271322	0.290534
+zig/map-mixed	zig	v8	7	7	0	0	0.850025	0.828125	0.911279
+zig/map-mixed	rust	v8	7	0	0	7	2.943279	2.901836	3.246544
+zig/properties	zig	rust	7	0	0	7	13.668387	13.048415	14.177183
+zig/properties	zig	v8	7	7	0	0	0.755132	0.736441	0.773153
+zig/properties	rust	v8	7	7	0	0	0.054901	0.054287	0.057496
+zig/recursive	zig	rust	7	0	0	7	19.052222	19.009781	23.307793
+zig/recursive	zig	v8	7	7	0	0	0.725724	0.695714	0.848740
+zig/recursive	rust	v8	7	7	0	0	0.037790	0.036345	0.038399
+zig/regexp	zig	rust	7	0	0	7	1.909912	1.850091	1.943744
+zig/regexp	zig	v8	7	7	0	0	0.581059	0.503311	0.588984
+zig/regexp	rust	v8	7	7	0	0	0.300797	0.263526	0.318354
+zig/string	zig	rust	7	7	0	0	0.050293	0.048270	0.055907
+zig/string	zig	v8	7	7	0	0	0.061134	0.043295	0.063364
+zig/string	rust	v8	7	1	0	6	1.216156	0.774405	1.263578
+zig/sum	zig	rust	7	0	0	7	2.771902	2.695596	2.879401
+zig/sum	zig	v8	7	7	0	0	0.001635	0.001624	0.001721
+zig/sum	rust	v8	7	7	0	0	0.000598	0.000586	0.000607

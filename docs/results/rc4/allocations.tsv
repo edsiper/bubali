@@ -1,0 +1,55 @@
+workload	engine	trials	ns/op	MAD%	RSS_KiB	process_CPU_us
+zig/allocation	zig	7	150.51	5.23	6564	996804
+zig/allocation	rust	7	664.60	3.83	21068	1050630
+zig/allocation	v8	7	2498.43	9.31	45956	1049309
+zig/allocation-fractional	zig	7	662.45	3.94	5492	969474
+zig/allocation-fractional	rust	7	3623.78	4.43	20200	1040815
+zig/allocation-fractional	v8	7	2819.49	10.37	45140	1055352
+zig/allocation-indexed	zig	7	155.37	9.09	5492	996229
+zig/allocation-indexed	rust	7	3130.01	8.56	19956	1035168
+zig/allocation-indexed	v8	7	2175.14	15.85	45132	1041866
+zig/allocation-live	zig	7	6779.36	13.10	6604	968507
+zig/allocation-live	rust	7	348547.51	6.98	19112	999254
+zig/allocation-live	v8	7	2714.05	11.12	62180	1045446
+
+group	engine	cases	lowest_median	geomean_time_over_zig
+zig/	zig	4	3	1.0000
+zig/	rust	4	0	12.5768
+zig/	v8	4	1	4.4609
+micro	zig	4	3	1.0000
+micro	rust	4	0	12.5768
+micro	v8	4	1	4.4609
+micro-without-sums	zig	4	3	1.0000
+micro-without-sums	rust	4	0	12.5768
+micro-without-sums	v8	4	1	4.4609
+micro-without-sums-or-calls	zig	4	3	1.0000
+micro-without-sums-or-calls	rust	4	0	12.5768
+micro-without-sums-or-calls	v8	4	1	4.4609
+
+group	first	second	shared	total	first_faster	ties	second_faster	geomean_time_first_over_second	RSS_cases	geomean_RSS_first_over_second
+zig/	zig	rust	4	4	4	0	0	0.0795	4	0.2996
+zig/	zig	v8	4	4	3	0	1	0.2242	4	0.1224
+zig/	rust	v8	4	4	1	0	3	2.8193	4	0.4086
+micro	zig	rust	4	4	4	0	0	0.0795	4	0.2996
+micro	zig	v8	4	4	3	0	1	0.2242	4	0.1224
+micro	rust	v8	4	4	1	0	3	2.8193	4	0.4086
+micro-without-sums	zig	rust	4	4	4	0	0	0.0795	4	0.2996
+micro-without-sums	zig	v8	4	4	3	0	1	0.2242	4	0.1224
+micro-without-sums	rust	v8	4	4	1	0	3	2.8193	4	0.4086
+micro-without-sums-or-calls	zig	rust	4	4	4	0	0	0.0795	4	0.2996
+micro-without-sums-or-calls	zig	v8	4	4	3	0	1	0.2242	4	0.1224
+micro-without-sums-or-calls	rust	v8	4	4	1	0	3	2.8193	4	0.4086
+
+workload	first	second	matched	first_faster	ties	second_faster	median_time_first_over_second	min_time_first_over_second	max_time_first_over_second
+zig/allocation	zig	rust	7	7	0	0	0.223951	0.177047	0.231687
+zig/allocation	zig	v8	7	7	0	0	0.063007	0.056845	0.066121
+zig/allocation	rust	v8	7	7	0	0	0.284190	0.254858	0.324359
+zig/allocation-fractional	zig	rust	7	7	0	0	0.183741	0.141250	0.200913
+zig/allocation-fractional	zig	v8	7	7	0	0	0.234953	0.176767	0.252824
+zig/allocation-fractional	rust	v8	7	1	0	6	1.285257	0.975734	1.511770
+zig/allocation-indexed	zig	rust	7	7	0	0	0.049348	0.047100	0.052935
+zig/allocation-indexed	zig	v8	7	7	0	0	0.071437	0.062892	0.077167
+zig/allocation-indexed	rust	v8	7	0	0	7	1.439192	1.335302	1.563735
+zig/allocation-live	zig	rust	7	7	0	0	0.018682	0.017915	0.029366
+zig/allocation-live	zig	v8	7	0	0	7	2.497876	2.300193	3.635969
+zig/allocation-live	rust	v8	7	0	0	7	130.747198	89.280839	194.624787

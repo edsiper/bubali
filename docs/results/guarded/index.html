@@ -1,0 +1,1139 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Bubali · Engine benchmarks</title>
+<style>
+:root{--paper:#f5f5ef;--panel:#fff;--ink:#15232b;--mute:#54636c;--line:#d7dedb;--a:#006457;--b:#4e43a4;--dark:#122f32;--mono:ui-monospace,"SFMono-Regular",Consolas,"Liberation Mono",monospace}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.5 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main{width:min(1140px,96%);margin:0 auto 50px}
+h1,h2,p{margin:0}
+header{background:var(--dark);color:white;padding:28px max(2%,calc((100% - 1140px)/2)) 32px}
+.brand,.tiny{font:600 12px var(--mono);letter-spacing:.095em;text-transform:uppercase}
+.brand{display:flex;align-items:center;gap:9px;color:#b8ead7}
+.mark{display:flex;align-items:end;gap:3px;height:21px}
+.mark i{width:5px;height:12px;background:#8ddcc5}.mark i+i{height:19px}.mark i+i+i{height:15px}
+header section{display:flex;justify-content:space-between;align-items:end;gap:20px;flex-wrap:wrap}
+h1{font-size:clamp(26px,4vw,41px);letter-spacing:-.045em;font-weight:640;line-height:1.2;margin:9px 0}
+header p{color:#d1e5e0}
+label{display:grid;gap:4px;font-size:13px;color:var(--mute);font-weight:550;min-width:0}
+header label{color:#c5ded8}
+select,input,button{font:inherit;letter-spacing:normal;color:var(--ink);min-width:0;border:1px solid #aebcb9;border-radius:6px;background:var(--panel);padding:9px}
+select,button{cursor:pointer}
+select{padding-right:4px}
+select:hover,input:hover,button:hover{border-color:var(--a)}
+:focus-visible{outline:3px solid #ce8214;outline-offset:2px}
+#dataset{max-width:min(88vw,360px)}
+#controls{display:grid;grid-template-columns:1.45fr 1fr auto 1fr 1fr;gap:12px;align-items:end;padding:22px 0}
+#controls.with-mode{grid-template-columns:1.4fr 1fr 1fr auto 1fr 1fr}
+#controls.overview{grid-template-columns:1.4fr 1fr 1fr}
+#controls.overview :is(.a,.b,#swap),#controls:not(.with-mode) #viewLabel{display:none}
+#swap{font-size:17px;width:40px;height:39px;line-height:1}
+.a{color:var(--a)}.b{color:var(--b)}
+#summary{display:grid;grid-template-columns:1fr 1fr 1.55fr;background:var(--panel);border:1px solid var(--line);border-radius:12px}
+#summary article{padding:19px 24px;display:flex;flex-direction:column;justify-content:center}
+#summary article+article{border-left:1px solid var(--line)}
+#summary strong{font-size:30px;line-height:1.35;letter-spacing:-.03em;font-weight:640}
+#summary .tiny{line-height:1.5}
+#summary small,#foot,details{font-size:13px;color:var(--mute)}
+#summary b{font-weight:550}
+#summary .gauge{height:5px;border-radius:2px;background:var(--line);margin:9px 0 6px}
+.gauge i{display:block;height:100%;background:currentColor;border-radius:inherit}
+.toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:23px 0 12px}
+.toolbar h2{font-size:21px;letter-spacing:-.03em}
+.toolbar div{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.toolbar label{display:flex;align-items:center;gap:6px}
+#query{width:155px}
+#chart{background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.row{display:grid;grid-template-columns:1.3fr 1fr 2.2fr 1fr;align-items:center;gap:14px;padding:12px 20px}
+.row+.row{border-top:1px solid var(--line)}
+.row:not(.heading):hover{background:#f6faf9}
+.row .name{overflow-wrap:anywhere;font-weight:600}
+.name small,.value small{display:block;font-size:12px;font-weight:400;color:var(--mute)}
+.value,.ratio{font:600 14px/1.5 var(--mono)}
+.value.a,.heading .a{text-align:right}
+.heading{background:#ebf0ec;color:var(--mute);font-size:13px;font-weight:650}
+.scale{display:flex;justify-content:space-between;gap:4px;font-weight:500}
+.plot{position:relative;display:grid;grid-template-rows:12px auto;gap:4px;text-align:center}
+.track{position:relative;display:block;height:12px;background:#eef1f1;border-radius:3px}
+.track::after{content:"";position:absolute;left:50%;top:-3px;height:18px;border-left:1px solid #62777a}
+.bar{position:absolute;display:block;top:0;height:100%;background:currentColor;border-radius:2px}
+.bar.a{right:50%}.bar.b{left:50%}
+.ratio{font-size:12px}
+#empty{padding:34px;text-align:center}
+#foot{margin:12px 2px}
+details{border-top:1px solid var(--line);padding:15px 0}
+summary{cursor:pointer;font-weight:600;color:var(--ink);font-size:14px}
+details p{max-width:84ch;margin-top:10px}
+.c{color:#9a4726}.d{color:#4a6479}
+#summary.overview[data-width="4"]{grid-template-columns:repeat(4,minmax(0,1fr))}
+#chart.overview[data-width="4"] .row{grid-template-columns:minmax(155px,1.2fr) repeat(4,minmax(0,1fr))}
+#summary.overview{grid-template-columns:repeat(3,minmax(0,1fr))}
+#chart.overview .row{grid-template-columns:minmax(170px,1.35fr) repeat(3,minmax(0,1fr))}
+#chart.overview :is(.value,.heading span:not(.name)){text-align:right}
+#chart.overview .value{padding:6px 10px;border-radius:6px}
+#chart.overview .heading span:not(.name){padding-right:10px}
+#chart.overview .best{color:white}
+#chart.overview .best small{color:white}
+.best.a{background:var(--a)}.best.b{background:var(--b)}.best.c{background:#9a4726}.best.d{background:#4a6479}
+@media(max-width:960px){
+ #controls.with-mode:not(.overview){grid-template-columns:1fr auto 1fr}
+ #controls.with-mode:not(.overview) :is(#groupLabel,#metricLabel,#viewLabel){grid-column:1/-1}
+}
+@media(max-width:780px){
+ main{width:94%}header{padding:20px 3%}header section{gap:14px}header label{width:100%}
+ #controls{grid-template-columns:1fr auto 1fr;gap:10px;padding:16px 0}
+ #groupLabel{grid-column:1 / -1;grid-row:1}#metricLabel{grid-column:1/-1}
+ #summary{grid-template-columns:1fr 1fr}#summary article{padding:14px}
+ #summary article:last-child{grid-column:1 / -1;border-left:0;border-top:1px solid var(--line)}
+ #summary strong{font-size:25px}
+ .row{padding:12px;grid-template-columns:1fr 1.3fr 1fr;gap:8px}
+ .row .name{grid-column:1/-1;display:flex;align-items:baseline;gap:5px}
+ .heading .name{display:none}
+ .heading .a,.value.a{text-align:left}
+ .heading .b,.value.b{text-align:right}
+ .value{font-size:12px}.value small{font-size:11px}
+ .toolbar div{width:100%;justify-content:space-between}
+ .toolbar label{flex:1 1 140px;display:grid;gap:4px}#query{width:100%}
+ .scale{font-size:11px}.ratio{font-size:11px}
+}
+@media(max-width:780px){
+ #controls.overview{grid-template-columns:1fr 1fr}
+ #controls.overview #metricLabel{grid-column:auto}
+ #chart.overview .row{grid-template-columns:repeat(3,minmax(0,1fr))}
+ #summary.overview article{padding:12px}
+ #summary.overview article:last-child{grid-column:auto;border-top:0;border-left:1px solid var(--line)}
+ #summary.overview strong{font-size:clamp(17px,4.8vw,24px)}
+ #summary.overview :is(.tiny,small){font-size:11px;letter-spacing:0}
+ #chart.overview .value{padding:6px 4px;font-size:clamp(10px,2.7vw,13px)}
+ #chart.overview .value small{font-size:10px}
+ #chart.overview .heading span:not(.name){padding-right:4px;font-size:12px}
+}
+@media(max-width:410px){.row{gap:5px;padding:9px}.scale span:not(:nth-child(2)){display:none}.scale{justify-content:center}}
+@media(max-width:820px){
+ #summary.overview[data-width="4"],#chart.overview[data-width="4"] .row{grid-template-columns:repeat(2,minmax(0,1fr))}
+ #summary.overview[data-width="4"] article:nth-child(odd){border-left:0}
+ #summary.overview[data-width="4"] article:nth-child(n+3){border-top:1px solid var(--line)}
+ #chart.overview[data-width="4"] .row .name{grid-column:1/-1}
+ #chart.overview[data-width="4"] .heading{display:none}
+ #chart.overview[data-width="4"] .value{text-align:left;padding:7px}
+ #chart.overview[data-width="4"] .value:before{content:attr(data-engine);display:block;opacity:.88;font-size:11px}
+}
+@media print{header{color:var(--ink);background:none}header p,.brand,header label{color:var(--mute)}.row{break-inside:avoid}.bar{print-color-adjust:exact}}
+</style>
+</head>
+<body>
+<header>
+<div class="brand"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>Bubali • Benchmark report</div>
+<section>
+<div><h1>Engine comparison</h1><p id="scope"></p></div>
+<label>Measurement set<select id="dataset"></select></label>
+</section>
+</header>
+<main>
+<div id="controls">
+<label id="groupLabel">Workload group<select id="group"></select></label>
+<label id="viewLabel">View<select id="view"><option value="all">Three engines</option><option value="pair">Head to head</option></select></label>
+<label class="a">First engine<select id="first"></select></label>
+<button id="swap" aria-label="Swap engines" title="Swap engines">⇄</button>
+<label class="b">Second engine<select id="second"></select></label>
+<label id="metricLabel">Measure<select id="metric"><option value="time">Elapsed time</option><option value="rss">Peak memory</option></select></label>
+</div>
+<section id="summary" aria-label="Results" aria-live="polite"></section>
+<div class="toolbar">
+<h2 id="title"></h2>
+<div>
+<label>Filter<input type="search" id="query" placeholder="Workload name"></label>
+<label>Order<select id="sort">
+<option value="name">Name</option>
+<option value="a">First engine lead</option>
+<option value="b">Second engine lead</option>
+<option value="near">Closest results</option>
+<option value="spread">Time variation</option>
+</select></label>
+</div>
+</div>
+<section id="chart" aria-label="Per-workload results"></section>
+<p id="foot"></p>
+<details>
+<summary>How to read this report</summary>
+<p>The overview highlights the lowest median in each row. Each other cell shows its median divided by the best value in that row. Switch to Head to head for a pairwise comparison, including paired trial counts.</p>
+<p>Shorter time or lower memory wins each comparison. The center line indicates equal values. Bars extend toward the winning engine and use a logarithmic scale. The axis rescales to the largest gap in the selection. The summary gives equal weight to each displayed workload in the geometric mean of ratios.</p>
+<p>Each warm sample measures a batch of function calls. Time per operation uses the within-process median, followed by the median across fresh processes. Library loads include process launch, one invocation and exit. Startup measures a process printing 42. Both use wall time. The spread shown as MAD is the median absolute deviation across processes divided by the median. Small leads can be within measurement noise.</p>
+<p>Where available, the fraction under each time counts how often that engine finished faster in matching trials. A tie counts for neither. The summary cards count lower medians, so a narrow lead can coexist with a split result across the trials.</p>
+<p>Memory uses the median of process peak resident sizes, including mapped code and data. A lower value means less resident memory during that test. Displayed ratios are computed from rounded TSV medians.</p>
+<p>The Zig and Rust group names identify the workload authors. Each engine runs the same functions. The microbenchmark filters can remove two sums (zig/sum and rust/sumSquares), or both sums and zig/calls. Exact arithmetic can replace those three loops. The seven-case filter also removes zig/allocation, zig/properties, zig/recursive and rust/recursion. Those cases can benefit from temporary array elimination, closed-form updates or reuse of recursive results. Combined results depend on the chosen mix of tests. The startup measurement has its own group.</p>
+</details>
+</main>
+<pre hidden data-run="Run 1 · Zig 180 vs 173" data-pairs="guarded/array-copy	zig	rust	7	7	0	0
+guarded/array-copy	zig	v8	7	0	0	7
+guarded/array-copy	zig	zig-previous	7	4	0	3
+guarded/array-copy	rust	v8	7	0	0	7
+guarded/array-copy	rust	zig-previous	7	0	0	7
+guarded/array-copy	v8	zig-previous	7	7	0	0
+guarded/array-moves	zig	rust	7	7	0	0
+guarded/array-moves	zig	v8	7	0	0	7
+guarded/array-moves	zig	zig-previous	7	4	0	3
+guarded/array-moves	rust	v8	7	0	0	7
+guarded/array-moves	rust	zig-previous	7	0	0	7
+guarded/array-moves	v8	zig-previous	7	7	0	0
+guarded/array-wrapper	zig	rust	7	7	0	0
+guarded/array-wrapper	zig	v8	7	0	0	7
+guarded/array-wrapper	zig	zig-previous	7	6	0	1
+guarded/array-wrapper	rust	v8	7	0	0	7
+guarded/array-wrapper	rust	zig-previous	7	0	0	7
+guarded/array-wrapper	v8	zig-previous	7	7	0	0
+guarded/column-read	zig	rust	7	7	0	0
+guarded/column-read	zig	v8	7	0	0	7
+guarded/column-read	zig	zig-previous	7	3	0	4
+guarded/column-read	rust	v8	7	0	0	7
+guarded/column-read	rust	zig-previous	7	0	0	7
+guarded/column-read	v8	zig-previous	7	7	0	0
+guarded/construct	zig	rust	7	7	0	0
+guarded/construct	zig	v8	7	0	0	7
+guarded/construct	zig	zig-previous	7	2	0	5
+guarded/construct	rust	v8	7	0	0	7
+guarded/construct	rust	zig-previous	7	0	0	7
+guarded/construct	v8	zig-previous	7	7	0	0
+guarded/dictionary	zig	rust	7	7	0	0
+guarded/dictionary	zig	v8	7	1	0	6
+guarded/dictionary	zig	zig-previous	7	4	0	3
+guarded/dictionary	rust	v8	7	0	0	7
+guarded/dictionary	rust	zig-previous	7	0	0	7
+guarded/dictionary	v8	zig-previous	7	5	0	2
+guarded/field-read	zig	rust	7	7	0	0
+guarded/field-read	zig	v8	7	0	0	7
+guarded/field-read	zig	zig-previous	7	4	0	3
+guarded/field-read	rust	v8	7	0	0	7
+guarded/field-read	rust	zig-previous	7	0	0	7
+guarded/field-read	v8	zig-previous	7	7	0	0
+guarded/field-write	zig	rust	7	6	0	1
+guarded/field-write	zig	v8	7	0	0	7
+guarded/field-write	zig	zig-previous	7	2	0	5
+guarded/field-write	rust	v8	7	0	0	7
+guarded/field-write	rust	zig-previous	7	1	0	6
+guarded/field-write	v8	zig-previous	7	7	0	0
+guarded/gaps	zig	rust	7	7	0	0
+guarded/gaps	zig	v8	7	0	0	7
+guarded/gaps	zig	zig-previous	7	7	0	0
+guarded/gaps	rust	v8	7	0	0	7
+guarded/gaps	rust	zig-previous	7	0	0	7
+guarded/gaps	v8	zig-previous	7	7	0	0
+guarded/integer-join	zig	rust	7	0	0	7
+guarded/integer-join	zig	v8	7	0	0	7
+guarded/integer-join	zig	zig-previous	7	5	0	2
+guarded/integer-join	rust	v8	7	0	0	7
+guarded/integer-join	rust	zig-previous	7	7	0	0
+guarded/integer-join	v8	zig-previous	7	7	0	0
+guarded/iterators	zig	rust	7	7	0	0
+guarded/iterators	zig	v8	7	0	0	7
+guarded/iterators	zig	zig-previous	7	3	0	4
+guarded/iterators	rust	v8	7	0	0	7
+guarded/iterators	rust	zig-previous	7	0	0	7
+guarded/iterators	v8	zig-previous	7	7	0	0
+guarded/keyed	zig	rust	7	7	0	0
+guarded/keyed	zig	v8	7	0	0	7
+guarded/keyed	zig	zig-previous	7	4	0	3
+guarded/keyed	rust	v8	7	0	0	7
+guarded/keyed	rust	zig-previous	7	0	0	7
+guarded/keyed	v8	zig-previous	7	7	0	0
+guarded/lexical	zig	rust	7	6	0	1
+guarded/lexical	zig	v8	7	0	0	7
+guarded/lexical	zig	zig-previous	7	3	0	4
+guarded/lexical	rust	v8	7	0	0	7
+guarded/lexical	rust	zig-previous	7	1	0	6
+guarded/lexical	v8	zig-previous	7	7	0	0
+guarded/literal-keys	zig	rust	7	7	0	0
+guarded/literal-keys	zig	v8	7	1	0	6
+guarded/literal-keys	zig	zig-previous	7	4	0	3
+guarded/literal-keys	rust	v8	7	0	0	7
+guarded/literal-keys	rust	zig-previous	7	0	0	7
+guarded/literal-keys	v8	zig-previous	7	5	0	2
+guarded/math-call	zig	rust	7	7	0	0
+guarded/math-call	zig	v8	7	0	0	7
+guarded/math-call	zig	zig-previous	7	5	0	2
+guarded/math-call	rust	v8	7	0	0	7
+guarded/math-call	rust	zig-previous	7	0	0	7
+guarded/math-call	v8	zig-previous	7	7	0	0
+guarded/math-forward	zig	rust	7	7	0	0
+guarded/math-forward	zig	v8	7	0	0	7
+guarded/math-forward	zig	zig-previous	7	2	0	5
+guarded/math-forward	rust	v8	7	0	0	7
+guarded/math-forward	rust	zig-previous	7	0	0	7
+guarded/math-forward	v8	zig-previous	7	7	0	0
+guarded/math-map	zig	rust	7	7	0	0
+guarded/math-map	zig	v8	7	7	0	0
+guarded/math-map	zig	zig-previous	7	6	0	1
+guarded/math-map	rust	v8	7	0	0	7
+guarded/math-map	rust	zig-previous	7	0	0	7
+guarded/math-map	v8	zig-previous	7	0	0	7
+guarded/math-reduce	zig	rust	7	7	0	0
+guarded/math-reduce	zig	v8	7	7	0	0
+guarded/math-reduce	zig	zig-previous	7	4	0	3
+guarded/math-reduce	rust	v8	7	0	0	7
+guarded/math-reduce	rust	zig-previous	7	0	0	7
+guarded/math-reduce	v8	zig-previous	7	1	0	6
+guarded/predicates	zig	rust	7	7	0	0
+guarded/predicates	zig	v8	7	0	0	7
+guarded/predicates	zig	zig-previous	7	3	0	4
+guarded/predicates	rust	v8	7	0	0	7
+guarded/predicates	rust	zig-previous	7	0	0	7
+guarded/predicates	v8	zig-previous	7	7	0	0
+guarded/record-assign	zig	rust	7	7	0	0
+guarded/record-assign	zig	v8	7	0	0	7
+guarded/record-assign	zig	zig-previous	7	7	0	0
+guarded/record-assign	rust	v8	7	0	0	7
+guarded/record-assign	rust	zig-previous	7	0	0	7
+guarded/record-assign	v8	zig-previous	7	7	0	0
+guarded/record-attrs	zig	rust	7	7	0	0
+guarded/record-attrs	zig	v8	7	0	0	7
+guarded/record-attrs	zig	zig-previous	7	7	0	0
+guarded/record-attrs	rust	v8	7	0	0	7
+guarded/record-attrs	rust	zig-previous	7	0	0	7
+guarded/record-attrs	v8	zig-previous	7	7	0	0
+guarded/record-freeze	zig	rust	7	7	0	0
+guarded/record-freeze	zig	v8	7	0	0	7
+guarded/record-freeze	zig	zig-previous	7	7	0	0
+guarded/record-freeze	rust	v8	7	0	0	7
+guarded/record-freeze	rust	zig-previous	7	0	0	7
+guarded/record-freeze	v8	zig-previous	7	7	0	0
+guarded/record-spread	zig	rust	7	7	0	0
+guarded/record-spread	zig	v8	7	0	0	7
+guarded/record-spread	zig	zig-previous	7	7	0	0
+guarded/record-spread	rust	v8	7	0	0	7
+guarded/record-spread	rust	zig-previous	7	0	0	7
+guarded/record-spread	v8	zig-previous	7	7	0	0
+guarded/ref-write	zig	rust	7	7	0	0
+guarded/ref-write	zig	v8	7	0	0	7
+guarded/ref-write	zig	zig-previous	7	4	0	3
+guarded/ref-write	rust	v8	7	0	0	7
+guarded/ref-write	rust	zig-previous	7	0	0	7
+guarded/ref-write	v8	zig-previous	7	7	0	0
+guarded/sum-array	zig	rust	7	7	0	0
+guarded/sum-array	zig	v8	7	0	0	7
+guarded/sum-array	zig	zig-previous	7	7	0	0
+guarded/sum-array	rust	v8	7	0	0	7
+guarded/sum-array	rust	zig-previous	7	0	0	7
+guarded/sum-array	v8	zig-previous	7	7	0	0
+guarded/sum-floats	zig	rust	7	7	0	0
+guarded/sum-floats	zig	v8	7	0	0	7
+guarded/sum-floats	zig	zig-previous	7	7	0	0
+guarded/sum-floats	rust	v8	7	0	0	7
+guarded/sum-floats	rust	zig-previous	7	0	0	7
+guarded/sum-floats	v8	zig-previous	7	7	0	0
+guarded/sum-integers	zig	rust	7	7	0	0
+guarded/sum-integers	zig	v8	7	7	0	0
+guarded/sum-integers	zig	zig-previous	7	7	0	0
+guarded/sum-integers	rust	v8	7	0	0	7
+guarded/sum-integers	rust	zig-previous	7	0	0	7
+guarded/sum-integers	v8	zig-previous	7	7	0	0
+guarded/sum-set	zig	rust	7	7	0	0
+guarded/sum-set	zig	v8	7	7	0	0
+guarded/sum-set	zig	zig-previous	7	7	0	0
+guarded/sum-set	rust	v8	7	0	0	7
+guarded/sum-set	rust	zig-previous	7	0	0	7
+guarded/sum-set	v8	zig-previous	7	7	0	0
+guarded/text-fold	zig	rust	7	7	0	0
+guarded/text-fold	zig	v8	7	7	0	0
+guarded/text-fold	zig	zig-previous	7	4	0	3
+guarded/text-fold	rust	v8	7	0	0	7
+guarded/text-fold	rust	zig-previous	7	0	0	7
+guarded/text-fold	v8	zig-previous	7	0	0	7
+guarded/typed-fields	zig	rust	7	7	0	0
+guarded/typed-fields	zig	v8	7	0	0	7
+guarded/typed-fields	zig	zig-previous	7	5	0	2
+guarded/typed-fields	rust	v8	7	0	0	7
+guarded/typed-fields	rust	zig-previous	7	0	0	7
+guarded/typed-fields	v8	zig-previous	7	7	0	0
+guarded/typed-getters	zig	rust	7	7	0	0
+guarded/typed-getters	zig	v8	7	0	0	7
+guarded/typed-getters	zig	zig-previous	7	3	0	4
+guarded/typed-getters	rust	v8	7	0	0	7
+guarded/typed-getters	rust	zig-previous	7	0	0	7
+guarded/typed-getters	v8	zig-previous	7	7	0	0
+guarded/typed-transfer	zig	rust	7	7	0	0
+guarded/typed-transfer	zig	v8	7	0	0	7
+guarded/typed-transfer	zig	zig-previous	7	7	0	0
+guarded/typed-transfer	rust	v8	7	0	0	7
+guarded/typed-transfer	rust	zig-previous	7	0	0	7
+guarded/typed-transfer	v8	zig-previous	7	7	0	0
+guarded/view-copy	zig	rust	7	7	0	0
+guarded/view-copy	zig	v8	7	0	0	7
+guarded/view-copy	zig	zig-previous	7	3	0	4
+guarded/view-copy	rust	v8	7	0	0	7
+guarded/view-copy	rust	zig-previous	7	0	0	7
+guarded/view-copy	v8	zig-previous	7	7	0	0
+guarded/word-fold	zig	rust	7	7	0	0
+guarded/word-fold	zig	v8	7	0	0	7
+guarded/word-fold	zig	zig-previous	7	5	0	2
+guarded/word-fold	rust	v8	7	0	0	7
+guarded/word-fold	rust	zig-previous	7	0	0	7
+guarded/word-fold	v8	zig-previous	7	7	0	0
+guarded/word-offsets	zig	rust	7	3	0	4
+guarded/word-offsets	zig	v8	7	0	0	7
+guarded/word-offsets	zig	zig-previous	7	5	0	2
+guarded/word-offsets	rust	v8	7	0	0	7
+guarded/word-offsets	rust	zig-previous	7	5	0	2
+guarded/word-offsets	v8	zig-previous	7	7	0	0
+">guarded/array-copy	zig	7	9251.85	7.81	6604	988829
+guarded/array-copy	rust	7	276940.72	1.69	20704	1041803
+guarded/array-copy	v8	7	6728.75	17.93	29768	963250
+guarded/array-copy	zig-previous	7	10167.44	16.17	6816	991326
+guarded/array-moves	zig	7	18083.73	4.39	6348	1026697
+guarded/array-moves	rust	7	1608803.81	3.39	20436	1014860
+guarded/array-moves	v8	7	5871.22	1.26	30004	971123
+guarded/array-moves	zig-previous	7	18068.71	1.74	6556	1026243
+guarded/array-wrapper	zig	7	26255.18	1.36	5708	1037212
+guarded/array-wrapper	rust	7	125572.22	2.84	19312	1021794
+guarded/array-wrapper	v8	7	1648.12	1.44	29740	1020863
+guarded/array-wrapper	zig-previous	7	27083.18	1.30	5916	1037591
+guarded/column-read	zig	7	7714.67	3.56	5704	973761
+guarded/column-read	rust	7	215632.98	2.88	19304	1030931
+guarded/column-read	v8	7	3749.86	5.28	29000	1047529
+guarded/column-read	zig-previous	7	7866.88	6.94	5916	974091
+guarded/construct	zig	7	8900.02	2.37	6476	990015
+guarded/construct	rust	7	32237.14	1.04	21840	1052585
+guarded/construct	v8	7	871.31	0.60	31896	979194
+guarded/construct	zig-previous	7	8795.38	2.19	6684	991640
+guarded/dictionary	zig	7	11733.69	29.94	5708	977954
+guarded/dictionary	rust	7	482735.34	25.73	19328	972292
+guarded/dictionary	v8	7	9757.99	50.66	28240	653269
+guarded/dictionary	zig-previous	7	11344.50	31.05	5916	971599
+guarded/field-read	zig	7	6449.44	6.51	5708	964396
+guarded/field-read	rust	7	9779.60	1.94	20308	1012558
+guarded/field-read	v8	7	637.93	6.60	29732	1047027
+guarded/field-read	zig-previous	7	6678.31	7.59	5916	966059
+guarded/field-write	zig	7	7264.94	1.13	5708	971817
+guarded/field-write	rust	7	9395.54	5.56	20336	1006811
+guarded/field-write	v8	7	550.02	1.31	29432	1057168
+guarded/field-write	zig-previous	7	7220.23	1.48	5916	972679
+guarded/gaps	zig	7	6934.03	4.68	27848	967617
+guarded/gaps	rust	7	135663.55	6.37	37316	1027818
+guarded/gaps	v8	7	867.13	9.54	37040	1070384
+guarded/gaps	zig-previous	7	7395.73	1.55	28060	976217
+guarded/integer-join	zig	7	34021.84	2.04	5964	1043792
+guarded/integer-join	rust	7	15891.70	1.91	19464	1028414
+guarded/integer-join	v8	7	3520.35	2.07	30312	1048072
+guarded/integer-join	zig-previous	7	34217.67	0.68	6172	1045349
+guarded/iterators	zig	7	12998.09	8.94	6732	1016212
+guarded/iterators	rust	7	192242.69	5.63	20216	1039011
+guarded/iterators	v8	7	1123.07	3.34	30112	998188
+guarded/iterators	zig-previous	7	12925.49	5.59	6940	1020855
+guarded/keyed	zig	7	8212.44	5.18	5708	979021
+guarded/keyed	rust	7	340806.15	4.03	19284	973004
+guarded/keyed	v8	7	4825.54	2.84	28420	960916
+guarded/keyed	zig-previous	7	8164.13	2.60	5916	981150
+guarded/lexical	zig	7	4545.78	2.06	5708	1049398
+guarded/lexical	rust	7	6780.26	2.00	20340	981897
+guarded/lexical	v8	7	399.70	6.41	29612	1031234
+guarded/lexical	zig-previous	7	4679.25	6.08	5916	1047484
+guarded/literal-keys	zig	7	8020.94	1.57	5704	981530
+guarded/literal-keys	rust	7	302349.49	1.48	19316	1046472
+guarded/literal-keys	v8	7	6328.75	4.22	27988	975352
+guarded/literal-keys	zig-previous	7	8029.55	0.48	5916	982893
+guarded/math-call	zig	7	24439.05	1.66	5708	1034827
+guarded/math-call	rust	7	148419.96	3.41	19316	1027939
+guarded/math-call	v8	7	2852.47	1.56	29356	1039424
+guarded/math-call	zig-previous	7	25130.69	3.70	5916	1034614
+guarded/math-forward	zig	7	30088.02	3.55	5832	1042119
+guarded/math-forward	rust	7	131658.34	0.50	19592	1032432
+guarded/math-forward	v8	7	128.98	0.82	29740	996246
+guarded/math-forward	zig-previous	7	29562.33	0.80	6044	1041146
+guarded/math-map	zig	7	7049.24	1.93	8396	971372
+guarded/math-map	rust	7	253757.80	0.98	21520	1049716
+guarded/math-map	v8	7	12063.79	0.76	29704	995934
+guarded/math-map	zig-previous	7	7829.59	2.65	8604	976811
+guarded/math-reduce	zig	7	10210.03	2.99	5708	1000284
+guarded/math-reduce	rust	7	228951.60	11.59	19240	1039920
+guarded/math-reduce	v8	7	13475.25	14.98	29156	1018678
+guarded/math-reduce	zig-previous	7	10538.09	7.41	5916	997002
+guarded/predicates	zig	7	15695.25	1.43	5704	1026953
+guarded/predicates	rust	7	36169.81	0.79	20556	1059377
+guarded/predicates	v8	7	1186.69	3.37	27208	1004532
+guarded/predicates	zig-previous	7	15692.64	2.43	5916	1024196
+guarded/record-assign	zig	7	19613.21	2.23	6604	1024745
+guarded/record-assign	rust	7	313780.41	10.20	21908	1045991
+guarded/record-assign	v8	7	7055.97	6.56	29292	974582
+guarded/record-assign	zig-previous	7	159016.99	5.22	6812	1028230
+guarded/record-attrs	zig	7	9832.12	3.45	6604	996851
+guarded/record-attrs	rust	7	227604.90	2.92	22020	1041741
+guarded/record-attrs	v8	7	1068.35	1.82	29476	994235
+guarded/record-attrs	zig-previous	7	107008.40	1.26	6812	1016909
+guarded/record-freeze	zig	7	22930.96	3.04	8652	1036278
+guarded/record-freeze	rust	7	323873.50	2.45	22140	961450
+guarded/record-freeze	v8	7	2572.19	2.29	29272	1035813
+guarded/record-freeze	zig-previous	7	37882.57	3.38	11164	956888
+guarded/record-spread	zig	7	6795.90	5.54	6604	968283
+guarded/record-spread	rust	7	212468.88	3.98	22060	1036896
+guarded/record-spread	v8	7	1090.55	3.84	29340	991838
+guarded/record-spread	zig-previous	7	96979.49	2.64	6812	1015037
+guarded/ref-write	zig	7	5844.51	4.53	5704	956792
+guarded/ref-write	rust	7	9507.36	2.37	20380	1010851
+guarded/ref-write	v8	7	939.70	1.89	29352	1099788
+guarded/ref-write	zig-previous	7	5775.62	1.91	5916	959418
+guarded/sum-array	zig	7	898.80	2.45	6732	975020
+guarded/sum-array	rust	7	187836.42	5.51	21656	1037929
+guarded/sum-array	v8	7	634.43	1.54	26928	1058135
+guarded/sum-array	zig-previous	7	1949.18	3.75	6940	1021783
+guarded/sum-floats	zig	7	1530.53	41.06	6728	975632
+guarded/sum-floats	rust	7	188377.94	16.77	21608	1042442
+guarded/sum-floats	v8	7	908.16	6.35	26960	975250
+guarded/sum-floats	zig-previous	7	6109.66	3.90	6940	959777
+guarded/sum-integers	zig	7	379.31	1.19	6732	1035237
+guarded/sum-integers	rust	7	631010.29	4.54	21628	1003087
+guarded/sum-integers	v8	7	3356.89	1.91	29048	1045653
+guarded/sum-integers	zig-previous	7	23903.08	4.32	6940	1034363
+guarded/sum-set	zig	7	884.14	0.76	6728	973544
+guarded/sum-set	rust	7	157511.84	4.96	21620	1038854
+guarded/sum-set	v8	7	1165.40	2.37	29216	1001624
+guarded/sum-set	zig-previous	7	1986.41	2.84	6940	1022920
+guarded/text-fold	zig	7	1333.91	1.01	5708	1004612
+guarded/text-fold	rust	7	468438.06	5.29	19332	982576
+guarded/text-fold	v8	7	1901.63	3.85	30000	1019544
+guarded/text-fold	zig-previous	7	1330.61	1.58	5920	1004330
+guarded/typed-fields	zig	7	1130.27	0.63	5704	989982
+guarded/typed-fields	rust	7	2133.12	7.31	19424	1029370
+guarded/typed-fields	v8	7	502.93	1.44	29608	1032086
+guarded/typed-fields	zig-previous	7	1154.28	2.70	5916	990773
+guarded/typed-getters	zig	7	27549.49	3.63	5704	1037537
+guarded/typed-getters	rust	7	586115.23	2.76	19304	995468
+guarded/typed-getters	v8	7	2096.60	1.49	29528	1024497
+guarded/typed-getters	zig-previous	7	26290.50	1.05	5916	1034468
+guarded/typed-transfer	zig	7	19886.77	1.00	5704	1029026
+guarded/typed-transfer	rust	7	365927.95	0.77	19276	963752
+guarded/typed-transfer	v8	7	526.76	1.91	29280	1054312
+guarded/typed-transfer	zig-previous	7	20706.98	2.53	5916	1033803
+guarded/view-copy	zig	7	29500.12	3.32	6732	1038386
+guarded/view-copy	rust	7	100963.05	3.61	20248	1023159
+guarded/view-copy	v8	7	2100.60	1.64	29492	1030368
+guarded/view-copy	zig-previous	7	29063.20	2.16	7064	1037639
+guarded/word-fold	zig	7	2017.80	0.81	5708	1023801
+guarded/word-fold	rust	7	843804.15	5.79	19352	1029879
+guarded/word-fold	v8	7	1887.68	0.57	29452	1022498
+guarded/word-fold	zig-previous	7	2042.89	1.34	5916	1024340
+guarded/word-offsets	zig	7	836.48	1.12	5708	968893
+guarded/word-offsets	rust	7	820.06	2.21	19296	971164
+guarded/word-offsets	v8	7	513.97	0.53	29588	1047263
+guarded/word-offsets	zig-previous	7	850.41	3.06	5916	969072</pre>
+<pre hidden data-run="Run 2 · Zig 180 vs 173" data-pairs="guarded/array-copy	zig	rust	7	7	0	0
+guarded/array-copy	zig	v8	7	0	0	7
+guarded/array-copy	zig	zig-previous	7	5	0	2
+guarded/array-copy	rust	v8	7	0	0	7
+guarded/array-copy	rust	zig-previous	7	0	0	7
+guarded/array-copy	v8	zig-previous	7	7	0	0
+guarded/array-moves	zig	rust	7	7	0	0
+guarded/array-moves	zig	v8	7	0	0	7
+guarded/array-moves	zig	zig-previous	7	5	0	2
+guarded/array-moves	rust	v8	7	0	0	7
+guarded/array-moves	rust	zig-previous	7	0	0	7
+guarded/array-moves	v8	zig-previous	7	7	0	0
+guarded/array-wrapper	zig	rust	7	7	0	0
+guarded/array-wrapper	zig	v8	7	0	0	7
+guarded/array-wrapper	zig	zig-previous	7	6	0	1
+guarded/array-wrapper	rust	v8	7	0	0	7
+guarded/array-wrapper	rust	zig-previous	7	0	0	7
+guarded/array-wrapper	v8	zig-previous	7	7	0	0
+guarded/column-read	zig	rust	7	7	0	0
+guarded/column-read	zig	v8	7	0	0	7
+guarded/column-read	zig	zig-previous	7	5	0	2
+guarded/column-read	rust	v8	7	0	0	7
+guarded/column-read	rust	zig-previous	7	0	0	7
+guarded/column-read	v8	zig-previous	7	7	0	0
+guarded/construct	zig	rust	7	7	0	0
+guarded/construct	zig	v8	7	0	0	7
+guarded/construct	zig	zig-previous	7	4	0	3
+guarded/construct	rust	v8	7	0	0	7
+guarded/construct	rust	zig-previous	7	0	0	7
+guarded/construct	v8	zig-previous	7	7	0	0
+guarded/dictionary	zig	rust	7	7	0	0
+guarded/dictionary	zig	v8	7	0	0	7
+guarded/dictionary	zig	zig-previous	7	3	0	4
+guarded/dictionary	rust	v8	7	0	0	7
+guarded/dictionary	rust	zig-previous	7	0	0	7
+guarded/dictionary	v8	zig-previous	7	7	0	0
+guarded/field-read	zig	rust	7	7	0	0
+guarded/field-read	zig	v8	7	0	0	7
+guarded/field-read	zig	zig-previous	7	1	0	6
+guarded/field-read	rust	v8	7	0	0	7
+guarded/field-read	rust	zig-previous	7	0	0	7
+guarded/field-read	v8	zig-previous	7	7	0	0
+guarded/field-write	zig	rust	7	7	0	0
+guarded/field-write	zig	v8	7	0	0	7
+guarded/field-write	zig	zig-previous	7	6	0	1
+guarded/field-write	rust	v8	7	0	0	7
+guarded/field-write	rust	zig-previous	7	0	0	7
+guarded/field-write	v8	zig-previous	7	7	0	0
+guarded/gaps	zig	rust	7	7	0	0
+guarded/gaps	zig	v8	7	0	0	7
+guarded/gaps	zig	zig-previous	7	7	0	0
+guarded/gaps	rust	v8	7	0	0	7
+guarded/gaps	rust	zig-previous	7	0	0	7
+guarded/gaps	v8	zig-previous	7	7	0	0
+guarded/integer-join	zig	rust	7	0	0	7
+guarded/integer-join	zig	v8	7	0	0	7
+guarded/integer-join	zig	zig-previous	7	4	0	3
+guarded/integer-join	rust	v8	7	0	0	7
+guarded/integer-join	rust	zig-previous	7	7	0	0
+guarded/integer-join	v8	zig-previous	7	7	0	0
+guarded/iterators	zig	rust	7	7	0	0
+guarded/iterators	zig	v8	7	0	0	7
+guarded/iterators	zig	zig-previous	7	6	0	1
+guarded/iterators	rust	v8	7	0	0	7
+guarded/iterators	rust	zig-previous	7	0	0	7
+guarded/iterators	v8	zig-previous	7	7	0	0
+guarded/keyed	zig	rust	7	7	0	0
+guarded/keyed	zig	v8	7	0	0	7
+guarded/keyed	zig	zig-previous	7	4	0	3
+guarded/keyed	rust	v8	7	0	0	7
+guarded/keyed	rust	zig-previous	7	0	0	7
+guarded/keyed	v8	zig-previous	7	7	0	0
+guarded/lexical	zig	rust	7	7	0	0
+guarded/lexical	zig	v8	7	0	0	7
+guarded/lexical	zig	zig-previous	7	4	0	3
+guarded/lexical	rust	v8	7	0	0	7
+guarded/lexical	rust	zig-previous	7	0	0	7
+guarded/lexical	v8	zig-previous	7	7	0	0
+guarded/literal-keys	zig	rust	7	7	0	0
+guarded/literal-keys	zig	v8	7	0	0	7
+guarded/literal-keys	zig	zig-previous	7	4	0	3
+guarded/literal-keys	rust	v8	7	0	0	7
+guarded/literal-keys	rust	zig-previous	7	0	0	7
+guarded/literal-keys	v8	zig-previous	7	7	0	0
+guarded/math-call	zig	rust	7	7	0	0
+guarded/math-call	zig	v8	7	0	0	7
+guarded/math-call	zig	zig-previous	7	3	0	4
+guarded/math-call	rust	v8	7	0	0	7
+guarded/math-call	rust	zig-previous	7	0	0	7
+guarded/math-call	v8	zig-previous	7	7	0	0
+guarded/math-forward	zig	rust	7	7	0	0
+guarded/math-forward	zig	v8	7	0	0	7
+guarded/math-forward	zig	zig-previous	7	4	0	3
+guarded/math-forward	rust	v8	7	0	0	7
+guarded/math-forward	rust	zig-previous	7	0	0	7
+guarded/math-forward	v8	zig-previous	7	7	0	0
+guarded/math-map	zig	rust	7	7	0	0
+guarded/math-map	zig	v8	7	7	0	0
+guarded/math-map	zig	zig-previous	7	6	0	1
+guarded/math-map	rust	v8	7	0	0	7
+guarded/math-map	rust	zig-previous	7	0	0	7
+guarded/math-map	v8	zig-previous	7	0	0	7
+guarded/math-reduce	zig	rust	7	7	0	0
+guarded/math-reduce	zig	v8	7	7	0	0
+guarded/math-reduce	zig	zig-previous	7	1	0	6
+guarded/math-reduce	rust	v8	7	0	0	7
+guarded/math-reduce	rust	zig-previous	7	0	0	7
+guarded/math-reduce	v8	zig-previous	7	0	0	7
+guarded/predicates	zig	rust	7	7	0	0
+guarded/predicates	zig	v8	7	0	0	7
+guarded/predicates	zig	zig-previous	7	4	0	3
+guarded/predicates	rust	v8	7	0	0	7
+guarded/predicates	rust	zig-previous	7	0	0	7
+guarded/predicates	v8	zig-previous	7	7	0	0
+guarded/record-assign	zig	rust	7	7	0	0
+guarded/record-assign	zig	v8	7	0	0	7
+guarded/record-assign	zig	zig-previous	7	7	0	0
+guarded/record-assign	rust	v8	7	0	0	7
+guarded/record-assign	rust	zig-previous	7	0	0	7
+guarded/record-assign	v8	zig-previous	7	7	0	0
+guarded/record-attrs	zig	rust	7	7	0	0
+guarded/record-attrs	zig	v8	7	0	0	7
+guarded/record-attrs	zig	zig-previous	7	7	0	0
+guarded/record-attrs	rust	v8	7	0	0	7
+guarded/record-attrs	rust	zig-previous	7	0	0	7
+guarded/record-attrs	v8	zig-previous	7	7	0	0
+guarded/record-freeze	zig	rust	7	7	0	0
+guarded/record-freeze	zig	v8	7	0	0	7
+guarded/record-freeze	zig	zig-previous	7	7	0	0
+guarded/record-freeze	rust	v8	7	0	0	7
+guarded/record-freeze	rust	zig-previous	7	0	0	7
+guarded/record-freeze	v8	zig-previous	7	7	0	0
+guarded/record-spread	zig	rust	7	7	0	0
+guarded/record-spread	zig	v8	7	0	0	7
+guarded/record-spread	zig	zig-previous	7	7	0	0
+guarded/record-spread	rust	v8	7	0	0	7
+guarded/record-spread	rust	zig-previous	7	0	0	7
+guarded/record-spread	v8	zig-previous	7	7	0	0
+guarded/ref-write	zig	rust	7	7	0	0
+guarded/ref-write	zig	v8	7	0	0	7
+guarded/ref-write	zig	zig-previous	7	5	0	2
+guarded/ref-write	rust	v8	7	0	0	7
+guarded/ref-write	rust	zig-previous	7	0	0	7
+guarded/ref-write	v8	zig-previous	7	7	0	0
+guarded/sum-array	zig	rust	7	7	0	0
+guarded/sum-array	zig	v8	7	0	0	7
+guarded/sum-array	zig	zig-previous	7	7	0	0
+guarded/sum-array	rust	v8	7	0	0	7
+guarded/sum-array	rust	zig-previous	7	0	0	7
+guarded/sum-array	v8	zig-previous	7	7	0	0
+guarded/sum-floats	zig	rust	7	7	0	0
+guarded/sum-floats	zig	v8	7	0	0	7
+guarded/sum-floats	zig	zig-previous	7	7	0	0
+guarded/sum-floats	rust	v8	7	0	0	7
+guarded/sum-floats	rust	zig-previous	7	0	0	7
+guarded/sum-floats	v8	zig-previous	7	7	0	0
+guarded/sum-integers	zig	rust	7	7	0	0
+guarded/sum-integers	zig	v8	7	7	0	0
+guarded/sum-integers	zig	zig-previous	7	7	0	0
+guarded/sum-integers	rust	v8	7	0	0	7
+guarded/sum-integers	rust	zig-previous	7	0	0	7
+guarded/sum-integers	v8	zig-previous	7	7	0	0
+guarded/sum-set	zig	rust	7	7	0	0
+guarded/sum-set	zig	v8	7	7	0	0
+guarded/sum-set	zig	zig-previous	7	7	0	0
+guarded/sum-set	rust	v8	7	0	0	7
+guarded/sum-set	rust	zig-previous	7	0	0	7
+guarded/sum-set	v8	zig-previous	7	7	0	0
+guarded/text-fold	zig	rust	7	7	0	0
+guarded/text-fold	zig	v8	7	7	0	0
+guarded/text-fold	zig	zig-previous	7	4	0	3
+guarded/text-fold	rust	v8	7	0	0	7
+guarded/text-fold	rust	zig-previous	7	0	0	7
+guarded/text-fold	v8	zig-previous	7	0	0	7
+guarded/typed-fields	zig	rust	7	7	0	0
+guarded/typed-fields	zig	v8	7	0	0	7
+guarded/typed-fields	zig	zig-previous	7	2	0	5
+guarded/typed-fields	rust	v8	7	0	0	7
+guarded/typed-fields	rust	zig-previous	7	0	0	7
+guarded/typed-fields	v8	zig-previous	7	7	0	0
+guarded/typed-getters	zig	rust	7	7	0	0
+guarded/typed-getters	zig	v8	7	0	0	7
+guarded/typed-getters	zig	zig-previous	7	5	0	2
+guarded/typed-getters	rust	v8	7	0	0	7
+guarded/typed-getters	rust	zig-previous	7	0	0	7
+guarded/typed-getters	v8	zig-previous	7	7	0	0
+guarded/typed-transfer	zig	rust	7	7	0	0
+guarded/typed-transfer	zig	v8	7	0	0	7
+guarded/typed-transfer	zig	zig-previous	7	5	0	2
+guarded/typed-transfer	rust	v8	7	0	0	7
+guarded/typed-transfer	rust	zig-previous	7	0	0	7
+guarded/typed-transfer	v8	zig-previous	7	7	0	0
+guarded/view-copy	zig	rust	7	7	0	0
+guarded/view-copy	zig	v8	7	0	0	7
+guarded/view-copy	zig	zig-previous	7	1	0	6
+guarded/view-copy	rust	v8	7	0	0	7
+guarded/view-copy	rust	zig-previous	7	0	0	7
+guarded/view-copy	v8	zig-previous	7	7	0	0
+guarded/word-fold	zig	rust	7	7	0	0
+guarded/word-fold	zig	v8	7	0	0	7
+guarded/word-fold	zig	zig-previous	7	3	0	4
+guarded/word-fold	rust	v8	7	0	0	7
+guarded/word-fold	rust	zig-previous	7	0	0	7
+guarded/word-fold	v8	zig-previous	7	7	0	0
+guarded/word-offsets	zig	rust	7	2	0	5
+guarded/word-offsets	zig	v8	7	0	0	7
+guarded/word-offsets	zig	zig-previous	7	4	0	3
+guarded/word-offsets	rust	v8	7	0	0	7
+guarded/word-offsets	rust	zig-previous	7	5	0	2
+guarded/word-offsets	v8	zig-previous	7	7	0	0
+">guarded/array-copy	zig	7	8575.54	2.55	7068	986264
+guarded/array-copy	rust	7	255874.87	2.09	21428	1045990
+guarded/array-copy	v8	7	5397.98	2.54	30896	965529
+guarded/array-copy	zig-previous	7	8696.85	2.67	6976	988786
+guarded/array-moves	zig	7	17553.19	3.47	6812	1024946
+guarded/array-moves	rust	7	1577969.09	1.82	21228	1016076
+guarded/array-moves	v8	7	5721.36	3.39	30884	967679
+guarded/array-moves	zig-previous	7	17258.20	1.14	6720	1026878
+guarded/array-wrapper	zig	7	26006.18	3.20	6172	1038636
+guarded/array-wrapper	rust	7	120409.08	1.30	20020	1022177
+guarded/array-wrapper	v8	7	1608.31	1.98	30460	1024471
+guarded/array-wrapper	zig-previous	7	26219.14	2.82	6080	1037176
+guarded/column-read	zig	7	7322.52	0.94	6172	973400
+guarded/column-read	rust	7	212974.01	3.75	20040	1040776
+guarded/column-read	v8	7	3512.71	0.82	30188	1044669
+guarded/column-read	zig-previous	7	7377.13	0.81	6080	973787
+guarded/construct	zig	7	8493.62	1.85	6940	988713
+guarded/construct	rust	7	31269.57	2.15	22668	1051541
+guarded/construct	v8	7	839.23	1.60	32884	977213
+guarded/construct	zig-previous	7	8371.00	0.80	6848	986617
+guarded/dictionary	zig	7	7906.52	1.40	6172	986236
+guarded/dictionary	rust	7	319255.23	3.09	20036	981255
+guarded/dictionary	v8	7	4732.72	2.61	29404	958753
+guarded/dictionary	zig-previous	7	7851.61	1.13	6080	980411
+guarded/field-read	zig	7	6395.51	2.52	6172	966615
+guarded/field-read	rust	7	9681.78	1.94	21124	1018848
+guarded/field-read	v8	7	614.32	2.09	30644	1049592
+guarded/field-read	zig-previous	7	6317.27	1.82	6080	964553
+guarded/field-write	zig	7	7046.73	1.26	6172	972211
+guarded/field-write	rust	7	9107.26	1.79	21124	1005760
+guarded/field-write	v8	7	546.13	1.39	30244	1052502
+guarded/field-write	zig-previous	7	7050.56	1.37	6080	970451
+guarded/gaps	zig	7	6340.53	2.31	28316	965162
+guarded/gaps	rust	7	126459.22	4.44	38252	1030311
+guarded/gaps	v8	7	742.07	17.19	38040	1049058
+guarded/gaps	zig-previous	7	6663.04	2.20	28224	969995
+guarded/integer-join	zig	7	33634.84	2.93	6428	1043697
+guarded/integer-join	rust	7	15605.53	2.01	20104	1029515
+guarded/integer-join	v8	7	3390.71	3.39	31404	1044472
+guarded/integer-join	zig-previous	7	33321.81	2.83	6336	1043170
+guarded/iterators	zig	7	12226.45	3.86	7196	1014186
+guarded/iterators	rust	7	190310.16	3.92	20956	1038918
+guarded/iterators	v8	7	1100.46	3.25	31112	998526
+guarded/iterators	zig-previous	7	12763.84	3.05	7104	1022518
+guarded/keyed	zig	7	7731.86	1.28	6172	977480
+guarded/keyed	rust	7	307838.42	3.90	19976	1052927
+guarded/keyed	v8	7	4591.68	2.25	29396	968369
+guarded/keyed	zig-previous	7	7730.16	2.11	6080	976697
+guarded/lexical	zig	7	4419.56	1.66	6172	1045630
+guarded/lexical	rust	7	6577.47	2.89	21132	982061
+guarded/lexical	v8	7	365.85	0.42	30320	1041446
+guarded/lexical	zig-previous	7	4442.12	1.43	6080	1046238
+guarded/literal-keys	zig	7	7926.65	0.67	6172	980727
+guarded/literal-keys	rust	7	299771.50	1.94	19976	1051971
+guarded/literal-keys	v8	7	6191.11	2.30	28996	969908
+guarded/literal-keys	zig-previous	7	7871.04	3.06	6080	981733
+guarded/math-call	zig	7	24125.41	0.86	6172	1036264
+guarded/math-call	rust	7	143844.01	1.23	20084	1033493
+guarded/math-call	v8	7	2818.49	0.45	30236	1040408
+guarded/math-call	zig-previous	7	24408.81	1.57	6080	1033427
+guarded/math-forward	zig	7	30111.26	4.77	6300	1040499
+guarded/math-forward	rust	7	132236.90	3.65	20232	1028476
+guarded/math-forward	v8	7	128.28	2.56	30428	991994
+guarded/math-forward	zig-previous	7	29825.43	3.22	6208	1041914
+guarded/math-map	zig	7	7142.37	1.09	8860	975666
+guarded/math-map	rust	7	257124.35	4.10	22212	1047289
+guarded/math-map	v8	7	11884.30	2.97	30704	996425
+guarded/math-map	zig-previous	7	7793.43	1.08	8768	977901
+guarded/math-reduce	zig	7	9807.23	2.10	6172	997636
+guarded/math-reduce	rust	7	205156.03	1.21	20020	1042248
+guarded/math-reduce	v8	7	11649.16	1.87	30172	1017084
+guarded/math-reduce	zig-previous	7	9767.21	1.68	6080	995797
+guarded/predicates	zig	7	15504.36	1.21	6172	1025829
+guarded/predicates	rust	7	36256.32	1.69	21192	1060089
+guarded/predicates	v8	7	1135.57	1.87	27924	1002356
+guarded/predicates	zig-previous	7	15519.22	2.12	6080	1024388
+guarded/record-assign	zig	7	20669.90	5.02	7068	1030989
+guarded/record-assign	rust	7	295839.50	3.03	22580	1052180
+guarded/record-assign	v8	7	7053.05	4.23	30224	978217
+guarded/record-assign	zig-previous	7	159224.92	3.42	6976	1030097
+guarded/record-attrs	zig	7	9972.79	7.25	7068	995394
+guarded/record-attrs	rust	7	220527.92	1.64	22788	1040838
+guarded/record-attrs	v8	7	1053.57	1.04	30572	991078
+guarded/record-attrs	zig-previous	7	105308.10	0.97	6976	1017680
+guarded/record-freeze	zig	7	21497.49	3.18	9116	1033396
+guarded/record-freeze	rust	7	319596.58	3.61	22668	1057512
+guarded/record-freeze	v8	7	2460.25	1.64	30376	1037562
+guarded/record-freeze	zig-previous	7	37237.02	4.00	11328	1052869
+guarded/record-spread	zig	7	6598.68	3.75	7068	970916
+guarded/record-spread	rust	7	205258.73	1.35	22668	1037718
+guarded/record-spread	v8	7	1056.80	2.96	30532	992235
+guarded/record-spread	zig-previous	7	94160.52	0.74	6976	1018339
+guarded/ref-write	zig	7	5542.28	1.44	6172	996966
+guarded/ref-write	rust	7	9161.50	2.44	21132	1006161
+guarded/ref-write	v8	7	935.23	1.04	30296	1119018
+guarded/ref-write	zig-previous	7	5621.78	1.64	6080	1054739
+guarded/sum-array	zig	7	861.70	0.64	7196	970227
+guarded/sum-array	rust	7	185468.75	5.51	22400	1042726
+guarded/sum-array	v8	7	613.21	1.43	27804	1057766
+guarded/sum-array	zig-previous	7	1865.80	1.30	7104	1021970
+guarded/sum-floats	zig	7	924.28	2.31	7196	975087
+guarded/sum-floats	rust	7	159716.63	1.44	22440	1038172
+guarded/sum-floats	v8	7	862.67	2.28	27740	978993
+guarded/sum-floats	zig-previous	7	5981.43	0.72	7104	963256
+guarded/sum-integers	zig	7	374.82	2.15	7196	1035803
+guarded/sum-integers	rust	7	590575.23	2.03	22280	997142
+guarded/sum-integers	v8	7	3262.37	3.48	30080	1041059
+guarded/sum-integers	zig-previous	7	23218.34	3.02	7104	1033360
+guarded/sum-set	zig	7	862.48	4.01	7196	972123
+guarded/sum-set	rust	7	144027.10	3.45	22396	1033576
+guarded/sum-set	v8	7	1143.43	2.76	29888	997642
+guarded/sum-set	zig-previous	7	1924.72	1.46	7104	1022460
+guarded/text-fold	zig	7	1298.24	1.00	6172	1002129
+guarded/text-fold	rust	7	440859.38	1.96	20068	973948
+guarded/text-fold	v8	7	1841.74	1.40	30744	1015821
+guarded/text-fold	zig-previous	7	1298.53	1.01	6204	1003104
+guarded/typed-fields	zig	7	1118.62	0.73	6172	989729
+guarded/typed-fields	rust	7	2014.17	1.25	20164	1028559
+guarded/typed-fields	v8	7	498.97	1.56	30576	1036298
+guarded/typed-fields	zig-previous	7	1116.47	0.35	6080	989456
+guarded/typed-getters	zig	7	26210.04	2.00	6172	1036643
+guarded/typed-getters	rust	7	588011.29	1.21	20012	998445
+guarded/typed-getters	v8	7	2104.49	3.02	30204	1032117
+guarded/typed-getters	zig-previous	7	26988.94	2.06	6080	1032879
+guarded/typed-transfer	zig	7	20114.72	0.87	6172	1030669
+guarded/typed-transfer	rust	7	377384.04	5.65	20008	968956
+guarded/typed-transfer	v8	7	520.46	1.40	30336	1052483
+guarded/typed-transfer	zig-previous	7	20578.32	4.53	6080	1028511
+guarded/view-copy	zig	7	28845.93	3.47	7196	1036855
+guarded/view-copy	rust	7	94292.24	3.49	21008	1023888
+guarded/view-copy	v8	7	1953.48	3.14	30588	1028628
+guarded/view-copy	zig-previous	7	28093.53	4.86	7232	1037523
+guarded/word-fold	zig	7	2030.93	0.71	6172	1024827
+guarded/word-fold	rust	7	793793.54	0.96	20048	1026268
+guarded/word-fold	v8	7	1888.92	0.66	30256	1022396
+guarded/word-fold	zig-previous	7	2017.11	0.71	6080	1024687
+guarded/word-offsets	zig	7	833.03	1.44	6172	968809
+guarded/word-offsets	rust	7	817.34	2.03	20088	973545
+guarded/word-offsets	v8	7	511.32	0.86	30416	1046134
+guarded/word-offsets	zig-previous	7	832.13	1.24	6080	968595</pre>
+
+<script>
+"use strict";
+const byId = id => document.getElementById(id);
+const controls = ["dataset","group","first","second","metric","sort","query"].map(byId);
+const [dataset, group, first, second, metric, sort, query] = controls;
+const names = new Map(Object.entries({
+  zig:"Bubali","zig-previous":"Previous Zig",rust:"Bump Rust",v8:"V8 (d8)","zig-off":"Zig · JIT off","rust-off":"Rust · JIT off","v8-off":"V8 · JIT off"
+}));
+const engine = tag => names.get(tag) || tag;
+const groups = new Map(Object.entries({
+  libraries:"Warm libraries",load:"Library loads",octane:"Octane subset",wasm:"WebAssembly",
+  micro:"All microbenchmarks",trimmed:"Micro except two sums",reduced:"Micro except sums and calls",subset:"Micro except 7 special cases",zig:"Zig microbenchmarks",
+  rust:"Rust microbenchmarks",guarded:"Guarded operations",copies:"Object copies",sums:"Precise sums",startup:"Process startup",all:"All except startup"
+}));
+const inGroup = (id, key) => {
+  const suite = key.split("/")[0];
+  if (id === "copies") return key.startsWith("guarded/record-");
+  if (id === "sums") return key.startsWith("guarded/sum-");
+  if (id === "all") return suite !== "startup";
+  if (id === "subset") return inGroup("reduced",key) && !["zig/allocation","zig/properties","zig/recursive","rust/recursion"].includes(key);
+  if (["micro","trimmed","reduced"].includes(id)) return (suite === "zig" || suite === "rust") &&
+      (id === "micro" || !["zig/sum","rust/sumSquares"].includes(key)) &&
+      (id !== "reduced" || key !== "zig/calls");
+  return suite === id;
+};
+const runs = Array.from(document.querySelectorAll("pre[data-run]"), pre => {
+  const entries = new Map(), engines = new Set();
+  let total = 0;
+  for (const line of pre.textContent.split("\n")) {
+    const [key, id, n, time, mad, rss] = line.split("\t");
+    if (!entries.has(key)) entries.set(key, new Map());
+    entries.get(key).set(id, {time:+time, mad:+mad, rss:+rss, trials:+n});
+    engines.add(id);
+    total += +n;
+  }
+  for (const line of (pre.dataset.pairs || "").split("\n")) {
+    if (!line) continue;
+    const [key,a,b,n,aw,ties,bw] = line.split("\t");
+    const values = entries.get(key);
+    if (values?.get(a)?.trials !== +n || values?.get(b)?.trials !== +n) continue;
+    (values.get(a).wins ??= new Map()).set(b,+aw);
+    (values.get(b).wins ??= new Map()).set(a,+bw);
+  }
+  return {title:pre.dataset.run, items:Array.from(entries), engines:Array.from(engines), total};
+});
+function create(tag, cls, text) {
+  const obj = document.createElement(tag);
+  if (cls) obj.className = cls;
+  if (text != null) obj.textContent = text;
+  return obj;
+}
+function select(el, choices, preferred) {
+  el.replaceChildren(...choices.map(([value, label]) => new Option(label, value)));
+  if (choices.some(([v]) => v === preferred)) el.value = preferred;
+}
+const number = x => x.toLocaleString("en-US",{maximumSignificantDigits:4});
+const count = x => x.toLocaleString("en-US");
+function unit(value, isTime) {
+  if (!isTime) return number(value/1024)+" MiB";
+  const index = Math.min(3,Math.max(0,Math.floor(Math.log10(value)/3)));
+  return number(value/1000**index)+" "+["ns","µs","ms","s"][index];
+}
+function factor(value) {
+  if (value > 1 && value < 1.005) return "<1.005×";
+  return number(value)+"×";
+}
+const active = () => runs[dataset.selectedIndex];
+const view = byId("view");
+function columns(run) {
+  const ids=["zig","rust","v8"];
+  if (run.engines.includes("zig-previous")) ids.push("zig-previous");
+  return ids;
+}
+const pairOrders = Array.from(sort.options, o=>[o.value,o.textContent]);
+function setView(){
+  const run=active(), ids=columns(run);
+  const available=run.engines.length===ids.length && ids.every(e=>run.engines.includes(e));
+  view.options[0].textContent=ids.length===4?"Four builds":"Three engines";
+  const overview=available && view.value==="all";
+  byId("controls").className=available?(overview?"with-mode overview":"with-mode"):"";
+  for(const id of ["chart","summary"]) {
+    byId(id).className=overview?"overview":"";
+    byId(id).dataset.width=String(ids.length);
+  }
+  select(sort,overview?[["name","Name"],["near","Closest leaders"],["wide","Largest lead"],["spread","Time variation"]]:pairOrders,sort.value);
+  render();
+}
+function setData() {
+  const run = active();
+  const choices = run.engines.map(id=>[id,engine(id)]);
+  select(first,choices,first.value || "zig");
+  select(second,choices,second.value || "v8");
+  if (first.value === second.value && choices.length > 1)
+    second.value = run.engines.find(id => id !== first.value);
+  const ids = Array.from(groups).filter(([id])=>run.items.some(([key]) => inGroup(id,key)));
+  select(group, ids, group.value || (run.engines.length===3?"all":""));
+  if(run.engines.length>3 && run.engines.includes(first.value+"-off")) second.value=first.value+"-off";
+  byId("scope").textContent = count(run.total)+" processes  ·  "+run.items.length+" workloads  ·  "+
+    choices.length+" engine configurations";
+  query.value = "";
+  setView();
+}
+function valueBlock(x, cls, isTime) {
+  const div = create("div","value "+cls,unit(x[metric.value],isTime));
+  const spread = isTime ? " · "+x.mad.toFixed(1)+"% MAD" : "";
+  const wins = isTime ? x.wins?.get(cls==="a"?second.value:first.value) : null;
+  const detail = wins == null ? x.trials+(x.trials === 1?" run":" runs") : wins+"/"+x.trials+" faster";
+  div.append(create("small","",detail+spread));
+  return div;
+}
+function overview(run) {
+  const ids=columns(run), classes=["a","b","c","d"], measure=metric.value, isTime=measure==="time";
+  const filter=query.value.trim().toLowerCase(), data=[];
+  const wins=ids.map(()=>0);
+  const chart=byId("chart"), summary=byId("summary"), foot=byId("foot");
+  chart.replaceChildren();
+  summary.replaceChildren();
+  for (const [key,values] of run.items) {
+    if (!inGroup(group.value,key) || !key.toLowerCase().includes(filter)) continue;
+    const row=ids.map(e=>values.get(e));
+    if (!row.every(x=>x?.[measure]>0)) continue;
+    const ordered=row.map(x=>x[measure]).sort((a,b)=>a-b);
+    const low=ordered[0];
+    const tied=ordered[1]===low;
+    if (!tied) wins[row.findIndex(x=>x[measure]===low)]++;
+    data.push({key,row,low,tied,gap:ordered[1]/low,mad:Math.max(...row.map(x=>x.mad))});
+  }
+  const n=data.length;
+  byId("title").textContent=groups.get(group.value)+" ("+n+")";
+  if(!n){
+    chart.append(create("div","","No complete rows match the filter."));
+    chart.firstChild.id="empty";
+    foot.textContent="";
+    return;
+  }
+  const head=create("div","row heading");
+  head.append(create("span","name","Workload"));
+  ids.forEach((id,i)=>{
+    const card=create("article",classes[i]), track=create("div","gauge"), bar=create("i");
+    bar.style.width=wins[i]/n*100+"%";
+    track.append(bar);
+    card.append(create("div","tiny",engine(id)),create("strong","",wins[i]+" / "+n),track,
+        create("small","",isTime?"Fastest median":"Lowest peak RSS"));
+    summary.append(card);
+    head.append(create("span",classes[i],engine(id)));
+  });
+  chart.append(head);
+  data.sort((x,y)=>({near:x.gap-y.gap,wide:y.gap-x.gap,spread:y.mad-x.mad})[sort.value] || x.key.localeCompare(y.key));
+  for(const x of data){
+    const row=create("div","row");
+    const name=create("div","name",x.key.slice(x.key.indexOf("/")+1));
+    name.append(create("small","",groups.get(x.key.split("/")[0]) || x.key));
+    row.append(name);
+    x.row.forEach((v,i)=>{
+      const best=v[measure]===x.low, val=unit(v[measure],isTime);
+      const cell=create("div","value "+classes[i]+(best?" best":""),val);
+      const ratio=best?(x.tied?"Tie":isTime?"Fastest":"Lowest"):factor(v[measure]/x.low);
+      const detail=ratio+(isTime?" · "+v.mad.toFixed(1)+"% MAD":"");
+      cell.append(create("small","",detail));
+      cell.dataset.engine=engine(ids[i]);
+      cell.setAttribute("aria-label",engine(ids[i])+", "+val+", "+detail);
+      row.append(cell);
+    });
+    chart.append(row);
+  }
+  const ties=n-wins.reduce((a,b)=>a+b);
+  foot.textContent=(isTime?
+      "Highlighted cells have the lowest median time. Ratios compare each time with that median.":
+      "Highlighted cells have the lowest median peak RSS. Ratios compare memory use with that median.")+
+      " Switch to Head to head for paired results."+(ties?" Ties excluded from the counts above ("+ties+").":"");
+}
+function render() {
+  const run = active(), labelA = engine(first.value), labelB = engine(second.value);
+  if(byId("chart").className==="overview") return overview(run);
+  const isTime = metric.value === "time";
+  const queryText = query.value.trim().toLowerCase();
+  const data = [];
+  for (const [key,values] of run.items) {
+    if (!inGroup(group.value,key) || !key.toLowerCase().includes(queryText)) continue;
+    const a = values.get(first.value), b = values.get(second.value);
+    if (!(a && b && a[metric.value] && b[metric.value])) continue;
+    const gap = Math.log2(b[metric.value]/a[metric.value]);
+    data.push({key, a, b, gap, mad:Math.max(a.mad,b.mad)});
+  }
+  const n = data.length;
+  const aw = data.filter(x=>x.gap>0).length, bw = data.filter(x=>x.gap<0).length;
+  const avg = data.reduce((s,x)=>s+x.gap,0)/(n || 1);
+  const summary = byId("summary"), chart = byId("chart");
+  chart.replaceChildren();
+  summary.replaceChildren();
+  const title = byId("title");
+  title.textContent = groups.get(group.value)+" ("+n+")";
+  const foot = byId("foot");
+  if (!n) {
+    chart.append(create("div","", "No paired measurements match the filter."));
+    chart.firstChild.id = "empty";
+    foot.textContent = "";
+    return;
+  }
+  for (const [label,wins,cls] of [[labelA,aw,"a"],[labelB,bw,"b"]]) {
+    const card = create("article",cls);
+    card.append(create("div","tiny",label));
+    card.append(create("strong","",wins+" / "+n));
+    const track = create("div","gauge"), bar = create("i");
+    bar.style.width = (wins/n*100)+"%";
+    track.append(bar);
+    card.append(track,create("small","",isTime?"Lower median time":"Lower median peak RSS"));
+    summary.append(card);
+  }
+  const mean = create("article",avg>0?"a":avg<0?"b":"");
+  const lead = avg>0?labelA:labelB, other = avg>0?labelB:labelA;
+  mean.append(create("div","tiny","Geometric mean"));
+  mean.append(create("strong","", avg === 0 ? "Equal" : factor(2**Math.abs(avg))));
+  const comparison = avg === 0 ? "Equal group ratios" : isTime ?
+    lead+" faster than "+other : other+" used more memory than "+lead;
+  mean.append(create("small","",comparison));
+  summary.append(mean);
+  const extent = Math.max(1, Math.ceil(data.reduce((acc,x)=>Math.max(acc,Math.abs(x.gap)),0)));
+  const limit = factor(2**extent);
+  const head = create("div","row heading"), scale = create("div","scale");
+  scale.append(create("span","a","← "+limit),create("span","","1×"),create("span","b",limit+" →"));
+  head.append(create("span","name","Workload"),create("span","a",labelA),scale,create("span","b",labelB));
+  chart.append(head);
+  data.sort((x,y) => {
+    const by = {a:y.gap-x.gap, b:x.gap-y.gap, near:Math.abs(x.gap)-Math.abs(y.gap), spread:y.mad-x.mad};
+    return by[sort.value] || x.key.localeCompare(y.key);
+  });
+  for (const x of data) {
+    const row = create("div","row");
+    const name = create("div","name",x.key.slice(x.key.indexOf("/")+1));
+    name.append(create("small","",groups.get(x.key.split("/")[0]) || x.key));
+    const cls = x.gap>0?"a":x.gap<0?"b":"";
+    const plot = create("div","plot"), track = create("div","track"), bar = create("i","bar "+cls);
+    bar.style.width = Math.abs(x.gap)*50/extent+"%";
+    track.append(bar);
+    const word = x.gap===0?"Tie":factor(2**Math.abs(x.gap));
+    const ratio = create("span","ratio "+cls,(x.gap>0?"← ":"")+word+(x.gap<0?" →":""));
+    ratio.setAttribute("aria-label",x.gap===0?"Tie":(x.gap>0?labelA:labelB)+" wins by a factor of "+number(2**Math.abs(x.gap)));
+    plot.append(track,ratio);
+    row.append(name,valueBlock(x.a,"a",isTime),plot,valueBlock(x.b,"b",isTime));
+    chart.append(row);
+  }
+  foot.textContent = "Bars point to the lower median on a log scale. "+(isTime?
+    "Each value is time per operation. MAD measures variation between processes.":
+    "RSS includes mapped code and data.")+(n-aw-bw?" Tied workloads "+(n-aw-bw)+".":"");
+}
+function swap() {
+  const old = first.value;
+  first.value = second.value;
+  second.value = old;
+  render();
+}
+dataset.addEventListener("change",setData);
+view.addEventListener("change",setView);
+for (const [el,other] of [[first,second],[second,first]]) {
+  el.addEventListener("change",()=>{
+    if (el.value === other.value) other.value = active().engines.find(id=>id!==el.value) || el.value;
+    render();
+  });
+}
+for (const el of [metric,group,sort]) el.addEventListener("change",render);
+query.addEventListener("input",render);
+byId("swap").addEventListener("click",swap);
+select(dataset,runs.map((run,i)=>[String(i),run.title]),"0");
+if (runs.length) setData();
+</script>
+</body>
+</html>

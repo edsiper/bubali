@@ -1,0 +1,48 @@
+[hot189new-model-zig]
+FAIL test/mjsunit/accessor-map-sharing.js ChildFailed
+FAIL test/mjsunit/arguments.js ChildFailed
+FAIL test/mjsunit/array-indexof-dictionary-elements.js ChildFailed
+FAIL test/mjsunit/array-join-separator-tostring-side-effects.js ChildFailed
+FAIL test/mjsunit/array-natives-elements.js ChildFailed
+FAIL test/mjsunit/compare-known-objects-slow.js ChildFailed
+FAIL test/mjsunit/compiler/alloc-number-debug.js ChildFailed
+FAIL test/mjsunit/es6/array-iterator.js ChildFailed
+FAIL test/mjsunit/es6/classes-subclass-builtins.js ChildFailed
+FAIL test/mjsunit/es6/reflect-prevent-extensions.js ChildFailed
+FAIL test/mjsunit/fast-array-length.js ChildFailed
+FAIL test/mjsunit/fast-non-keyed.js ChildFailed
+FAIL test/mjsunit/function-prototype.js ChildFailed
+FAIL test/mjsunit/integrity-level-map-update.js ChildFailed
+FAIL test/mjsunit/json-parse-exact-expected-map.js ChildFailed
+FAIL test/mjsunit/json-parse-nested-feedback.js ChildFailed
+FAIL test/mjsunit/json-parse-try-build-fast-object.js ChildFailed
+FAIL test/mjsunit/track-fields.js ChildFailed
+mjsunit-layouts 37/55 passed, 18 failed
+
+[hot189arm-model-zig]
+FAIL test/mjsunit/accessor-map-sharing.js ChildFailed
+FAIL test/mjsunit/arguments.js ChildFailed
+FAIL test/mjsunit/array-indexof-dictionary-elements.js ChildFailed
+FAIL test/mjsunit/array-join-separator-tostring-side-effects.js ChildFailed
+FAIL test/mjsunit/array-natives-elements.js ChildFailed
+FAIL test/mjsunit/compare-known-objects-slow.js ChildFailed
+FAIL test/mjsunit/compiler/alloc-number-debug.js ChildFailed
+FAIL test/mjsunit/es6/array-iterator.js ChildFailed
+FAIL test/mjsunit/es6/classes-subclass-builtins.js ChildFailed
+FAIL test/mjsunit/es6/reflect-prevent-extensions.js ChildFailed
+FAIL test/mjsunit/fast-array-length.js ChildFailed
+FAIL test/mjsunit/fast-non-keyed.js ChildFailed
+FAIL test/mjsunit/function-prototype.js ChildFailed
+FAIL test/mjsunit/integrity-level-map-update.js ChildFailed
+FAIL test/mjsunit/json-parse-exact-expected-map.js ChildFailed
+FAIL test/mjsunit/json-parse-nested-feedback.js ChildFailed
+FAIL test/mjsunit/json-parse-try-build-fast-object.js ChildFailed
+FAIL test/mjsunit/track-fields.js ChildFailed
+mjsunit-layouts 37/55 passed, 18 failed
+
+[h190suite-model-rust]
+mjsunit-layouts 55/55 passed, 0 failed
+
+[h190suite-model-d8]
+mjsunit-layouts 55/55 passed, 0 failed
+

@@ -1,0 +1,20 @@
+[hot200-model-zig]
+mjsunit-layouts 55/55 passed, 0 failed
+
+[hot200arm-model-zig]
+FAIL test/mjsunit/generated-transition-stub.js Timeout
+mjsunit-layouts 54/55 passed, 1 failed
+
+[hot200-model-rust]
+mjsunit-layouts 55/55 passed, 0 failed
+
+[hot200-model-d8]
+mjsunit-layouts 55/55 passed, 0 failed
+
+[hot200arm-extended-model-zig]
+mjsunit-layouts 55/55 passed, 0 failed
+56.52
+
+[hot200arm-repeat-model-zig]
+mjsunit-layouts 55/55 passed, 0 failed
+

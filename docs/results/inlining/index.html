@@ -1,0 +1,2752 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Bubali · Build 819 comparison</title>
+<style>
+:root{--paper:#f5f5ef;--panel:#fff;--ink:#15232b;--mute:#54636c;--line:#d7dedb;--a:#006457;--b:#4e43a4;--dark:#122f32;--mono:ui-monospace,"SFMono-Regular",Consolas,"Liberation Mono",monospace}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.5 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main{width:min(1140px,96%);margin:0 auto 50px}
+h1,h2,p{margin:0}
+header{background:var(--dark);color:white;padding:28px max(2%,calc((100% - 1140px)/2)) 32px}
+.brand,.tiny{font:600 12px var(--mono);letter-spacing:.095em;text-transform:uppercase}
+.brand{display:flex;align-items:center;gap:9px;color:#b8ead7}
+.mark{display:flex;align-items:end;gap:3px;height:21px}
+.mark i{width:5px;height:12px;background:#8ddcc5}.mark i+i{height:19px}.mark i+i+i{height:15px}
+header section{display:flex;justify-content:space-between;align-items:end;gap:20px;flex-wrap:wrap}
+h1{font-size:clamp(26px,4vw,41px);letter-spacing:-.045em;font-weight:640;line-height:1.2;margin:9px 0}
+header p{color:#d1e5e0}
+label{display:grid;gap:4px;font-size:13px;color:var(--mute);font-weight:550;min-width:0}
+header label{color:#c5ded8}
+select,input,button{font:inherit;letter-spacing:normal;color:var(--ink);min-width:0;border:1px solid #aebcb9;border-radius:6px;background:var(--panel);padding:9px}
+select,button{cursor:pointer}
+select{padding-right:4px}
+select:hover,input:hover,button:hover{border-color:var(--a)}
+:focus-visible{outline:3px solid #ce8214;outline-offset:2px}
+#dataset{max-width:min(88vw,360px)}
+#controls{display:grid;grid-template-columns:1.45fr 1fr auto 1fr 1fr;gap:12px;align-items:end;padding:22px 0}
+#controls.with-mode{grid-template-columns:1.4fr 1fr 1fr auto 1fr 1fr}
+#controls.overview{grid-template-columns:1.4fr 1fr 1fr}
+#controls.overview :is(.a,.b,#swap),#controls:not(.with-mode) #viewLabel{display:none}
+#swap{font-size:17px;width:40px;height:39px;line-height:1}
+.a{color:var(--a)}.b{color:var(--b)}
+#summary{display:grid;grid-template-columns:1fr 1fr 1.55fr;background:var(--panel);border:1px solid var(--line);border-radius:12px}
+#summary article{padding:19px 24px;display:flex;flex-direction:column;justify-content:center}
+#summary article+article{border-left:1px solid var(--line)}
+#summary strong{font-size:30px;line-height:1.35;letter-spacing:-.03em;font-weight:640}
+#summary .tiny{line-height:1.5}
+#summary small,#foot,details{font-size:13px;color:var(--mute)}
+#summary b{font-weight:550}
+#summary .gauge{height:5px;border-radius:2px;background:var(--line);margin:9px 0 6px}
+.gauge i{display:block;height:100%;background:currentColor;border-radius:inherit}
+.toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:23px 0 12px}
+.toolbar h2{font-size:21px;letter-spacing:-.03em}
+.toolbar div{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.toolbar label{display:flex;align-items:center;gap:6px}
+#query{width:155px}
+#chart{background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.row{display:grid;grid-template-columns:1.3fr 1fr 2.2fr 1fr;align-items:center;gap:14px;padding:12px 20px}
+.row+.row{border-top:1px solid var(--line)}
+.row:not(.heading):hover{background:#f6faf9}
+.row .name{overflow-wrap:anywhere;font-weight:600}
+.name small,.value small{display:block;font-size:12px;font-weight:400;color:var(--mute)}
+.value,.ratio{font:600 14px/1.5 var(--mono)}
+.value.a,.heading .a{text-align:right}
+.heading{background:#ebf0ec;color:var(--mute);font-size:13px;font-weight:650}
+.scale{display:flex;justify-content:space-between;gap:4px;font-weight:500}
+.plot{position:relative;display:grid;grid-template-rows:12px auto;gap:4px;text-align:center}
+.track{position:relative;display:block;height:12px;background:#eef1f1;border-radius:3px}
+.track::after{content:"";position:absolute;left:50%;top:-3px;height:18px;border-left:1px solid #62777a}
+.bar{position:absolute;display:block;top:0;height:100%;background:currentColor;border-radius:2px}
+.bar.a{right:50%}.bar.b{left:50%}
+.ratio{font-size:12px}
+#empty{padding:34px;text-align:center}
+#foot{margin:12px 2px}
+details{border-top:1px solid var(--line);padding:15px 0}
+summary{cursor:pointer;font-weight:600;color:var(--ink);font-size:14px}
+details p{max-width:84ch;margin-top:10px}
+.c{color:#9a4726}.d{color:#4a6479}
+#summary.overview[data-width="4"]{grid-template-columns:repeat(4,minmax(0,1fr))}
+#chart.overview[data-width="4"] .row{grid-template-columns:minmax(155px,1.2fr) repeat(4,minmax(0,1fr))}
+#summary.overview{grid-template-columns:repeat(3,minmax(0,1fr))}
+#chart.overview .row{grid-template-columns:minmax(170px,1.35fr) repeat(3,minmax(0,1fr))}
+#chart.overview :is(.value,.heading span:not(.name)){text-align:right}
+#chart.overview .value{padding:6px 10px;border-radius:6px}
+#chart.overview .heading span:not(.name){padding-right:10px}
+#chart.overview .best{color:white}
+#chart.overview .best small{color:white}
+.best.a{background:var(--a)}.best.b{background:var(--b)}.best.c{background:#9a4726}.best.d{background:#4a6479}
+@media(max-width:960px){
+ #controls.with-mode:not(.overview){grid-template-columns:1fr auto 1fr}
+ #controls.with-mode:not(.overview) :is(#groupLabel,#metricLabel,#viewLabel){grid-column:1/-1}
+}
+@media(max-width:780px){
+ main{width:94%}header{padding:20px 3%}header section{gap:14px}header label{width:100%}
+ #controls{grid-template-columns:1fr auto 1fr;gap:10px;padding:16px 0}
+ #groupLabel{grid-column:1 / -1;grid-row:1}#metricLabel{grid-column:1/-1}
+ #summary{grid-template-columns:1fr 1fr}#summary article{padding:14px}
+ #summary article:last-child{grid-column:1 / -1;border-left:0;border-top:1px solid var(--line)}
+ #summary strong{font-size:25px}
+ .row{padding:12px;grid-template-columns:1fr 1.3fr 1fr;gap:8px}
+ .row .name{grid-column:1/-1;display:flex;align-items:baseline;gap:5px}
+ .heading .name{display:none}
+ .heading .a,.value.a{text-align:left}
+ .heading .b,.value.b{text-align:right}
+ .value{font-size:12px}.value small{font-size:11px}
+ .toolbar div{width:100%;justify-content:space-between}
+ .toolbar label{flex:1 1 140px;display:grid;gap:4px}#query{width:100%}
+ .scale{font-size:11px}.ratio{font-size:11px}
+}
+@media(max-width:780px){
+ #controls.overview{grid-template-columns:1fr 1fr}
+ #controls.overview #metricLabel{grid-column:auto}
+ #chart.overview .row{grid-template-columns:repeat(3,minmax(0,1fr))}
+ #summary.overview article{padding:12px}
+ #summary.overview article:last-child{grid-column:auto;border-top:0;border-left:1px solid var(--line)}
+ #summary.overview strong{font-size:clamp(17px,4.8vw,24px)}
+ #summary.overview :is(.tiny,small){font-size:11px;letter-spacing:0}
+ #chart.overview .value{padding:6px 4px;font-size:clamp(10px,2.7vw,13px)}
+ #chart.overview .value small{font-size:10px}
+ #chart.overview .heading span:not(.name){padding-right:4px;font-size:12px}
+}
+@media(max-width:410px){.row{gap:5px;padding:9px}.scale span:not(:nth-child(2)){display:none}.scale{justify-content:center}}
+@media(max-width:820px){
+ #summary.overview[data-width="4"],#chart.overview[data-width="4"] .row{grid-template-columns:repeat(2,minmax(0,1fr))}
+ #summary.overview[data-width="4"] article:nth-child(odd){border-left:0}
+ #summary.overview[data-width="4"] article:nth-child(n+3){border-top:1px solid var(--line)}
+ #chart.overview[data-width="4"] .row .name{grid-column:1/-1}
+ #chart.overview[data-width="4"] .heading{display:none}
+ #chart.overview[data-width="4"] .value{text-align:left;padding:7px}
+ #chart.overview[data-width="4"] .value:before{content:attr(data-engine);display:block;opacity:.88;font-size:11px}
+}
+@media print{header{color:var(--ink);background:none}header p,.brand,header label{color:var(--mute)}.row{break-inside:avoid}.bar{print-color-adjust:exact}}
+#summary.overview .tiny{letter-spacing:.045em}
+#summary.overview article{justify-content:flex-start}
+#summary.overview .gauge{margin-top:auto}
+#summary.overview strong{margin-bottom:8px}
+@media(max-width:780px){
+  #summary.overview .tiny{letter-spacing:0;min-height:3em}
+  #summary.overview strong{font-size:clamp(16px,4.5vw,23px)}
+  #summary.overview article{padding:9px 7px}
+  #chart.overview .row .name{flex-wrap:wrap}
+}
+</style>
+</head>
+<body>
+<header>
+<div class="brand"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>Bubali • Builds 220 and 819</div>
+<section>
+<div><h1>Zig inlining and V8</h1><p id="scope"></p></div>
+<label>Measurement set<select id="dataset"></select></label>
+</section>
+</header>
+<main>
+<div id="controls">
+<label id="groupLabel">Workload group<select id="group"></select></label>
+<label id="viewLabel">View<select id="view"><option value="all">Three engines</option><option value="pair">Head to head</option></select></label>
+<label class="a">First engine<select id="first"></select></label>
+<button id="swap" aria-label="Swap engines" title="Swap engines">⇄</button>
+<label class="b">Second engine<select id="second"></select></label>
+<label id="metricLabel">Measure<select id="metric"><option value="time">Elapsed time</option><option value="rss">Peak memory</option></select></label>
+</div>
+<section id="summary" aria-label="Geometric means of displayed ratios and counts of lower medians" aria-live="polite"></section>
+<div class="toolbar">
+<h2 id="title"></h2>
+<div>
+<label>Filter<input type="search" id="query" placeholder="Workload name"></label>
+<label>Order<select id="sort">
+<option value="name">Name</option>
+<option value="a">First engine lead</option>
+<option value="b">Second engine lead</option>
+<option value="near">Closest results</option>
+<option value="spread">Time variation</option>
+</select></label>
+</div>
+</div>
+<section id="chart" aria-label="Per-workload results"></section>
+<p id="foot"></p>
+<details>
+<summary>How to read this report</summary>
+<p>The overview highlights the lowest median in each row. Each other cell shows its median divided by the best value in that row. Switch to Head to head for a pairwise comparison, including paired trial counts.</p>
+<p>Shorter time or lower memory wins each comparison. The center line indicates equal values. Bars extend toward the winning engine and use a logarithmic scale. The axis rescales to the largest gap in the selection. The summary gives equal weight to each displayed workload in the geometric mean of ratios.</p>
+<p>Each warm sample measures a batch of function calls. Time per operation uses the within-process median, followed by the median across fresh processes. Library loads include process launch, one invocation and exit. Startup measures a process printing 42. Both use wall time. The spread shown as MAD is the median absolute deviation across processes divided by the median. Small leads can be within measurement noise.</p>
+<p>Where available, the fraction under each time counts how often that engine finished faster in matching trials. A tie counts for neither. The summary cards count lower medians, so a narrow lead can coexist with a split result across the trials.</p>
+<p>Memory uses the median of process peak resident sizes, including mapped code and data. A lower value means less resident memory during that test. Displayed ratios are computed from rounded TSV medians.</p>
+<p>The Zig and Rust group names identify the workload authors. Each engine runs the same functions. The microbenchmark filters can remove two sums (zig/sum and rust/sumSquares), or both sums and zig/calls. Exact arithmetic can replace those three loops. The seven-case filter also removes zig/allocation, zig/properties, zig/recursive and rust/recursion. Those cases can benefit from temporary array elimination, closed-form updates or reuse of recursive results. Combined results depend on the chosen mix of tests. The startup measurement has its own group.</p>
+</details>
+</main>
+<pre hidden data-run="Main · 33 trials" data-pairs="libraries/acorn	zig	v8	33	0	0	33
+libraries/acorn	zig	zig-previous	33	33	0	0
+libraries/acorn	v8	zig-previous	33	33	0	0
+libraries/babel	zig	v8	33	0	0	33
+libraries/babel	zig	zig-previous	33	32	0	1
+libraries/babel	v8	zig-previous	33	33	0	0
+libraries/handlebars	zig	v8	33	0	0	33
+libraries/handlebars	zig	zig-previous	33	33	0	0
+libraries/handlebars	v8	zig-previous	33	33	0	0
+libraries/lodash	zig	v8	33	0	0	33
+libraries/lodash	zig	zig-previous	33	33	0	0
+libraries/lodash	v8	zig-previous	33	33	0	0
+libraries/marked	zig	v8	33	0	0	33
+libraries/marked	zig	zig-previous	33	30	0	3
+libraries/marked	v8	zig-previous	33	33	0	0
+libraries/mustache	zig	v8	33	0	0	33
+libraries/mustache	zig	zig-previous	33	33	0	0
+libraries/mustache	v8	zig-previous	33	33	0	0
+libraries/pako	zig	v8	33	0	0	33
+libraries/pako	zig	zig-previous	33	33	0	0
+libraries/pako	v8	zig-previous	33	33	0	0
+libraries/prettier	zig	v8	33	0	0	33
+libraries/prettier	zig	zig-previous	33	32	0	1
+libraries/prettier	v8	zig-previous	33	33	0	0
+libraries/react	zig	v8	33	0	0	33
+libraries/react	zig	zig-previous	33	33	0	0
+libraries/react	v8	zig-previous	33	33	0	0
+libraries/typescript	zig	v8	33	0	0	33
+libraries/typescript	zig	zig-previous	33	31	0	2
+libraries/typescript	v8	zig-previous	33	33	0	0
+load/acorn	zig	v8	33	0	0	33
+load/acorn	zig	zig-previous	33	31	0	2
+load/acorn	v8	zig-previous	33	33	0	0
+load/babel	zig	v8	33	0	0	33
+load/babel	zig	zig-previous	33	29	0	4
+load/babel	v8	zig-previous	33	33	0	0
+load/handlebars	zig	v8	33	1	0	32
+load/handlebars	zig	zig-previous	33	33	0	0
+load/handlebars	v8	zig-previous	33	33	0	0
+load/lodash	zig	v8	33	21	0	12
+load/lodash	zig	zig-previous	33	33	0	0
+load/lodash	v8	zig-previous	33	28	0	5
+load/marked	zig	v8	33	33	0	0
+load/marked	zig	zig-previous	33	29	0	4
+load/marked	v8	zig-previous	33	1	0	32
+load/mustache	zig	v8	33	33	0	0
+load/mustache	zig	zig-previous	33	27	0	6
+load/mustache	v8	zig-previous	33	0	0	33
+load/pako	zig	v8	33	33	0	0
+load/pako	zig	zig-previous	33	33	0	0
+load/pako	v8	zig-previous	33	33	0	0
+load/prettier	zig	v8	33	0	0	33
+load/prettier	zig	zig-previous	33	33	0	0
+load/prettier	v8	zig-previous	33	33	0	0
+load/react	zig	v8	33	31	0	2
+load/react	zig	zig-previous	33	32	0	1
+load/react	v8	zig-previous	33	31	0	2
+load/typescript	zig	v8	33	0	0	33
+load/typescript	zig	zig-previous	33	33	0	0
+load/typescript	v8	zig-previous	33	33	0	0
+octane/deltablue	zig	v8	33	0	0	33
+octane/deltablue	zig	zig-previous	33	33	0	0
+octane/deltablue	v8	zig-previous	33	33	0	0
+octane/navier-stokes	zig	v8	33	0	0	33
+octane/navier-stokes	zig	zig-previous	33	32	0	1
+octane/navier-stokes	v8	zig-previous	33	33	0	0
+octane/raytrace	zig	v8	33	0	0	33
+octane/raytrace	zig	zig-previous	33	33	0	0
+octane/raytrace	v8	zig-previous	33	33	0	0
+octane/richards	zig	v8	33	0	0	33
+octane/richards	zig	zig-previous	33	33	0	0
+octane/richards	v8	zig-previous	33	33	0	0
+octane/splay	zig	v8	33	0	0	33
+octane/splay	zig	zig-previous	33	33	0	0
+octane/splay	v8	zig-previous	33	33	0	0
+rust/bigint	zig	v8	33	33	0	0
+rust/bigint	zig	zig-previous	33	26	0	7
+rust/bigint	v8	zig-previous	33	0	0	33
+rust/bitwise	zig	v8	33	6	0	27
+rust/bitwise	zig	zig-previous	33	20	0	13
+rust/bitwise	v8	zig-previous	33	26	0	7
+rust/branches	zig	v8	33	1	0	32
+rust/branches	zig	zig-previous	33	18	0	15
+rust/branches	v8	zig-previous	33	31	0	2
+rust/callbacks	zig	v8	33	33	0	0
+rust/callbacks	zig	zig-previous	33	21	0	12
+rust/callbacks	v8	zig-previous	33	0	0	33
+rust/denseArray	zig	v8	33	33	0	0
+rust/denseArray	zig	zig-previous	33	33	0	0
+rust/denseArray	v8	zig-previous	33	3	0	30
+rust/json	zig	v8	33	33	0	0
+rust/json	zig	zig-previous	33	12	0	21
+rust/json	v8	zig-previous	33	0	0	33
+rust/maps	zig	v8	33	33	0	0
+rust/maps	zig	zig-previous	33	26	0	7
+rust/maps	v8	zig-previous	33	0	0	33
+rust/objects	zig	v8	33	33	0	0
+rust/objects	zig	zig-previous	33	22	0	11
+rust/objects	v8	zig-previous	33	0	0	33
+rust/recursion	zig	v8	33	33	0	0
+rust/recursion	zig	zig-previous	33	33	0	0
+rust/recursion	v8	zig-previous	33	0	0	33
+rust/regexp	zig	v8	33	33	0	0
+rust/regexp	zig	zig-previous	33	15	0	18
+rust/regexp	v8	zig-previous	33	0	0	33
+rust/strings	zig	v8	33	0	0	33
+rust/strings	zig	zig-previous	33	15	0	18
+rust/strings	v8	zig-previous	33	33	0	0
+rust/sumSquares	zig	v8	33	33	0	0
+rust/sumSquares	zig	zig-previous	33	33	0	0
+rust/sumSquares	v8	zig-previous	33	0	0	33
+rust/typedArray	zig	v8	33	33	0	0
+rust/typedArray	zig	zig-previous	33	29	0	4
+rust/typedArray	v8	zig-previous	33	0	0	33
+startup/print	zig	v8	603	603	0	0
+startup/print	zig	zig-previous	603	324	0	279
+startup/print	v8	zig-previous	603	0	0	603
+wasm/integer	zig	v8	33	1	0	32
+wasm/integer	zig	zig-previous	33	18	0	15
+wasm/integer	v8	zig-previous	33	31	0	2
+wasm/interop	zig	v8	33	33	0	0
+wasm/interop	zig	zig-previous	33	26	0	7
+wasm/interop	v8	zig-previous	33	0	0	33
+wasm/oscillator	zig	v8	33	6	0	27
+wasm/oscillator	zig	zig-previous	33	17	0	16
+wasm/oscillator	v8	zig-previous	33	25	0	8
+wasm/recursion	zig	v8	33	0	0	33
+wasm/recursion	zig	zig-previous	33	18	0	15
+wasm/recursion	v8	zig-previous	33	33	0	0
+wasm/simd	zig	v8	33	33	0	0
+wasm/simd	zig	zig-previous	33	17	0	16
+wasm/simd	v8	zig-previous	33	0	0	33
+wasm/stencil	zig	v8	33	0	0	33
+wasm/stencil	zig	zig-previous	33	13	0	20
+wasm/stencil	v8	zig-previous	33	33	0	0
+zig/allocation	zig	v8	33	33	0	0
+zig/allocation	zig	zig-previous	33	33	0	0
+zig/allocation	v8	zig-previous	33	0	0	33
+zig/bitwise	zig	v8	33	33	0	0
+zig/bitwise	zig	zig-previous	33	21	0	12
+zig/bitwise	v8	zig-previous	33	0	0	33
+zig/branch	zig	v8	33	33	0	0
+zig/branch	zig	zig-previous	33	22	0	11
+zig/branch	v8	zig-previous	33	0	0	33
+zig/calls	zig	v8	33	33	0	0
+zig/calls	zig	zig-previous	33	33	0	0
+zig/calls	v8	zig-previous	33	0	0	33
+zig/dense-read	zig	v8	33	30	0	3
+zig/dense-read	zig	zig-previous	33	27	0	6
+zig/dense-read	v8	zig-previous	33	3	0	30
+zig/f64-dot	zig	v8	33	6	0	27
+zig/f64-dot	zig	zig-previous	33	25	0	8
+zig/f64-dot	v8	zig-previous	33	30	0	3
+zig/i32-write	zig	v8	33	33	0	0
+zig/i32-write	zig	zig-previous	33	31	0	2
+zig/i32-write	v8	zig-previous	33	4	0	29
+zig/json	zig	v8	33	33	0	0
+zig/json	zig	zig-previous	33	25	0	8
+zig/json	v8	zig-previous	33	0	0	33
+zig/map	zig	v8	33	33	0	0
+zig/map	zig	zig-previous	33	26	0	7
+zig/map	v8	zig-previous	33	0	0	33
+zig/map-mixed	zig	v8	33	32	0	1
+zig/map-mixed	zig	zig-previous	33	29	0	4
+zig/map-mixed	v8	zig-previous	33	3	0	30
+zig/properties	zig	v8	33	33	0	0
+zig/properties	zig	zig-previous	33	33	0	0
+zig/properties	v8	zig-previous	33	0	0	33
+zig/recursive	zig	v8	33	33	0	0
+zig/recursive	zig	zig-previous	33	33	0	0
+zig/recursive	v8	zig-previous	33	0	0	33
+zig/regexp	zig	v8	33	33	0	0
+zig/regexp	zig	zig-previous	33	24	0	9
+zig/regexp	v8	zig-previous	33	0	0	33
+zig/string	zig	v8	33	33	0	0
+zig/string	zig	zig-previous	33	33	0	0
+zig/string	v8	zig-previous	33	0	0	33
+zig/sum	zig	v8	33	33	0	0
+zig/sum	zig	zig-previous	33	33	0	0
+zig/sum	v8	zig-previous	33	0	0	33
+">libraries/acorn	zig	33	60579262.000000030	4.69	42432	1258169
+libraries/acorn	v8	33	4252375.000000001	4.31	122588	1080695
+libraries/acorn	zig-previous	33	68249263.000000149	3.62	40228	1148197
+libraries/babel	zig	33	83057246.999999955	2.90	169152	2023861
+libraries/babel	v8	33	8394666.666666675	5.73	180400	1902734
+libraries/babel	zig-previous	33	87087352.000000015	1.88	170692	2108150
+libraries/handlebars	zig	33	855136.788135594	4.52	16424	1041768
+libraries/handlebars	v8	33	145888.081395349	3.68	49620	1027042
+libraries/handlebars	zig-previous	33	1106702.097826086	4.00	15596	1048084
+libraries/lodash	zig	33	1722078.232142857	6.58	17220	1059779
+libraries/lodash	v8	33	362518.656716418	3.13	44496	980536
+libraries/lodash	zig-previous	33	2302074.000000000	7.76	16852	1068757
+libraries/marked	zig	33	4879593.399999999	5.89	18700	1023392
+libraries/marked	v8	33	674111.111111111	3.26	67728	1005566
+libraries/marked	zig-previous	33	5398554.000000003	5.35	18032	1027557
+libraries/mustache	zig	33	1329791.094594595	2.39	9620	1035759
+libraries/mustache	v8	33	164184.294871795	2.84	38960	1044934
+libraries/mustache	zig-previous	33	1534215.306451613	3.95	9112	1038128
+libraries/pako	zig	33	3593697.249999999	3.74	29796	1004162
+libraries/pako	v8	33	909684.210526316	3.25	86952	1032957
+libraries/pako	zig-previous	33	4615561.909090907	3.18	27536	1070565
+libraries/prettier	zig	33	67446357.999999970	5.41	101140	1556059
+libraries/prettier	v8	33	6397277.777777775	6.93	122848	1101224
+libraries/prettier	zig-previous	33	78724344.999999970	8.11	113552	1720910
+libraries/react	zig	33	2225729.282608696	5.29	14516	1060730
+libraries/react	v8	33	144726.086956522	2.99	66292	1023976
+libraries/react	zig-previous	33	3388162.133333333	5.08	16892	993503
+libraries/typescript	zig	33	57365259.000000037	3.97	156120	1693262
+libraries/typescript	v8	33	7041499.999999993	6.34	176676	1180294
+libraries/typescript	zig-previous	33	65660234.999999940	5.06	227056	1856227
+load/acorn	zig	33	149355248.000000000	5.29	25644	148962
+load/acorn	v8	33	84900133.000000000	6.58	42832	81747
+load/acorn	zig-previous	33	160909672.000000000	4.79	23832	160446
+load/babel	zig	33	516140657.000000000	4.68	169024	515716
+load/babel	v8	33	223506585.000000000	5.86	54136	220957
+load/babel	zig-previous	33	543829091.000000000	4.02	170648	543382
+load/handlebars	zig	33	27355460.000000000	4.46	16240	26791
+load/handlebars	v8	33	22307252.000000000	4.38	30536	19456
+load/handlebars	zig-previous	33	29928166.000000000	3.95	15400	28731
+load/lodash	zig	33	27640005.000000000	5.65	16964	26871
+load/lodash	v8	33	28783027.000000000	3.07	35664	25745
+load/lodash	zig-previous	33	31016013.000000000	5.32	16468	29868
+load/marked	zig	33	29999483.000000000	7.84	18512	29385
+load/marked	v8	33	37923187.000000000	5.70	37100	34715
+load/marked	zig-previous	33	31724001.000000000	6.40	17972	31028
+load/mustache	zig	33	9197150.000000000	5.06	9492	8700
+load/mustache	v8	33	16987551.000000000	3.63	30160	13762
+load/mustache	zig-previous	33	9623281.000000000	5.46	8984	9174
+load/pako	zig	33	36803559.000000000	4.46	12092	36244
+load/pako	v8	33	48521566.000000000	5.55	32712	44980
+load/pako	zig-previous	33	81771051.000000000	4.46	11660	81383
+load/prettier	zig	33	292961940.000000000	5.26	101076	292456
+load/prettier	v8	33	146696541.000000000	6.70	47540	142736
+load/prettier	zig-previous	33	317188535.000000000	5.03	113488	316412
+load/react	zig	33	18223294.000000000	7.77	14208	17504
+load/react	v8	33	20895919.000000000	5.08	31900	17828
+load/react	zig-previous	33	23205141.000000000	4.90	16748	22174
+load/typescript	zig	33	538247839.000000000	3.07	156120	537744
+load/typescript	v8	33	244321037.000000000	5.77	67452	240722
+load/typescript	zig-previous	33	620980730.000000000	2.97	227056	618925
+octane/deltablue	zig	33	319401.569023569	5.33	11076	1035836
+octane/deltablue	v8	33	42890.043290043	3.52	48912	1022173
+octane/deltablue	zig-previous	33	1004789.029999999	4.57	8596	982552
+octane/navier-stokes	zig	33	3788978.000000004	2.07	9300	277373
+octane/navier-stokes	v8	33	2262750.000000000	1.41	35576	201134
+octane/navier-stokes	zig-previous	33	3981045.375000001	2.41	8560	427561
+octane/raytrace	zig	33	2542055.549999998	3.60	17000	1042180
+octane/raytrace	v8	33	381935.114503817	3.23	41240	1032837
+octane/raytrace	zig-previous	33	11328622.222222216	2.71	15712	1030704
+octane/richards	zig	33	61300.283363803	2.13	7896	1050935
+octane/richards	v8	33	44201.318681319	3.55	32480	1040700
+octane/richards	zig-previous	33	635123.018987342	4.10	7024	1050007
+octane/splay	zig	33	1304869.687500000	5.97	147672	485797
+octane/splay	v8	33	285000.000000000	9.76	165796	298414
+octane/splay	zig-previous	33	1496968.562500001	7.57	146800	537161
+rust/bigint	zig	33	996.317119155	2.93	6360	1040569
+rust/bigint	v8	33	2452.528201069	3.41	30108	1006175
+rust/bigint	zig-previous	33	1003.491207737	2.18	6000	1040233
+rust/bitwise	zig	33	5033.596882641	1.94	5976	1025932
+rust/bitwise	v8	33	5000.250100040	1.93	28872	1028567
+rust/bitwise	zig-previous	33	5039.543528583	2.37	5488	1026166
+rust/branches	zig	33	14935.873954600	4.90	5976	974863
+rust/branches	v8	33	10763.279932546	4.69	27960	1057073
+rust/branches	zig-previous	33	14880.600757576	2.10	5488	975225
+rust/callbacks	zig	33	1259.962156422	2.70	10072	1045216
+rust/callbacks	v8	33	2706.441451227	2.28	30968	988960
+rust/callbacks	zig-previous	33	1286.501405219	3.62	9584	968103
+rust/denseArray	zig	33	1591.199203377	2.39	23000	967891
+rust/denseArray	v8	33	1702.168453916	3.46	32732	979227
+rust/denseArray	zig-previous	33	1661.262637472	1.97	22512	971440
+rust/json	zig	33	9222.033134773	3.77	6744	1046014
+rust/json	v8	33	14392.405063291	3.83	32580	978567
+rust/json	zig-previous	33	9038.663585786	4.11	6256	1045150
+rust/maps	zig	33	864.439236365	11.16	17112	1042237
+rust/maps	v8	33	3918.003702561	2.08	30680	1018490
+rust/maps	zig-previous	33	924.495633409	9.51	16624	1045305
+rust/objects	zig	33	724.547083478	1.87	6616	1030783
+rust/objects	v8	33	1202.109216989	3.68	29856	1002530
+rust/objects	zig-previous	33	725.319034990	2.54	6128	1017597
+rust/recursion	zig	33	102.726697079	4.23	6104	1033289
+rust/recursion	v8	33	3771.035108959	1.78	27400	1020749
+rust/recursion	zig-previous	33	130.464688555	2.44	5616	1042350
+rust/regexp	zig	33	2614.683059107	1.83	7128	1002992
+rust/regexp	v8	33	7383.402736466	2.58	30456	1040891
+rust/regexp	zig-previous	33	2607.726635272	2.25	6512	1001584
+rust/strings	zig	33	3460.738002774	2.30	10456	1014106
+rust/strings	v8	33	1693.187901499	2.30	33112	981135
+rust/strings	zig-previous	33	3442.843562874	1.67	10096	1013572
+rust/sumSquares	zig	33	36.469881263	3.20	5976	989994
+rust/sumSquares	v8	33	12442.088293651	1.97	29376	970068
+rust/sumSquares	zig-previous	33	65.389802934	2.76	5488	1023489
+rust/typedArray	zig	33	810.224849407	6.36	15320	1038867
+rust/typedArray	v8	33	3535.493383199	2.32	72244	1014310
+rust/typedArray	zig-previous	33	848.218065389	7.11	14832	1041945
+startup/print	zig	603	1463067.000000000	8.01	4312	1177
+startup/print	v8	603	9063711.000000000	2.76	17000	5856
+startup/print	zig-previous	603	1464147.000000000	8.58	4080	1179
+wasm/integer	zig	33	23506.526836158	2.28	6360	958501
+wasm/integer	v8	33	22906.623735051	2.22	31604	967792
+wasm/integer	zig-previous	33	23555.521996216	1.98	6000	958998
+wasm/interop	zig	33	235.764395028	2.69	6232	1039032
+wasm/interop	v8	33	2356.351376839	2.05	30776	1053607
+wasm/interop	zig-previous	33	238.900924395	3.10	6000	1038823
+wasm/oscillator	zig	33	105640.697257384	1.54	6360	1034962
+wasm/oscillator	v8	33	105510.548523207	1.43	30180	1043292
+wasm/oscillator	zig-previous	33	105581.225635593	1.68	6000	1034556
+wasm/recursion	zig	33	9674.865094704	1.44	6360	1025651
+wasm/recursion	v8	33	4975.435897436	2.14	29920	1003128
+wasm/recursion	zig-previous	33	9569.284912959	1.40	6000	1025983
+wasm/simd	zig	33	5900.114709371	2.54	6360	1014713
+wasm/simd	v8	33	6488.361266294	1.84	32292	1023942
+wasm/simd	zig-previous	33	5896.175235294	2.67	6000	1014285
+wasm/stencil	zig	33	33461.781506849	2.58	6616	988584
+wasm/stencil	v8	33	24279.572564612	1.41	29984	972351
+wasm/stencil	zig-previous	33	33543.584333333	2.99	6256	988155
+zig/allocation	zig	33	97.586283885	2.00	6872	962100
+zig/allocation	v8	33	2428.842732824	5.66	46336	1048148
+zig/allocation	zig-previous	33	150.114634043	2.64	6632	994076
+zig/bitwise	zig	33	19998.692554043	1.67	6872	1026575
+zig/bitwise	v8	33	126027.777777778	1.53	29760	1031362
+zig/bitwise	zig-previous	33	20040.410020040	1.29	6508	1026741
+zig/branch	zig	33	29204.588629738	1.70	6872	1037988
+zig/branch	v8	33	40572.807723250	1.43	28704	969057
+zig/branch	zig-previous	33	29327.703051643	1.58	6508	1038244
+zig/calls	zig	33	99.399371132	3.43	6872	963194
+zig/calls	v8	33	26035.529045643	2.18	30064	1046638
+zig/calls	zig-previous	33	137.255282291	3.07	6508	986314
+zig/dense-read	zig	33	10090.134262063	1.84	6872	997747
+zig/dense-read	v8	33	12072.692028108	1.88	29700	975498
+zig/dense-read	zig-previous	33	10110.836708358	1.89	6512	998396
+zig/f64-dot	zig	33	10154.622549020	1.76	6872	998821
+zig/f64-dot	v8	33	10048.940464178	1.92	30612	1009548
+zig/f64-dot	zig-previous	33	10272.933559951	1.85	6508	999506
+zig/i32-write	zig	33	6051.361004101	2.40	6872	959826
+zig/i32-write	v8	33	6197.977780552	2.14	29380	969189
+zig/i32-write	zig-previous	33	6170.535076847	2.51	6508	961070
+zig/json	zig	33	19591.813021040	3.52	6880	1026159
+zig/json	v8	33	30994.727047146	2.62	30332	1047388
+zig/json	zig-previous	33	20412.202279202	5.25	6492	1028864
+zig/map	zig	33	2287.742975852	8.52	21136	1030783
+zig/map	v8	33	15359.919777846	1.70	33568	1024564
+zig/map	zig-previous	33	2412.588610542	7.27	21016	1027992
+zig/map-mixed	zig	33	19648.462753510	2.76	19872	1018358
+zig/map-mixed	v8	33	23950.683593750	3.12	32756	1043245
+zig/map-mixed	zig-previous	33	20138.300121507	2.94	19484	1017675
+zig/properties	zig	33	86.263841772	2.05	6872	957168
+zig/properties	v8	33	27552.791597568	2.51	28532	1050173
+zig/properties	zig-previous	33	132.201898303	2.74	6508	969579
+zig/recursive	zig	33	131.207841540	2.70	6872	983119
+zig/recursive	v8	33	20710.253217103	2.55	28380	1038029
+zig/recursive	zig-previous	33	677.698244511	2.83	6508	963619
+zig/regexp	zig	33	12275.805596830	2.22	7436	1017074
+zig/regexp	v8	33	21717.871051493	1.61	30788	1039090
+zig/regexp	zig-previous	33	12521.970580871	2.06	7064	1017691
+zig/string	zig	33	107.148277655	2.32	6872	967447
+zig/string	v8	33	2583.346303502	2.66	31172	1027720
+zig/string	zig-previous	33	155.602915016	3.11	6508	971910
+zig/sum	zig	33	37.943382059	2.75	6872	1026548
+zig/sum	v8	33	81729.064039409	2.18	29664	1010939
+zig/sum	zig-previous	33	116.805360254	2.45	6508	969582</pre>
+<pre hidden data-run="JIT · 33 trials" data-pairs="guarded/array-copy	zig	v8	33	0	0	33
+guarded/array-copy	zig	zig-previous	33	33	0	0
+guarded/array-copy	v8	zig-previous	33	33	0	0
+guarded/array-moves	zig	v8	33	0	0	33
+guarded/array-moves	zig	zig-previous	33	33	0	0
+guarded/array-moves	v8	zig-previous	33	33	0	0
+guarded/array-wrapper	zig	v8	33	0	0	33
+guarded/array-wrapper	zig	zig-previous	33	33	0	0
+guarded/array-wrapper	v8	zig-previous	33	33	0	0
+guarded/column-read	zig	v8	33	24	0	9
+guarded/column-read	zig	zig-previous	33	33	0	0
+guarded/column-read	v8	zig-previous	33	33	0	0
+guarded/construct	zig	v8	33	0	0	33
+guarded/construct	zig	zig-previous	33	33	0	0
+guarded/construct	v8	zig-previous	33	33	0	0
+guarded/dictionary	zig	v8	33	33	0	0
+guarded/dictionary	zig	zig-previous	33	33	0	0
+guarded/dictionary	v8	zig-previous	33	33	0	0
+guarded/field-read	zig	v8	33	0	0	33
+guarded/field-read	zig	zig-previous	33	33	0	0
+guarded/field-read	v8	zig-previous	33	33	0	0
+guarded/field-write	zig	v8	33	0	0	33
+guarded/field-write	zig	zig-previous	33	33	0	0
+guarded/field-write	v8	zig-previous	33	33	0	0
+guarded/gaps	zig	v8	33	0	0	33
+guarded/gaps	zig	zig-previous	33	33	0	0
+guarded/gaps	v8	zig-previous	33	33	0	0
+guarded/integer-join	zig	v8	33	0	0	33
+guarded/integer-join	zig	zig-previous	33	33	0	0
+guarded/integer-join	v8	zig-previous	33	33	0	0
+guarded/iterators	zig	v8	33	0	0	33
+guarded/iterators	zig	zig-previous	33	33	0	0
+guarded/iterators	v8	zig-previous	33	33	0	0
+guarded/keyed	zig	v8	33	33	0	0
+guarded/keyed	zig	zig-previous	33	33	0	0
+guarded/keyed	v8	zig-previous	33	32	0	1
+guarded/lexical	zig	v8	33	0	0	33
+guarded/lexical	zig	zig-previous	33	33	0	0
+guarded/lexical	v8	zig-previous	33	33	0	0
+guarded/literal-keys	zig	v8	33	33	0	0
+guarded/literal-keys	zig	zig-previous	33	33	0	0
+guarded/literal-keys	v8	zig-previous	33	33	0	0
+guarded/math-call	zig	v8	33	33	0	0
+guarded/math-call	zig	zig-previous	33	33	0	0
+guarded/math-call	v8	zig-previous	33	33	0	0
+guarded/math-forward	zig	v8	33	0	0	33
+guarded/math-forward	zig	zig-previous	33	33	0	0
+guarded/math-forward	v8	zig-previous	33	33	0	0
+guarded/math-map	zig	v8	33	33	0	0
+guarded/math-map	zig	zig-previous	33	33	0	0
+guarded/math-map	v8	zig-previous	33	0	0	33
+guarded/math-reduce	zig	v8	33	33	0	0
+guarded/math-reduce	zig	zig-previous	33	33	0	0
+guarded/math-reduce	v8	zig-previous	33	0	0	33
+guarded/predicates	zig	v8	33	0	0	33
+guarded/predicates	zig	zig-previous	33	33	0	0
+guarded/predicates	v8	zig-previous	33	33	0	0
+guarded/record-assign	zig	v8	33	33	0	0
+guarded/record-assign	zig	zig-previous	33	33	0	0
+guarded/record-assign	v8	zig-previous	33	33	0	0
+guarded/record-attrs	zig	v8	33	0	0	33
+guarded/record-attrs	zig	zig-previous	33	33	0	0
+guarded/record-attrs	v8	zig-previous	33	33	0	0
+guarded/record-freeze	zig	v8	33	0	0	33
+guarded/record-freeze	zig	zig-previous	33	33	0	0
+guarded/record-freeze	v8	zig-previous	33	33	0	0
+guarded/record-spread	zig	v8	33	0	0	33
+guarded/record-spread	zig	zig-previous	33	33	0	0
+guarded/record-spread	v8	zig-previous	33	33	0	0
+guarded/ref-write	zig	v8	33	0	0	33
+guarded/ref-write	zig	zig-previous	33	33	0	0
+guarded/ref-write	v8	zig-previous	33	33	0	0
+guarded/sum-array	zig	v8	33	0	0	33
+guarded/sum-array	zig	zig-previous	33	33	0	0
+guarded/sum-array	v8	zig-previous	33	33	0	0
+guarded/sum-floats	zig	v8	33	33	0	0
+guarded/sum-floats	zig	zig-previous	33	33	0	0
+guarded/sum-floats	v8	zig-previous	33	32	0	1
+guarded/sum-integers	zig	v8	33	33	0	0
+guarded/sum-integers	zig	zig-previous	33	33	0	0
+guarded/sum-integers	v8	zig-previous	33	0	0	33
+guarded/sum-set	zig	v8	33	33	0	0
+guarded/sum-set	zig	zig-previous	33	33	0	0
+guarded/sum-set	v8	zig-previous	33	0	0	33
+guarded/text-fold	zig	v8	33	33	0	0
+guarded/text-fold	zig	zig-previous	33	13	0	20
+guarded/text-fold	v8	zig-previous	33	0	0	33
+guarded/typed-fields	zig	v8	33	0	0	33
+guarded/typed-fields	zig	zig-previous	33	18	0	15
+guarded/typed-fields	v8	zig-previous	33	33	0	0
+guarded/typed-getters	zig	v8	33	0	0	33
+guarded/typed-getters	zig	zig-previous	33	33	0	0
+guarded/typed-getters	v8	zig-previous	33	33	0	0
+guarded/typed-transfer	zig	v8	33	0	0	33
+guarded/typed-transfer	zig	zig-previous	33	33	0	0
+guarded/typed-transfer	v8	zig-previous	33	33	0	0
+guarded/view-copy	zig	v8	33	0	0	33
+guarded/view-copy	zig	zig-previous	33	33	0	0
+guarded/view-copy	v8	zig-previous	33	33	0	0
+guarded/word-fold	zig	v8	33	0	0	33
+guarded/word-fold	zig	zig-previous	33	15	0	18
+guarded/word-fold	v8	zig-previous	33	33	0	0
+guarded/word-offsets	zig	v8	33	0	0	33
+guarded/word-offsets	zig	zig-previous	33	12	0	21
+guarded/word-offsets	v8	zig-previous	33	33	0	0
+">guarded/array-copy	zig	33	5632.336881074	3.92	7592	957464
+guarded/array-copy	v8	33	4919.571713147	2.09	30724	1054049
+guarded/array-copy	zig-previous	33	7909.798748195	3.58	7212	979289
+guarded/array-moves	zig	33	10594.888319672	3.78	7336	1004156
+guarded/array-moves	v8	33	5246.840775063	3.03	30972	965836
+guarded/array-moves	zig-previous	33	16044.339350181	3.48	6956	1024128
+guarded/array-wrapper	zig	33	5192.805243059	3.02	6696	1043334
+guarded/array-wrapper	v8	33	1437.300422888	2.50	30500	1018401
+guarded/array-wrapper	zig-previous	33	23366.072858473	3.03	6316	1031962
+guarded/column-read	zig	33	3143.007227332	1.94	6696	1033077
+guarded/column-read	v8	33	3163.463350292	2.35	30172	1043168
+guarded/column-read	zig-previous	33	6564.618021293	2.31	6316	966581
+guarded/construct	zig	33	4997.459490169	5.27	7464	1049580
+guarded/construct	v8	33	781.590599455	3.37	33060	972868
+guarded/construct	zig-previous	33	7735.290290520	3.53	7084	979508
+guarded/dictionary	zig	33	1496.412979177	1.98	6696	1015652
+guarded/dictionary	v8	33	4263.611537805	3.49	29576	1050931
+guarded/dictionary	zig-previous	33	6991.380122665	1.62	6316	970121
+guarded/field-read	zig	33	1166.216737446	1.36	6696	993459
+guarded/field-read	v8	33	549.706687524	3.45	30600	1052914
+guarded/field-read	zig-previous	33	5578.221373188	2.11	6316	957770
+guarded/field-write	zig	33	1245.857101962	2.25	6696	997490
+guarded/field-write	v8	33	487.787517429	2.23	30356	1049986
+guarded/field-write	zig-previous	33	6373.508979795	3.04	6316	966075
+guarded/gaps	zig	33	4187.302736173	2.81	28840	1040894
+guarded/gaps	v8	33	679.089148808	23.50	37964	1053881
+guarded/gaps	zig-previous	33	6268.114834956	2.05	28460	965010
+guarded/integer-join	zig	33	5946.851762062	2.96	6696	961793
+guarded/integer-join	v8	33	3163.519043122	3.57	31152	1042719
+guarded/integer-join	zig-previous	33	11050.711133289	2.63	6316	1009390
+guarded/iterators	zig	33	8814.610832587	3.58	7720	987356
+guarded/iterators	v8	33	965.111947614	2.64	31140	988716
+guarded/iterators	zig-previous	33	10555.992092327	3.58	7340	1004011
+guarded/keyed	zig	33	1532.048021213	2.83	6700	1018108
+guarded/keyed	v8	33	4277.597541194	4.17	29584	1050395
+guarded/keyed	zig-previous	33	7108.562429775	3.34	6316	970797
+guarded/lexical	zig	33	721.888338201	2.25	6696	959613
+guarded/lexical	v8	33	328.435972630	2.95	30464	1035880
+guarded/lexical	zig-previous	33	4038.296603988	2.50	6316	1041923
+guarded/literal-keys	zig	33	1519.745540892	1.69	6696	1017020
+guarded/literal-keys	v8	33	5320.559158074	1.83	29340	962547
+guarded/literal-keys	zig-previous	33	7009.323333333	2.10	6316	970406
+guarded/math-call	zig	33	1031.254660763	1.98	6696	982331
+guarded/math-call	v8	33	2565.931833189	2.86	30364	1036080
+guarded/math-call	zig-previous	33	21738.914476615	2.19	6316	1030009
+guarded/math-forward	zig	33	998.305590384	2.67	6828	982013
+guarded/math-forward	v8	33	111.132810333	2.93	30460	980694
+guarded/math-forward	zig-previous	33	25102.510250000	3.22	6444	1033041
+guarded/math-map	zig	33	3351.041752202	4.37	9384	1038191
+guarded/math-map	v8	33	8552.052052052	4.98	30724	994479
+guarded/math-map	zig-previous	33	6320.491331349	3.31	9004	963973
+guarded/math-reduce	zig	33	3857.635025184	2.40	6696	1040993
+guarded/math-reduce	v8	33	10674.273412271	3.41	30212	1010948
+guarded/math-reduce	zig-previous	33	8646.446892352	1.68	6316	985661
+guarded/predicates	zig	33	3309.719299987	2.43	6696	1035334
+guarded/predicates	v8	33	1020.237949221	2.98	27996	990515
+guarded/predicates	zig-previous	33	14030.074628995	2.82	6444	1021193
+guarded/record-assign	zig	33	4072.477025971	3.72	7464	1043276
+guarded/record-assign	v8	33	6186.977150705	3.17	30212	970100
+guarded/record-assign	zig-previous	33	17692.233664773	4.55	7212	1025931
+guarded/record-attrs	zig	33	5781.684535718	3.90	7464	959755
+guarded/record-attrs	v8	33	941.045857404	2.48	30428	984005
+guarded/record-attrs	zig-previous	33	8387.115785873	3.42	7212	985615
+guarded/record-freeze	zig	33	9177.377929507	3.45	9768	990721
+guarded/record-freeze	v8	33	2278.871450603	2.22	30216	1032649
+guarded/record-freeze	zig-previous	33	21089.020711297	3.96	9516	1031304
+guarded/record-spread	zig	33	3944.834696687	4.99	7464	1041292
+guarded/record-spread	v8	33	955.949162724	4.52	30352	983438
+guarded/record-spread	zig-previous	33	5753.524732543	4.78	7212	960667
+guarded/ref-write	zig	33	977.537005500	3.10	6696	977949
+guarded/ref-write	v8	33	808.496273564	2.49	30080	1104587
+guarded/ref-write	zig-previous	33	5002.035825389	3.69	6316	1048409
+guarded/sum-array	zig	33	649.319710389	2.12	6696	1051924
+guarded/sum-array	v8	33	554.992039014	2.02	27816	1052073
+guarded/sum-array	zig-previous	33	761.563014219	3.04	7340	961933
+guarded/sum-floats	zig	33	605.974138368	2.44	6700	1049478
+guarded/sum-floats	v8	33	765.003521235	2.26	27760	967727
+guarded/sum-floats	zig-previous	33	833.140916220	2.71	7340	968350
+guarded/sum-integers	zig	33	145.193481591	3.05	6700	992039
+guarded/sum-integers	v8	33	2951.049157138	3.21	30032	1037414
+guarded/sum-integers	zig-previous	33	338.998240318	2.94	7340	1031494
+guarded/sum-set	zig	33	639.619912484	3.16	6696	959502
+guarded/sum-set	v8	33	1032.568155124	4.14	29972	987215
+guarded/sum-set	zig-previous	33	809.500892053	4.37	7340	965430
+guarded/text-fold	zig	33	1142.475463801	1.81	6696	989302
+guarded/text-fold	v8	33	1622.993787212	2.57	30780	1006671
+guarded/text-fold	zig-previous	33	1141.210908218	1.41	6316	990063
+guarded/typed-fields	zig	33	982.495320435	2.29	6696	979024
+guarded/typed-fields	v8	33	444.283686148	2.86	30480	1027933
+guarded/typed-fields	zig-previous	33	984.109637117	2.85	6316	979042
+guarded/typed-getters	zig	33	4783.043927145	2.94	6696	1049492
+guarded/typed-getters	v8	33	1884.087537092	3.22	30464	1031351
+guarded/typed-getters	zig-previous	33	23623.211384034	2.04	6444	1031306
+guarded/typed-transfer	zig	33	2618.589807334	2.75	6696	1028360
+guarded/typed-transfer	v8	33	461.847426555	2.93	30340	1046479
+guarded/typed-transfer	zig-previous	33	17978.500723589	3.94	6440	1024997
+guarded/view-copy	zig	33	6905.554547916	4.45	7720	967423
+guarded/view-copy	v8	33	1763.746521540	3.23	30636	1026432
+guarded/view-copy	zig-previous	33	24525.877274963	3.77	7340	1033206
+guarded/word-fold	zig	33	1773.495379386	2.17	6696	1020201
+guarded/word-fold	v8	33	1661.380503877	2.33	30252	1025310
+guarded/word-fold	zig-previous	33	1766.378416987	1.88	6316	1020814
+guarded/word-offsets	zig	33	713.105176377	1.98	6696	957745
+guarded/word-offsets	v8	33	445.587566946	1.61	30376	1040345
+guarded/word-offsets	zig-previous	33	714.596242409	2.37	6316	958607</pre>
+<pre hidden data-run="Main · seed 4367" data-pairs="libraries/acorn	zig	v8	11	0	0	11
+libraries/acorn	zig	zig-previous	11	11	0	0
+libraries/acorn	v8	zig-previous	11	11	0	0
+libraries/babel	zig	v8	11	0	0	11
+libraries/babel	zig	zig-previous	11	11	0	0
+libraries/babel	v8	zig-previous	11	11	0	0
+libraries/handlebars	zig	v8	11	0	0	11
+libraries/handlebars	zig	zig-previous	11	11	0	0
+libraries/handlebars	v8	zig-previous	11	11	0	0
+libraries/lodash	zig	v8	11	0	0	11
+libraries/lodash	zig	zig-previous	11	11	0	0
+libraries/lodash	v8	zig-previous	11	11	0	0
+libraries/marked	zig	v8	11	0	0	11
+libraries/marked	zig	zig-previous	11	10	0	1
+libraries/marked	v8	zig-previous	11	11	0	0
+libraries/mustache	zig	v8	11	0	0	11
+libraries/mustache	zig	zig-previous	11	11	0	0
+libraries/mustache	v8	zig-previous	11	11	0	0
+libraries/pako	zig	v8	11	0	0	11
+libraries/pako	zig	zig-previous	11	11	0	0
+libraries/pako	v8	zig-previous	11	11	0	0
+libraries/prettier	zig	v8	11	0	0	11
+libraries/prettier	zig	zig-previous	11	11	0	0
+libraries/prettier	v8	zig-previous	11	11	0	0
+libraries/react	zig	v8	11	0	0	11
+libraries/react	zig	zig-previous	11	11	0	0
+libraries/react	v8	zig-previous	11	11	0	0
+libraries/typescript	zig	v8	11	0	0	11
+libraries/typescript	zig	zig-previous	11	11	0	0
+libraries/typescript	v8	zig-previous	11	11	0	0
+load/acorn	zig	v8	11	0	0	11
+load/acorn	zig	zig-previous	11	11	0	0
+load/acorn	v8	zig-previous	11	11	0	0
+load/babel	zig	v8	11	0	0	11
+load/babel	zig	zig-previous	11	10	0	1
+load/babel	v8	zig-previous	11	11	0	0
+load/handlebars	zig	v8	11	0	0	11
+load/handlebars	zig	zig-previous	11	11	0	0
+load/handlebars	v8	zig-previous	11	11	0	0
+load/lodash	zig	v8	11	7	0	4
+load/lodash	zig	zig-previous	11	11	0	0
+load/lodash	v8	zig-previous	11	10	0	1
+load/marked	zig	v8	11	11	0	0
+load/marked	zig	zig-previous	11	10	0	1
+load/marked	v8	zig-previous	11	1	0	10
+load/mustache	zig	v8	11	11	0	0
+load/mustache	zig	zig-previous	11	10	0	1
+load/mustache	v8	zig-previous	11	0	0	11
+load/pako	zig	v8	11	11	0	0
+load/pako	zig	zig-previous	11	11	0	0
+load/pako	v8	zig-previous	11	11	0	0
+load/prettier	zig	v8	11	0	0	11
+load/prettier	zig	zig-previous	11	11	0	0
+load/prettier	v8	zig-previous	11	11	0	0
+load/react	zig	v8	11	11	0	0
+load/react	zig	zig-previous	11	11	0	0
+load/react	v8	zig-previous	11	11	0	0
+load/typescript	zig	v8	11	0	0	11
+load/typescript	zig	zig-previous	11	11	0	0
+load/typescript	v8	zig-previous	11	11	0	0
+octane/deltablue	zig	v8	11	0	0	11
+octane/deltablue	zig	zig-previous	11	11	0	0
+octane/deltablue	v8	zig-previous	11	11	0	0
+octane/navier-stokes	zig	v8	11	0	0	11
+octane/navier-stokes	zig	zig-previous	11	11	0	0
+octane/navier-stokes	v8	zig-previous	11	11	0	0
+octane/raytrace	zig	v8	11	0	0	11
+octane/raytrace	zig	zig-previous	11	11	0	0
+octane/raytrace	v8	zig-previous	11	11	0	0
+octane/richards	zig	v8	11	0	0	11
+octane/richards	zig	zig-previous	11	11	0	0
+octane/richards	v8	zig-previous	11	11	0	0
+octane/splay	zig	v8	11	0	0	11
+octane/splay	zig	zig-previous	11	11	0	0
+octane/splay	v8	zig-previous	11	11	0	0
+rust/bigint	zig	v8	11	11	0	0
+rust/bigint	zig	zig-previous	11	7	0	4
+rust/bigint	v8	zig-previous	11	0	0	11
+rust/bitwise	zig	v8	11	4	0	7
+rust/bitwise	zig	zig-previous	11	5	0	6
+rust/bitwise	v8	zig-previous	11	7	0	4
+rust/branches	zig	v8	11	0	0	11
+rust/branches	zig	zig-previous	11	6	0	5
+rust/branches	v8	zig-previous	11	11	0	0
+rust/callbacks	zig	v8	11	11	0	0
+rust/callbacks	zig	zig-previous	11	7	0	4
+rust/callbacks	v8	zig-previous	11	0	0	11
+rust/denseArray	zig	v8	11	11	0	0
+rust/denseArray	zig	zig-previous	11	11	0	0
+rust/denseArray	v8	zig-previous	11	0	0	11
+rust/json	zig	v8	11	11	0	0
+rust/json	zig	zig-previous	11	2	0	9
+rust/json	v8	zig-previous	11	0	0	11
+rust/maps	zig	v8	11	11	0	0
+rust/maps	zig	zig-previous	11	10	0	1
+rust/maps	v8	zig-previous	11	0	0	11
+rust/objects	zig	v8	11	11	0	0
+rust/objects	zig	zig-previous	11	7	0	4
+rust/objects	v8	zig-previous	11	0	0	11
+rust/recursion	zig	v8	11	11	0	0
+rust/recursion	zig	zig-previous	11	11	0	0
+rust/recursion	v8	zig-previous	11	0	0	11
+rust/regexp	zig	v8	11	11	0	0
+rust/regexp	zig	zig-previous	11	6	0	5
+rust/regexp	v8	zig-previous	11	0	0	11
+rust/strings	zig	v8	11	0	0	11
+rust/strings	zig	zig-previous	11	4	0	7
+rust/strings	v8	zig-previous	11	11	0	0
+rust/sumSquares	zig	v8	11	11	0	0
+rust/sumSquares	zig	zig-previous	11	11	0	0
+rust/sumSquares	v8	zig-previous	11	0	0	11
+rust/typedArray	zig	v8	11	11	0	0
+rust/typedArray	zig	zig-previous	11	10	0	1
+rust/typedArray	v8	zig-previous	11	0	0	11
+startup/print	zig	v8	201	201	0	0
+startup/print	zig	zig-previous	201	103	0	98
+startup/print	v8	zig-previous	201	0	0	201
+wasm/integer	zig	v8	11	1	0	10
+wasm/integer	zig	zig-previous	11	5	0	6
+wasm/integer	v8	zig-previous	11	10	0	1
+wasm/interop	zig	v8	11	11	0	0
+wasm/interop	zig	zig-previous	11	8	0	3
+wasm/interop	v8	zig-previous	11	0	0	11
+wasm/oscillator	zig	v8	11	2	0	9
+wasm/oscillator	zig	zig-previous	11	3	0	8
+wasm/oscillator	v8	zig-previous	11	6	0	5
+wasm/recursion	zig	v8	11	0	0	11
+wasm/recursion	zig	zig-previous	11	5	0	6
+wasm/recursion	v8	zig-previous	11	11	0	0
+wasm/simd	zig	v8	11	11	0	0
+wasm/simd	zig	zig-previous	11	5	0	6
+wasm/simd	v8	zig-previous	11	0	0	11
+wasm/stencil	zig	v8	11	0	0	11
+wasm/stencil	zig	zig-previous	11	5	0	6
+wasm/stencil	v8	zig-previous	11	11	0	0
+zig/allocation	zig	v8	11	11	0	0
+zig/allocation	zig	zig-previous	11	11	0	0
+zig/allocation	v8	zig-previous	11	0	0	11
+zig/bitwise	zig	v8	11	11	0	0
+zig/bitwise	zig	zig-previous	11	6	0	5
+zig/bitwise	v8	zig-previous	11	0	0	11
+zig/branch	zig	v8	11	11	0	0
+zig/branch	zig	zig-previous	11	7	0	4
+zig/branch	v8	zig-previous	11	0	0	11
+zig/calls	zig	v8	11	11	0	0
+zig/calls	zig	zig-previous	11	11	0	0
+zig/calls	v8	zig-previous	11	0	0	11
+zig/dense-read	zig	v8	11	10	0	1
+zig/dense-read	zig	zig-previous	11	9	0	2
+zig/dense-read	v8	zig-previous	11	1	0	10
+zig/f64-dot	zig	v8	11	3	0	8
+zig/f64-dot	zig	zig-previous	11	11	0	0
+zig/f64-dot	v8	zig-previous	11	10	0	1
+zig/i32-write	zig	v8	11	11	0	0
+zig/i32-write	zig	zig-previous	11	11	0	0
+zig/i32-write	v8	zig-previous	11	2	0	9
+zig/json	zig	v8	11	11	0	0
+zig/json	zig	zig-previous	11	9	0	2
+zig/json	v8	zig-previous	11	0	0	11
+zig/map	zig	v8	11	11	0	0
+zig/map	zig	zig-previous	11	10	0	1
+zig/map	v8	zig-previous	11	0	0	11
+zig/map-mixed	zig	v8	11	11	0	0
+zig/map-mixed	zig	zig-previous	11	10	0	1
+zig/map-mixed	v8	zig-previous	11	0	0	11
+zig/properties	zig	v8	11	11	0	0
+zig/properties	zig	zig-previous	11	11	0	0
+zig/properties	v8	zig-previous	11	0	0	11
+zig/recursive	zig	v8	11	11	0	0
+zig/recursive	zig	zig-previous	11	11	0	0
+zig/recursive	v8	zig-previous	11	0	0	11
+zig/regexp	zig	v8	11	11	0	0
+zig/regexp	zig	zig-previous	11	9	0	2
+zig/regexp	v8	zig-previous	11	0	0	11
+zig/string	zig	v8	11	11	0	0
+zig/string	zig	zig-previous	11	11	0	0
+zig/string	v8	zig-previous	11	0	0	11
+zig/sum	zig	v8	11	11	0	0
+zig/sum	zig	zig-previous	11	11	0	0
+zig/sum	v8	zig-previous	11	0	0	11
+">libraries/acorn	zig	11	58497102.500000097	2.97	42664	1265235
+libraries/acorn	v8	11	4137600.000000002	1.29	122576	1079682
+libraries/acorn	zig-previous	11	66330689.000000007	2.69	40412	1154050
+libraries/babel	zig	11	83590005.499999955	2.31	169404	2023861
+libraries/babel	v8	11	8499833.333333338	4.87	180400	1898995
+libraries/babel	zig-previous	11	86916519.499999940	1.49	170936	2108150
+libraries/handlebars	zig	11	831445.860655737	2.57	16552	1039914
+libraries/handlebars	v8	11	142869.747899160	1.92	49612	1025630
+libraries/handlebars	zig-previous	11	1078995.543478261	2.45	15972	1045004
+libraries/lodash	zig	11	1657888.086206896	4.63	17344	1056435
+libraries/lodash	v8	11	355554.347826087	2.46	44452	976795
+libraries/lodash	zig-previous	11	2253116.261904763	3.55	17032	1070491
+libraries/marked	zig	11	4693378.499999999	2.07	18952	1021451
+libraries/marked	v8	11	652935.064935065	1.13	67676	1004990
+libraries/marked	zig-previous	11	5139213.949999998	4.97	18280	1027290
+libraries/mustache	zig	11	1306488.815789473	1.23	9748	1033247
+libraries/mustache	v8	11	162022.801302932	2.53	39024	1044335
+libraries/mustache	zig-previous	11	1489960.382352942	2.72	9420	1036440
+libraries/pako	zig	11	3496906.928571430	1.93	29924	999847
+libraries/pako	v8	11	888607.142857143	1.84	87168	1030619
+libraries/pako	zig-previous	11	4564120.090909088	2.09	27848	1069292
+libraries/prettier	zig	11	65944114.499999955	3.25	101268	1541819
+libraries/prettier	v8	11	6327249.999999999	3.07	122764	1101224
+libraries/prettier	zig-previous	11	76101122.000000030	5.66	113860	1702200
+libraries/react	zig	11	2187669.739130436	3.28	14640	1059605
+libraries/react	v8	11	140865.740740741	1.69	66500	1020954
+libraries/react	zig-previous	11	3371564.999999998	2.99	17132	993503
+libraries/typescript	zig	11	56724894.500000007	2.87	156248	1682540
+libraries/typescript	v8	11	6838083.333333335	3.67	177884	1170349
+libraries/typescript	zig-previous	11	64226613.500000045	2.66	227312	1850720
+load/acorn	zig	11	149355248.000000000	3.34	25896	148962
+load/acorn	v8	11	84221246.000000000	1.44	43120	80498
+load/acorn	zig-previous	11	159019119.000000000	3.07	24080	158503
+load/babel	zig	11	508188162.000000000	1.87	169280	507730
+load/babel	v8	11	217834621.000000000	2.99	54204	214250
+load/babel	zig-previous	11	530081668.000000000	2.59	170888	529618
+load/handlebars	zig	11	26680831.000000000	1.54	16368	26257
+load/handlebars	v8	11	21547795.000000000	3.28	30444	18411
+load/handlebars	zig-previous	11	29321295.000000000	1.98	15776	28099
+load/lodash	zig	11	26897515.000000000	2.54	17088	26187
+load/lodash	v8	11	28521117.000000000	3.85	35612	25024
+load/lodash	zig-previous	11	30274566.000000000	2.45	16776	29436
+load/marked	zig	11	28902927.000000000	2.83	18764	28338
+load/marked	v8	11	37281723.000000000	4.26	36864	34200
+load/marked	zig-previous	11	31167873.000000000	5.03	18220	29912
+load/mustache	zig	11	9076770.000000000	2.95	9620	8662
+load/mustache	v8	11	16731354.000000000	3.71	30128	13642
+load/mustache	zig-previous	11	9231045.000000000	2.65	9292	8839
+load/pako	zig	11	36500531.000000000	3.58	12220	36025
+load/pako	v8	11	46971634.000000000	3.30	32644	43488
+load/pako	zig-previous	11	79038916.000000000	2.54	11972	78641
+load/prettier	zig	11	282542668.000000000	3.11	101204	282101
+load/prettier	v8	11	140797895.000000000	3.90	47472	138326
+load/prettier	zig-previous	11	311329635.000000000	1.74	113796	310886
+load/react	zig	11	18139477.000000000	2.38	14328	17147
+load/react	v8	11	20586318.000000000	2.24	31824	17605
+load/react	zig-previous	11	23156748.000000000	5.56	17064	21498
+load/typescript	zig	11	536868674.000000000	2.73	156248	534798
+load/typescript	v8	11	240606042.000000000	5.34	67328	238034
+load/typescript	zig-previous	11	614754293.000000000	2.20	227312	614306
+octane/deltablue	zig	11	311313.188271605	2.49	11328	1034684
+octane/deltablue	v8	11	42252.727272727	1.67	48972	1015847
+octane/deltablue	zig-previous	11	972711.184466020	2.00	8972	980536
+octane/navier-stokes	zig	11	3779080.750000000	1.65	9552	274173
+octane/navier-stokes	v8	11	2244624.999999999	1.00	35576	201012
+octane/navier-stokes	zig-previous	11	3978772.374999998	1.37	9068	422359
+octane/raytrace	zig	11	2522381.225000000	2.85	17124	1040476
+octane/raytrace	v8	11	379432.835820896	2.59	41268	1034629
+octane/raytrace	zig-previous	11	11260823.777777785	0.88	16068	1026723
+octane/richards	zig	11	61029.218292683	0.44	8024	1050935
+octane/richards	v8	11	43473.365093114	1.50	32392	1040049
+octane/richards	zig-previous	11	627002.200000000	2.80	7404	1050104
+octane/splay	zig	11	1264783.437500000	2.99	147928	457400
+octane/splay	v8	11	274781.249999999	20.55	165640	291070
+octane/splay	zig-previous	11	1435839.250000000	4.26	147180	509035
+rust/bigint	zig	11	983.504173244	2.46	6616	1039551
+rust/bigint	v8	11	2368.848981900	1.02	30052	1005035
+rust/bigint	zig-previous	11	998.026397184	1.82	6376	1040602
+rust/bitwise	zig	11	5033.596882641	1.07	6232	1025465
+rust/bitwise	v8	11	5012.490007994	1.25	28860	1028411
+rust/bitwise	zig-previous	11	5034.504989919	1.50	5864	1026295
+rust/branches	zig	11	14349.133323766	2.84	6232	972439
+rust/branches	v8	11	10414.036544850	2.28	27972	1057073
+rust/branches	zig-previous	11	14778.481711004	2.13	5864	973663
+rust/callbacks	zig	11	1242.669251245	1.32	10200	1050548
+rust/callbacks	v8	11	2667.083954826	0.87	30968	989016
+rust/callbacks	zig-previous	11	1242.025755084	1.62	10024	1049626
+rust/denseArray	zig	11	1577.574570337	1.54	23128	967820
+rust/denseArray	v8	11	1684.269400294	2.20	32800	977961
+rust/denseArray	zig-previous	11	1637.779471412	0.70	22952	970123
+rust/json	zig	11	8929.015337423	2.49	6872	1043811
+rust/json	v8	11	13992.630700779	2.47	32548	977216
+rust/json	zig-previous	11	8686.119937151	0.64	6632	1044445
+rust/maps	zig	11	834.144532803	9.48	17240	1045792
+rust/maps	v8	11	3868.519938650	2.00	30728	1017256
+rust/maps	zig-previous	11	896.383263965	6.77	17064	1045249
+rust/objects	zig	11	716.262562525	0.74	6744	1029388
+rust/objects	v8	11	1182.296137339	2.42	29968	1016279
+rust/objects	zig-previous	11	720.169934547	1.70	6504	1016294
+rust/recursion	zig	11	101.525265186	3.23	6232	1034929
+rust/recursion	v8	11	3732.966457023	0.59	27400	1020749
+rust/recursion	zig-previous	11	129.139497573	1.03	5992	1042209
+rust/regexp	zig	11	2582.401217617	0.77	7256	1001562
+rust/regexp	v8	11	7275.667053364	1.53	30416	1041173
+rust/regexp	zig-previous	11	2562.714307819	0.79	7016	1000636
+rust/strings	zig	11	3411.719319437	1.31	10712	1013753
+rust/strings	v8	11	1681.072172103	1.60	33164	981362
+rust/strings	zig-previous	11	3392.218332879	0.86	10408	1012899
+rust/sumSquares	zig	11	36.164303027	1.27	6232	989263
+rust/sumSquares	v8	11	12304.625984252	0.76	29164	969521
+rust/sumSquares	zig-previous	11	64.569259536	1.31	5864	1022895
+rust/typedArray	zig	11	789.454772641	2.61	15576	1036298
+rust/typedArray	v8	11	3492.017616295	1.10	72728	1013798
+rust/typedArray	zig-previous	11	832.579953172	2.71	15208	1039332
+startup/print	zig	201	1420754.000000000	6.27	4504	1149
+startup/print	v8	201	9161312.000000000	2.51	16980	5787
+startup/print	zig-previous	201	1400716.000000000	6.01	4272	1138
+wasm/integer	zig	11	23269.411778399	0.74	6616	958189
+wasm/integer	v8	11	22885.844748858	0.79	31708	967720
+wasm/integer	zig-previous	11	23460.458294283	0.73	6184	958648
+wasm/interop	zig	11	233.080941893	1.98	6360	1039032
+wasm/interop	v8	11	2330.742065676	1.75	30852	1054039
+wasm/interop	zig-previous	11	232.067304389	0.94	6184	1038257
+wasm/oscillator	zig	11	105335.596982759	0.62	6488	1034962
+wasm/oscillator	v8	11	104783.613445378	0.74	30156	1043092
+wasm/oscillator	zig-previous	11	104498.765690377	0.97	6184	1034390
+wasm/recursion	zig	11	9582.339086001	1.29	6488	1025651
+wasm/recursion	v8	11	4973.654006678	1.74	29868	1004325
+wasm/recursion	zig-previous	11	9561.445008117	1.22	6184	1025566
+wasm/simd	zig	11	5808.673067970	1.00	6616	1013211
+wasm/simd	v8	11	6454.568921012	0.52	32252	1023038
+wasm/simd	zig-previous	11	5817.825879338	1.35	6184	1012464
+wasm/stencil	zig	11	32799.342629482	0.65	6744	986263
+wasm/stencil	v8	11	24207.156767283	0.66	29932	972350
+wasm/stencil	zig-previous	11	33060.374658470	1.58	6440	986073
+zig/allocation	zig	11	96.390182179	1.60	7128	961841
+zig/allocation	v8	11	2368.114203455	3.63	46356	1046722
+zig/allocation	zig-previous	11	147.623924490	2.34	6696	993598
+zig/bitwise	zig	11	19840.082411067	0.86	7128	1026553
+zig/bitwise	v8	11	125246.250000000	0.68	29880	1031362
+zig/bitwise	zig-previous	11	19864.066971383	0.49	6696	1026111
+zig/branch	zig	11	29134.166073547	0.42	7128	1038431
+zig/branch	v8	11	40397.497982244	0.66	28708	968958
+zig/branch	zig-previous	11	29227.462616822	0.61	6692	1037912
+zig/calls	zig	11	99.347277763	3.52	7128	963716
+zig/calls	v8	11	25677.510245902	2.54	30252	1045269
+zig/calls	zig-previous	11	137.041538487	1.51	6696	985647
+zig/dense-read	zig	11	10030.849211045	1.03	7128	997727
+zig/dense-read	v8	11	12001.964636542	0.59	29680	974947
+zig/dense-read	zig-previous	11	10092.596680080	0.75	6696	997388
+zig/f64-dot	zig	11	10061.469960080	1.30	7128	998614
+zig/f64-dot	v8	11	9983.544049769	1.48	30644	1010636
+zig/f64-dot	zig-previous	11	10212.899898374	1.08	6696	998710
+zig/i32-write	zig	11	6042.603492025	1.36	7128	959784
+zig/i32-write	v8	11	6197.977780552	1.81	29500	967468
+zig/i32-write	zig-previous	11	6170.535076847	1.67	6692	960593
+zig/json	zig	11	19476.588884348	2.36	7136	1025847
+zig/json	v8	11	30886.091881687	1.32	30336	1046723
+zig/json	zig-previous	11	19854.664190774	2.73	6676	1029166
+zig/map	zig	11	2214.007930079	7.58	21012	1029345
+zig/map	v8	11	15289.709517923	1.30	33620	1024218
+zig/map	zig-previous	11	2316.874544571	5.30	21196	1029946
+zig/map-mixed	zig	11	19466.346138846	1.69	20128	1018139
+zig/map-mixed	v8	11	23476.020892688	1.28	32744	1042841
+zig/map-mixed	zig-previous	11	19936.160476935	1.74	19796	1015930
+zig/properties	zig	11	85.652086286	1.31	7128	957288
+zig/properties	v8	11	27455.857856746	1.79	28528	1049779
+zig/properties	zig-previous	11	131.482143939	2.37	6696	969636
+zig/recursive	zig	11	129.923245375	1.01	7128	981135
+zig/recursive	v8	11	20553.527481542	0.76	28448	1037339
+zig/recursive	zig-previous	11	673.309399586	1.89	6696	960818
+zig/regexp	zig	11	12208.518981141	0.83	7692	1017344
+zig/regexp	v8	11	21558.164584231	0.84	30804	1039290
+zig/regexp	zig-previous	11	12363.400222552	1.29	7380	1016973
+zig/string	zig	11	106.428843970	1.59	7128	965950
+zig/string	v8	11	2526.559631069	0.47	31200	1022665
+zig/string	zig-previous	11	152.196406914	2.58	6696	971430
+zig/sum	zig	11	36.942275813	0.60	7128	1026512
+zig/sum	v8	11	81003.215434084	0.87	29912	1009686
+zig/sum	zig-previous	11	115.886942288	0.82	6696	969382</pre>
+<pre hidden data-run="JIT · seed 4367" data-pairs="guarded/array-copy	zig	v8	11	0	0	11
+guarded/array-copy	zig	zig-previous	11	11	0	0
+guarded/array-copy	v8	zig-previous	11	11	0	0
+guarded/array-moves	zig	v8	11	0	0	11
+guarded/array-moves	zig	zig-previous	11	11	0	0
+guarded/array-moves	v8	zig-previous	11	11	0	0
+guarded/array-wrapper	zig	v8	11	0	0	11
+guarded/array-wrapper	zig	zig-previous	11	11	0	0
+guarded/array-wrapper	v8	zig-previous	11	11	0	0
+guarded/column-read	zig	v8	11	10	0	1
+guarded/column-read	zig	zig-previous	11	11	0	0
+guarded/column-read	v8	zig-previous	11	11	0	0
+guarded/construct	zig	v8	11	0	0	11
+guarded/construct	zig	zig-previous	11	11	0	0
+guarded/construct	v8	zig-previous	11	11	0	0
+guarded/dictionary	zig	v8	11	11	0	0
+guarded/dictionary	zig	zig-previous	11	11	0	0
+guarded/dictionary	v8	zig-previous	11	11	0	0
+guarded/field-read	zig	v8	11	0	0	11
+guarded/field-read	zig	zig-previous	11	11	0	0
+guarded/field-read	v8	zig-previous	11	11	0	0
+guarded/field-write	zig	v8	11	0	0	11
+guarded/field-write	zig	zig-previous	11	11	0	0
+guarded/field-write	v8	zig-previous	11	11	0	0
+guarded/gaps	zig	v8	11	0	0	11
+guarded/gaps	zig	zig-previous	11	11	0	0
+guarded/gaps	v8	zig-previous	11	11	0	0
+guarded/integer-join	zig	v8	11	0	0	11
+guarded/integer-join	zig	zig-previous	11	11	0	0
+guarded/integer-join	v8	zig-previous	11	11	0	0
+guarded/iterators	zig	v8	11	0	0	11
+guarded/iterators	zig	zig-previous	11	11	0	0
+guarded/iterators	v8	zig-previous	11	11	0	0
+guarded/keyed	zig	v8	11	11	0	0
+guarded/keyed	zig	zig-previous	11	11	0	0
+guarded/keyed	v8	zig-previous	11	11	0	0
+guarded/lexical	zig	v8	11	0	0	11
+guarded/lexical	zig	zig-previous	11	11	0	0
+guarded/lexical	v8	zig-previous	11	11	0	0
+guarded/literal-keys	zig	v8	11	11	0	0
+guarded/literal-keys	zig	zig-previous	11	11	0	0
+guarded/literal-keys	v8	zig-previous	11	11	0	0
+guarded/math-call	zig	v8	11	11	0	0
+guarded/math-call	zig	zig-previous	11	11	0	0
+guarded/math-call	v8	zig-previous	11	11	0	0
+guarded/math-forward	zig	v8	11	0	0	11
+guarded/math-forward	zig	zig-previous	11	11	0	0
+guarded/math-forward	v8	zig-previous	11	11	0	0
+guarded/math-map	zig	v8	11	11	0	0
+guarded/math-map	zig	zig-previous	11	11	0	0
+guarded/math-map	v8	zig-previous	11	0	0	11
+guarded/math-reduce	zig	v8	11	11	0	0
+guarded/math-reduce	zig	zig-previous	11	11	0	0
+guarded/math-reduce	v8	zig-previous	11	0	0	11
+guarded/predicates	zig	v8	11	0	0	11
+guarded/predicates	zig	zig-previous	11	11	0	0
+guarded/predicates	v8	zig-previous	11	11	0	0
+guarded/record-assign	zig	v8	11	11	0	0
+guarded/record-assign	zig	zig-previous	11	11	0	0
+guarded/record-assign	v8	zig-previous	11	11	0	0
+guarded/record-attrs	zig	v8	11	0	0	11
+guarded/record-attrs	zig	zig-previous	11	11	0	0
+guarded/record-attrs	v8	zig-previous	11	11	0	0
+guarded/record-freeze	zig	v8	11	0	0	11
+guarded/record-freeze	zig	zig-previous	11	11	0	0
+guarded/record-freeze	v8	zig-previous	11	11	0	0
+guarded/record-spread	zig	v8	11	0	0	11
+guarded/record-spread	zig	zig-previous	11	11	0	0
+guarded/record-spread	v8	zig-previous	11	11	0	0
+guarded/ref-write	zig	v8	11	0	0	11
+guarded/ref-write	zig	zig-previous	11	11	0	0
+guarded/ref-write	v8	zig-previous	11	11	0	0
+guarded/sum-array	zig	v8	11	0	0	11
+guarded/sum-array	zig	zig-previous	11	11	0	0
+guarded/sum-array	v8	zig-previous	11	11	0	0
+guarded/sum-floats	zig	v8	11	11	0	0
+guarded/sum-floats	zig	zig-previous	11	11	0	0
+guarded/sum-floats	v8	zig-previous	11	11	0	0
+guarded/sum-integers	zig	v8	11	11	0	0
+guarded/sum-integers	zig	zig-previous	11	11	0	0
+guarded/sum-integers	v8	zig-previous	11	0	0	11
+guarded/sum-set	zig	v8	11	11	0	0
+guarded/sum-set	zig	zig-previous	11	11	0	0
+guarded/sum-set	v8	zig-previous	11	0	0	11
+guarded/text-fold	zig	v8	11	11	0	0
+guarded/text-fold	zig	zig-previous	11	2	0	9
+guarded/text-fold	v8	zig-previous	11	0	0	11
+guarded/typed-fields	zig	v8	11	0	0	11
+guarded/typed-fields	zig	zig-previous	11	5	0	6
+guarded/typed-fields	v8	zig-previous	11	11	0	0
+guarded/typed-getters	zig	v8	11	0	0	11
+guarded/typed-getters	zig	zig-previous	11	11	0	0
+guarded/typed-getters	v8	zig-previous	11	11	0	0
+guarded/typed-transfer	zig	v8	11	0	0	11
+guarded/typed-transfer	zig	zig-previous	11	11	0	0
+guarded/typed-transfer	v8	zig-previous	11	11	0	0
+guarded/view-copy	zig	v8	11	0	0	11
+guarded/view-copy	zig	zig-previous	11	11	0	0
+guarded/view-copy	v8	zig-previous	11	11	0	0
+guarded/word-fold	zig	v8	11	0	0	11
+guarded/word-fold	zig	zig-previous	11	4	0	7
+guarded/word-fold	v8	zig-previous	11	11	0	0
+guarded/word-offsets	zig	v8	11	0	0	11
+guarded/word-offsets	zig	zig-previous	11	5	0	6
+guarded/word-offsets	v8	zig-previous	11	11	0	0
+">guarded/array-copy	zig	11	6031.377950925	4.55	7596	961271
+guarded/array-copy	v8	11	5058.482772517	4.21	30724	967839
+guarded/array-copy	zig-previous	11	7954.656990616	4.56	7212	979790
+guarded/array-moves	zig	11	10594.250760870	5.62	7340	1004156
+guarded/array-moves	v8	11	5264.870280532	2.99	30928	964884
+guarded/array-moves	zig-previous	11	16045.022087696	3.99	6956	1023614
+guarded/array-wrapper	zig	11	5438.062103859	5.01	6700	1051820
+guarded/array-wrapper	v8	11	1507.366651383	5.00	30408	1019202
+guarded/array-wrapper	zig-previous	11	23367.360831810	4.24	6448	1031428
+guarded/column-read	zig	11	3174.456833511	3.59	6696	1032635
+guarded/column-read	v8	11	3292.162523766	4.05	30140	1043465
+guarded/column-read	zig-previous	11	6811.653726708	3.04	6316	968794
+guarded/construct	zig	11	5138.781584694	6.63	7464	1047852
+guarded/construct	v8	11	785.406607971	2.57	32980	973316
+guarded/construct	zig-previous	11	8003.115695921	3.35	7084	983212
+guarded/dictionary	zig	11	1487.062761118	1.47	6744	1015248
+guarded/dictionary	v8	11	4325.728714450	4.29	29584	1049023
+guarded/dictionary	zig-previous	11	6976.489722222	1.53	6316	970488
+guarded/field-read	zig	11	1180.944041438	2.48	6700	993459
+guarded/field-read	v8	11	565.207963462	4.33	30552	1054301
+guarded/field-read	zig-previous	11	5651.448752681	3.56	6316	959233
+guarded/field-write	zig	11	1281.502288479	2.92	6696	998583
+guarded/field-write	v8	11	489.159200957	2.88	30356	1050907
+guarded/field-write	zig-previous	11	6476.304503449	3.32	6320	967782
+guarded/gaps	zig	11	4270.784017184	3.60	28844	1043326
+guarded/gaps	v8	11	887.510316862	37.93	37940	1048238
+guarded/gaps	zig-previous	11	6469.580121573	3.68	28460	967268
+guarded/integer-join	zig	11	6209.663535912	5.04	6700	964950
+guarded/integer-join	v8	11	3293.275429192	6.79	31148	1041778
+guarded/integer-join	zig-previous	11	11283.607287906	2.90	6316	1010213
+guarded/iterators	zig	11	9016.624156305	6.15	7720	988919
+guarded/iterators	v8	11	980.521484224	4.94	31028	987228
+guarded/iterators	zig-previous	11	10724.413832673	5.17	7344	1006656
+guarded/keyed	zig	11	1578.957416238	3.42	6700	1020911
+guarded/keyed	v8	11	4374.681873881	3.36	29536	1051169
+guarded/keyed	zig-previous	11	7334.820146520	3.08	6316	973816
+guarded/lexical	zig	11	757.863946970	4.10	6696	963325
+guarded/lexical	v8	11	341.372944398	4.56	30664	1037444
+guarded/lexical	zig-previous	11	4152.333678628	5.18	6316	1042626
+guarded/literal-keys	zig	11	1526.682170187	2.21	6700	1016939
+guarded/literal-keys	v8	11	5320.559158074	2.32	29352	963541
+guarded/literal-keys	zig-previous	11	7009.323333333	1.47	6316	970297
+guarded/math-call	zig	11	1088.139533631	4.83	6700	986468
+guarded/math-call	v8	11	2694.904216639	2.03	30420	1035666
+guarded/math-call	zig-previous	11	22458.537909376	3.38	6316	1030358
+guarded/math-forward	zig	11	1045.030277844	3.77	6872	984242
+guarded/math-forward	v8	11	115.622648672	4.41	30460	984629
+guarded/math-forward	zig-previous	11	26337.462453728	4.57	6444	1034566
+guarded/math-map	zig	11	3371.720512647	5.04	9384	1039504
+guarded/math-map	v8	11	8709.639498433	4.74	30780	996815
+guarded/math-map	zig-previous	11	6447.895492884	3.92	9004	963857
+guarded/math-reduce	zig	11	4020.865378461	3.82	6744	1042265
+guarded/math-reduce	v8	11	11173.424416042	2.93	30000	1013570
+guarded/math-reduce	zig-previous	11	8810.119582665	2.85	6320	988018
+guarded/predicates	zig	11	3345.945090180	3.49	6696	1035987
+guarded/predicates	v8	11	1027.418727083	2.57	27956	992284
+guarded/predicates	zig-previous	11	14252.381804949	2.27	6444	1021792
+guarded/record-assign	zig	11	4224.782336520	5.63	7464	1044401
+guarded/record-assign	v8	11	6412.757617904	3.68	30388	970623
+guarded/record-assign	zig-previous	11	18450.662946429	5.00	7212	1026188
+guarded/record-attrs	zig	11	5810.786895437	6.64	7468	962725
+guarded/record-attrs	v8	11	957.102712623	4.12	30348	984220
+guarded/record-attrs	zig-previous	11	8483.815555958	4.26	7212	985615
+guarded/record-freeze	zig	11	9188.291597720	5.24	9816	990495
+guarded/record-freeze	v8	11	2300.943224278	3.14	30460	1032022
+guarded/record-freeze	zig-previous	11	21922.057536852	3.94	9520	1031981
+guarded/record-spread	zig	11	3937.466908043	5.56	7512	1041292
+guarded/record-spread	v8	11	977.258921048	6.03	30352	983755
+guarded/record-spread	zig-previous	11	5753.524732543	5.93	7212	960779
+guarded/ref-write	zig	11	986.524338843	4.40	6700	979816
+guarded/ref-write	v8	11	828.857119246	4.73	30172	1104587
+guarded/ref-write	zig-previous	11	5186.639177940	5.71	6316	1045225
+guarded/sum-array	zig	11	683.180633234	4.53	6744	1052248
+guarded/sum-array	v8	11	574.693284164	4.56	27816	1054871
+guarded/sum-array	zig-previous	11	798.990897144	3.83	7340	965463
+guarded/sum-floats	zig	11	612.599127199	4.72	6744	1049060
+guarded/sum-floats	v8	11	793.167615178	2.94	27692	970823
+guarded/sum-floats	zig-previous	11	860.541704207	3.37	7340	969341
+guarded/sum-integers	zig	11	147.350884147	4.45	6700	994770
+guarded/sum-integers	v8	11	3003.340893766	4.21	30096	1036613
+guarded/sum-integers	zig-previous	11	348.823947541	5.04	7340	1032483
+guarded/sum-set	zig	11	641.791033603	2.05	6744	958588
+guarded/sum-set	v8	11	1054.222460643	6.52	29972	991284
+guarded/sum-set	zig-previous	11	824.831920927	5.73	7340	966725
+guarded/text-fold	zig	11	1151.729014071	3.20	6696	990678
+guarded/text-fold	v8	11	1628.194732745	3.45	30700	1011022
+guarded/text-fold	zig-previous	11	1141.598305201	2.12	6320	989024
+guarded/typed-fields	zig	11	1029.079593565	4.17	6700	982054
+guarded/typed-fields	v8	11	465.872106114	2.07	30680	1029361
+guarded/typed-fields	zig-previous	11	1029.882783316	5.46	6316	982340
+guarded/typed-getters	zig	11	4908.479674396	5.55	6700	1048409
+guarded/typed-getters	v8	11	1945.766508019	6.05	30460	1031333
+guarded/typed-getters	zig-previous	11	24599.636340469	3.97	6444	1033231
+guarded/typed-transfer	zig	11	2686.519807309	3.87	6744	1029034
+guarded/typed-transfer	v8	11	476.161685114	4.26	30292	1049210
+guarded/typed-transfer	zig-previous	11	18881.308126411	4.22	6444	1026147
+guarded/view-copy	zig	11	7279.820217751	5.45	7724	972509
+guarded/view-copy	v8	11	1818.883566691	3.82	30480	1025106
+guarded/view-copy	zig-previous	11	24625.328071041	4.40	7340	1036595
+guarded/word-fold	zig	11	1817.465490988	3.95	6696	1019728
+guarded/word-fold	v8	11	1687.657600108	3.67	30292	1025359
+guarded/word-fold	zig-previous	11	1777.406133400	2.61	6316	1020264
+guarded/word-offsets	zig	11	726.604510339	3.18	6744	958701
+guarded/word-offsets	v8	11	450.077890737	2.60	30348	1041021
+guarded/word-offsets	zig-previous	11	733.568479422	4.68	6316	958810</pre>
+<pre hidden data-run="Main · seed 19937" data-pairs="libraries/acorn	zig	v8	11	0	0	11
+libraries/acorn	zig	zig-previous	11	11	0	0
+libraries/acorn	v8	zig-previous	11	11	0	0
+libraries/babel	zig	v8	11	0	0	11
+libraries/babel	zig	zig-previous	11	10	0	1
+libraries/babel	v8	zig-previous	11	11	0	0
+libraries/handlebars	zig	v8	11	0	0	11
+libraries/handlebars	zig	zig-previous	11	11	0	0
+libraries/handlebars	v8	zig-previous	11	11	0	0
+libraries/lodash	zig	v8	11	0	0	11
+libraries/lodash	zig	zig-previous	11	11	0	0
+libraries/lodash	v8	zig-previous	11	11	0	0
+libraries/marked	zig	v8	11	0	0	11
+libraries/marked	zig	zig-previous	11	10	0	1
+libraries/marked	v8	zig-previous	11	11	0	0
+libraries/mustache	zig	v8	11	0	0	11
+libraries/mustache	zig	zig-previous	11	11	0	0
+libraries/mustache	v8	zig-previous	11	11	0	0
+libraries/pako	zig	v8	11	0	0	11
+libraries/pako	zig	zig-previous	11	11	0	0
+libraries/pako	v8	zig-previous	11	11	0	0
+libraries/prettier	zig	v8	11	0	0	11
+libraries/prettier	zig	zig-previous	11	11	0	0
+libraries/prettier	v8	zig-previous	11	11	0	0
+libraries/react	zig	v8	11	0	0	11
+libraries/react	zig	zig-previous	11	11	0	0
+libraries/react	v8	zig-previous	11	11	0	0
+libraries/typescript	zig	v8	11	0	0	11
+libraries/typescript	zig	zig-previous	11	9	0	2
+libraries/typescript	v8	zig-previous	11	11	0	0
+load/acorn	zig	v8	11	0	0	11
+load/acorn	zig	zig-previous	11	9	0	2
+load/acorn	v8	zig-previous	11	11	0	0
+load/babel	zig	v8	11	0	0	11
+load/babel	zig	zig-previous	11	9	0	2
+load/babel	v8	zig-previous	11	11	0	0
+load/handlebars	zig	v8	11	1	0	10
+load/handlebars	zig	zig-previous	11	11	0	0
+load/handlebars	v8	zig-previous	11	11	0	0
+load/lodash	zig	v8	11	5	0	6
+load/lodash	zig	zig-previous	11	11	0	0
+load/lodash	v8	zig-previous	11	11	0	0
+load/marked	zig	v8	11	11	0	0
+load/marked	zig	zig-previous	11	9	0	2
+load/marked	v8	zig-previous	11	0	0	11
+load/mustache	zig	v8	11	11	0	0
+load/mustache	zig	zig-previous	11	9	0	2
+load/mustache	v8	zig-previous	11	0	0	11
+load/pako	zig	v8	11	11	0	0
+load/pako	zig	zig-previous	11	11	0	0
+load/pako	v8	zig-previous	11	11	0	0
+load/prettier	zig	v8	11	0	0	11
+load/prettier	zig	zig-previous	11	11	0	0
+load/prettier	v8	zig-previous	11	11	0	0
+load/react	zig	v8	11	10	0	1
+load/react	zig	zig-previous	11	11	0	0
+load/react	v8	zig-previous	11	11	0	0
+load/typescript	zig	v8	11	0	0	11
+load/typescript	zig	zig-previous	11	11	0	0
+load/typescript	v8	zig-previous	11	11	0	0
+octane/deltablue	zig	v8	11	0	0	11
+octane/deltablue	zig	zig-previous	11	11	0	0
+octane/deltablue	v8	zig-previous	11	11	0	0
+octane/navier-stokes	zig	v8	11	0	0	11
+octane/navier-stokes	zig	zig-previous	11	10	0	1
+octane/navier-stokes	v8	zig-previous	11	11	0	0
+octane/raytrace	zig	v8	11	0	0	11
+octane/raytrace	zig	zig-previous	11	11	0	0
+octane/raytrace	v8	zig-previous	11	11	0	0
+octane/richards	zig	v8	11	0	0	11
+octane/richards	zig	zig-previous	11	11	0	0
+octane/richards	v8	zig-previous	11	11	0	0
+octane/splay	zig	v8	11	0	0	11
+octane/splay	zig	zig-previous	11	11	0	0
+octane/splay	v8	zig-previous	11	11	0	0
+rust/bigint	zig	v8	11	11	0	0
+rust/bigint	zig	zig-previous	11	8	0	3
+rust/bigint	v8	zig-previous	11	0	0	11
+rust/bitwise	zig	v8	11	1	0	10
+rust/bitwise	zig	zig-previous	11	7	0	4
+rust/bitwise	v8	zig-previous	11	9	0	2
+rust/branches	zig	v8	11	0	0	11
+rust/branches	zig	zig-previous	11	4	0	7
+rust/branches	v8	zig-previous	11	11	0	0
+rust/callbacks	zig	v8	11	11	0	0
+rust/callbacks	zig	zig-previous	11	5	0	6
+rust/callbacks	v8	zig-previous	11	0	0	11
+rust/denseArray	zig	v8	11	11	0	0
+rust/denseArray	zig	zig-previous	11	11	0	0
+rust/denseArray	v8	zig-previous	11	2	0	9
+rust/json	zig	v8	11	11	0	0
+rust/json	zig	zig-previous	11	4	0	7
+rust/json	v8	zig-previous	11	0	0	11
+rust/maps	zig	v8	11	11	0	0
+rust/maps	zig	zig-previous	11	9	0	2
+rust/maps	v8	zig-previous	11	0	0	11
+rust/objects	zig	v8	11	11	0	0
+rust/objects	zig	zig-previous	11	9	0	2
+rust/objects	v8	zig-previous	11	0	0	11
+rust/recursion	zig	v8	11	11	0	0
+rust/recursion	zig	zig-previous	11	11	0	0
+rust/recursion	v8	zig-previous	11	0	0	11
+rust/regexp	zig	v8	11	11	0	0
+rust/regexp	zig	zig-previous	11	5	0	6
+rust/regexp	v8	zig-previous	11	0	0	11
+rust/strings	zig	v8	11	0	0	11
+rust/strings	zig	zig-previous	11	6	0	5
+rust/strings	v8	zig-previous	11	11	0	0
+rust/sumSquares	zig	v8	11	11	0	0
+rust/sumSquares	zig	zig-previous	11	11	0	0
+rust/sumSquares	v8	zig-previous	11	0	0	11
+rust/typedArray	zig	v8	11	11	0	0
+rust/typedArray	zig	zig-previous	11	9	0	2
+rust/typedArray	v8	zig-previous	11	0	0	11
+startup/print	zig	v8	201	201	0	0
+startup/print	zig	zig-previous	201	115	0	86
+startup/print	v8	zig-previous	201	0	0	201
+wasm/integer	zig	v8	11	0	0	11
+wasm/integer	zig	zig-previous	11	9	0	2
+wasm/integer	v8	zig-previous	11	11	0	0
+wasm/interop	zig	v8	11	11	0	0
+wasm/interop	zig	zig-previous	11	8	0	3
+wasm/interop	v8	zig-previous	11	0	0	11
+wasm/oscillator	zig	v8	11	2	0	9
+wasm/oscillator	zig	zig-previous	11	8	0	3
+wasm/oscillator	v8	zig-previous	11	10	0	1
+wasm/recursion	zig	v8	11	0	0	11
+wasm/recursion	zig	zig-previous	11	7	0	4
+wasm/recursion	v8	zig-previous	11	11	0	0
+wasm/simd	zig	v8	11	11	0	0
+wasm/simd	zig	zig-previous	11	4	0	7
+wasm/simd	v8	zig-previous	11	0	0	11
+wasm/stencil	zig	v8	11	0	0	11
+wasm/stencil	zig	zig-previous	11	5	0	6
+wasm/stencil	v8	zig-previous	11	11	0	0
+zig/allocation	zig	v8	11	11	0	0
+zig/allocation	zig	zig-previous	11	11	0	0
+zig/allocation	v8	zig-previous	11	0	0	11
+zig/bitwise	zig	v8	11	11	0	0
+zig/bitwise	zig	zig-previous	11	8	0	3
+zig/bitwise	v8	zig-previous	11	0	0	11
+zig/branch	zig	v8	11	11	0	0
+zig/branch	zig	zig-previous	11	7	0	4
+zig/branch	v8	zig-previous	11	0	0	11
+zig/calls	zig	v8	11	11	0	0
+zig/calls	zig	zig-previous	11	11	0	0
+zig/calls	v8	zig-previous	11	0	0	11
+zig/dense-read	zig	v8	11	10	0	1
+zig/dense-read	zig	zig-previous	11	9	0	2
+zig/dense-read	v8	zig-previous	11	1	0	10
+zig/f64-dot	zig	v8	11	2	0	9
+zig/f64-dot	zig	zig-previous	11	6	0	5
+zig/f64-dot	v8	zig-previous	11	10	0	1
+zig/i32-write	zig	v8	11	11	0	0
+zig/i32-write	zig	zig-previous	11	9	0	2
+zig/i32-write	v8	zig-previous	11	0	0	11
+zig/json	zig	v8	11	11	0	0
+zig/json	zig	zig-previous	11	8	0	3
+zig/json	v8	zig-previous	11	0	0	11
+zig/map	zig	v8	11	11	0	0
+zig/map	zig	zig-previous	11	8	0	3
+zig/map	v8	zig-previous	11	0	0	11
+zig/map-mixed	zig	v8	11	10	0	1
+zig/map-mixed	zig	zig-previous	11	9	0	2
+zig/map-mixed	v8	zig-previous	11	2	0	9
+zig/properties	zig	v8	11	11	0	0
+zig/properties	zig	zig-previous	11	11	0	0
+zig/properties	v8	zig-previous	11	0	0	11
+zig/recursive	zig	v8	11	11	0	0
+zig/recursive	zig	zig-previous	11	11	0	0
+zig/recursive	v8	zig-previous	11	0	0	11
+zig/regexp	zig	v8	11	11	0	0
+zig/regexp	zig	zig-previous	11	7	0	4
+zig/regexp	v8	zig-previous	11	0	0	11
+zig/string	zig	v8	11	11	0	0
+zig/string	zig	zig-previous	11	11	0	0
+zig/string	v8	zig-previous	11	0	0	11
+zig/sum	zig	v8	11	11	0	0
+zig/sum	zig	zig-previous	11	11	0	0
+zig/sum	v8	zig-previous	11	0	0	11
+">libraries/acorn	zig	11	65483597.000000030	11.85	42408	1222358
+libraries/acorn	v8	11	4517826.086956525	8.12	122648	1084381
+libraries/acorn	zig-previous	11	71782810.000000045	10.28	40112	1154653
+libraries/babel	zig	11	85464094.499999925	5.26	169148	2059521
+libraries/babel	v8	11	8412249.999999991	9.17	175604	1760099
+libraries/babel	zig-previous	11	95042123.500000000	7.51	170692	2251795
+libraries/handlebars	zig	11	911221.590909091	6.64	16420	1046847
+libraries/handlebars	v8	11	148126.822157434	4.72	49712	1027479
+libraries/handlebars	zig-previous	11	1163763.890243904	7.46	15596	1050058
+libraries/lodash	zig	11	1746560.999999999	7.02	17216	1058067
+libraries/lodash	v8	11	374767.175572519	6.51	44532	985023
+libraries/lodash	zig-previous	11	2642397.999999999	11.29	16848	1058359
+libraries/marked	zig	11	5682438.722222229	6.83	18700	1036570
+libraries/marked	v8	11	708422.535211268	4.84	67804	1014480
+libraries/marked	zig-previous	11	5796180.249999999	6.40	18032	1034399
+libraries/mustache	zig	11	1390103.270270269	5.34	9620	1038205
+libraries/mustache	v8	11	168841.666666667	5.48	38636	1047407
+libraries/mustache	zig-previous	11	1608914.671875000	7.56	9108	1040436
+libraries/pako	zig	11	3665752.392857139	4.30	29796	1009622
+libraries/pako	v8	11	921112.068965517	3.72	86952	1034594
+libraries/pako	zig-previous	11	4776192.750000002	5.19	27432	1072430
+libraries/prettier	zig	11	70780612.499999955	11.20	101140	1572983
+libraries/prettier	v8	11	6893999.999999996	14.95	122020	1116085
+libraries/prettier	zig-previous	11	81729807.999999985	13.98	113548	1839086
+libraries/react	zig	11	2593256.368421054	16.98	14512	1059571
+libraries/react	v8	11	156445.141065831	7.57	66576	1026910
+libraries/react	zig-previous	11	3924833.423076927	16.44	16816	1001705
+libraries/typescript	zig	11	62198752.000000015	9.87	156120	1736183
+libraries/typescript	v8	11	7881099.999999993	12.10	173252	1199762
+libraries/typescript	zig-previous	11	68983055.499999985	7.69	227056	1882942
+load/acorn	zig	11	168430569.000000000	12.99	25640	167967
+load/acorn	v8	11	91624387.000000000	9.64	42832	88101
+load/acorn	zig-previous	11	178918613.000000000	6.67	23828	178471
+load/babel	zig	11	546114601.000000000	12.07	169024	545554
+load/babel	v8	11	236524129.000000000	11.57	53768	233964
+load/babel	zig-previous	11	575985555.000000000	9.60	170644	575390
+load/handlebars	zig	11	29975312.000000000	10.74	16236	29281
+load/handlebars	v8	11	23991221.000000000	8.73	30984	21005
+load/handlebars	zig-previous	11	31315333.000000000	6.74	15400	30236
+load/lodash	zig	11	28791388.000000000	9.77	16960	28370
+load/lodash	v8	11	28828067.000000000	5.74	35640	25745
+load/lodash	zig-previous	11	32729830.000000000	8.83	16468	32327
+load/marked	zig	11	33285951.000000000	10.43	18508	32855
+load/marked	v8	11	43136911.000000000	16.30	37760	40645
+load/marked	zig-previous	11	35766123.000000000	11.30	17972	35323
+load/mustache	zig	11	9434144.000000000	8.72	9492	9052
+load/mustache	v8	11	17196089.000000000	3.43	30204	13829
+load/mustache	zig-previous	11	9609931.000000000	7.41	8980	9255
+load/pako	zig	11	38910855.000000000	7.01	12092	38481
+load/pako	v8	11	50688639.000000000	6.22	32712	47148
+load/pako	zig-previous	11	84350499.000000000	4.84	11660	83973
+load/prettier	zig	11	303782204.000000000	9.78	101076	303284
+load/prettier	v8	11	152406307.000000000	11.42	47376	148846
+load/prettier	zig-previous	11	353616460.000000000	11.26	113484	353140
+load/react	zig	11	20537981.000000000	13.82	14204	18797
+load/react	v8	11	22694884.000000000	8.40	31864	19141
+load/react	zig-previous	11	23953722.000000000	5.82	16744	23239
+load/typescript	zig	11	577826439.000000000	7.84	156120	577253
+load/typescript	v8	11	252625129.000000000	7.78	68580	250117
+load/typescript	zig-previous	11	637063042.000000000	5.28	227056	636473
+octane/deltablue	zig	11	335353.383211679	8.65	11072	1036872
+octane/deltablue	v8	11	44642.512077295	5.51	48800	1024120
+octane/deltablue	zig-previous	11	1014678.567010310	6.69	8596	992218
+octane/navier-stokes	zig	11	4064737.124999999	6.78	9300	295085
+octane/navier-stokes	v8	11	2426375.000000000	7.68	35572	215817
+octane/navier-stokes	zig-previous	11	4175251.375000002	4.95	8560	445814
+octane/raytrace	zig	11	2844171.371428570	12.71	17000	1046946
+octane/raytrace	v8	11	413518.072289157	10.74	41068	1032837
+octane/raytrace	zig-previous	11	12095287.749999996	7.59	15708	1034801
+octane/richards	zig	11	62404.051461245	4.07	7896	1051718
+octane/richards	v8	11	44201.318681319	4.68	32496	1042515
+octane/richards	zig-previous	11	633096.905063291	4.33	7024	1049589
+octane/splay	zig	11	1519151.781250000	11.07	147672	559681
+octane/splay	v8	11	289718.750000000	7.12	165856	320747
+octane/splay	zig-previous	11	1737584.750000000	12.58	146800	613897
+rust/bigint	zig	11	1057.711682809	6.84	6360	1040483
+rust/bigint	v8	11	2586.923997606	7.56	30096	1013631
+rust/bigint	zig-previous	11	1019.223937868	4.61	6000	1038009
+rust/bitwise	zig	11	5153.240968208	3.49	5976	1027568
+rust/bitwise	v8	11	5135.442386831	3.30	28936	1028900
+rust/bitwise	zig-previous	11	5092.488924051	3.39	5488	1026588
+rust/branches	zig	11	15978.955998782	3.36	5976	979041
+rust/branches	v8	11	11267.628205128	6.91	27892	1059906
+rust/branches	zig-previous	11	15149.954381753	4.56	5488	976137
+rust/callbacks	zig	11	1376.396159741	7.03	10072	960976
+rust/callbacks	v8	11	2973.791714614	6.80	31028	992782
+rust/callbacks	zig-previous	11	1365.550711328	5.79	9584	965047
+rust/denseArray	zig	11	1677.589035436	4.24	23000	972802
+rust/denseArray	v8	11	1875.246548323	3.92	32732	990732
+rust/denseArray	zig-previous	11	1802.431006138	3.50	22512	973074
+rust/json	zig	11	9537.303296068	9.45	6744	1045188
+rust/json	v8	11	15314.606741573	8.84	32572	985057
+rust/json	zig-previous	11	9483.163917717	8.07	6256	1042166
+rust/maps	zig	11	938.869249417	11.14	17112	1040858
+rust/maps	v8	11	4213.429054054	5.89	30680	1020799
+rust/maps	zig-previous	11	1013.229928224	8.94	16624	1038479
+rust/objects	zig	11	743.027936138	2.49	6616	1031254
+rust/objects	v8	11	1261.640319796	3.22	29744	1002530
+rust/objects	zig-previous	11	753.013745653	4.43	6128	1018344
+rust/recursion	zig	11	105.912058892	4.59	6104	1032752
+rust/recursion	v8	11	4012.588481338	4.58	27516	1020566
+rust/recursion	zig-previous	11	140.666165785	7.00	5616	1043561
+rust/regexp	zig	11	2823.444510269	6.66	7128	1009058
+rust/regexp	v8	11	7523.061899038	5.58	30456	1042271
+rust/regexp	zig-previous	11	2696.388684771	6.46	6512	1001584
+rust/strings	zig	11	3619.492867435	2.78	10456	1014460
+rust/strings	v8	11	1779.449242532	3.13	33112	980393
+rust/strings	zig-previous	11	3662.901133041	5.04	10096	1017366
+rust/sumSquares	zig	11	37.850082050	4.22	5848	990414
+rust/sumSquares	v8	11	12854.788877446	4.76	29600	970549
+rust/sumSquares	zig-previous	11	70.586650357	8.58	5488	1026587
+rust/typedArray	zig	11	887.110734168	7.42	15320	1040228
+rust/typedArray	v8	11	3753.271028037	6.09	72216	1014874
+rust/typedArray	zig-previous	11	939.696776856	6.74	14832	1045874
+startup/print	zig	201	1637500.000000000	5.23	4312	1306
+startup/print	v8	201	9069770.000000000	4.02	17020	6431
+startup/print	zig-previous	201	1646799.000000000	4.76	4080	1324
+wasm/integer	zig	11	24386.931034483	3.79	6360	960217
+wasm/integer	v8	11	23602.167896679	3.18	30896	967962
+wasm/integer	zig-previous	11	24403.574317739	3.48	6000	961793
+wasm/interop	zig	11	253.516500842	4.92	6232	1040405
+wasm/interop	v8	11	2431.278823982	4.95	30692	1053091
+wasm/interop	zig-previous	11	256.731612838	4.44	6000	1038077
+wasm/oscillator	zig	11	109717.729166667	3.39	6360	1035860
+wasm/oscillator	v8	11	108849.780701754	3.07	30412	1046643
+wasm/oscillator	zig-previous	11	110066.481277533	3.81	6000	1036001
+wasm/recursion	zig	11	10292.485276074	4.24	6360	1028287
+wasm/recursion	v8	11	5442.468159859	4.32	30032	1005229
+wasm/recursion	zig-previous	11	10491.982180738	4.17	6000	1027507
+wasm/simd	zig	11	6075.101630964	3.03	6360	1018950
+wasm/simd	v8	11	6562.450851900	1.75	32348	1024318
+wasm/simd	zig-previous	11	6008.564894636	3.02	6000	1015555
+wasm/stencil	zig	11	34137.170348059	4.04	6616	988584
+wasm/stencil	v8	11	24670.677799607	2.29	30036	975746
+wasm/stencil	zig-previous	11	34665.318307906	4.43	6256	990140
+zig/allocation	zig	11	99.501560440	3.40	6872	963467
+zig/allocation	v8	11	2499.341104916	9.34	46368	1051304
+zig/allocation	zig-previous	11	151.322511037	4.20	6512	995981
+zig/bitwise	zig	11	20363.461065574	3.53	6872	1027323
+zig/bitwise	v8	11	128196.153846154	3.38	29852	1033134
+zig/bitwise	zig-previous	11	20310.972154472	3.03	6508	1028644
+zig/branch	zig	11	30721.399444787	2.43	6872	1038079
+zig/branch	v8	11	42540.391156463	4.26	28748	971229
+zig/branch	zig-previous	11	30706.648557397	3.04	6504	1038715
+zig/calls	zig	11	99.499453837	3.16	6872	963976
+zig/calls	v8	11	26558.090185676	3.59	29928	1047638
+zig/calls	zig-previous	11	143.390484981	3.30	6508	990930
+zig/dense-read	zig	11	10412.959108567	2.58	6872	999802
+zig/dense-read	v8	11	12415.099071984	2.80	29736	977855
+zig/dense-read	zig-previous	11	10461.725445026	3.35	6508	1000916
+zig/f64-dot	zig	11	10360.904064869	3.72	6872	1000465
+zig/f64-dot	v8	11	10125.943497951	1.78	30664	1010123
+zig/f64-dot	zig-previous	11	10314.450123916	2.82	6508	1000483
+zig/i32-write	zig	11	6360.975238701	6.03	6872	966275
+zig/i32-write	v8	11	7227.139020335	16.62	29016	971359
+zig/i32-write	zig-previous	11	6507.599531616	6.56	6504	967387
+zig/json	zig	11	20142.620270808	6.91	6880	1026159
+zig/json	v8	11	32046.526449968	5.17	30352	1048333
+zig/json	zig-previous	11	22205.190403155	3.60	6492	1026075
+zig/map	zig	11	2605.717491902	7.59	21136	1030609
+zig/map	v8	11	16480.547312892	6.61	33512	1025776
+zig/map	zig-previous	11	2583.849514563	9.13	20884	1026273
+zig/map-mixed	zig	11	20652.260788382	6.70	19868	1019726
+zig/map-mixed	v8	11	24748.768472906	5.73	32828	1045691
+zig/map-mixed	zig-previous	11	20491.095744681	4.18	19484	1017714
+zig/properties	zig	11	90.492824052	4.50	6872	957168
+zig/properties	v8	11	29051.258440761	5.45	28580	1049640
+zig/properties	zig-previous	11	135.861758280	4.13	6508	969579
+zig/recursive	zig	11	136.112305617	4.43	6872	986857
+zig/recursive	v8	11	22234.740706746	4.04	28376	1040422
+zig/recursive	zig-previous	11	696.346946411	5.15	6504	960709
+zig/regexp	zig	11	13446.180859375	9.78	7436	1018546
+zig/regexp	v8	11	24073.164556962	10.55	30732	1037786
+zig/regexp	zig-previous	11	13252.793400477	4.98	7060	1019491
+zig/string	zig	11	107.737588001	1.91	6872	967949
+zig/string	v8	11	2659.776446679	3.54	31148	1029493
+zig/string	zig-previous	11	155.602915016	2.74	6508	972908
+zig/sum	zig	11	39.185050326	3.65	6872	1027687
+zig/sum	v8	11	85358.361774744	4.61	29556	1016693
+zig/sum	zig-previous	11	121.024801104	3.38	6508	971666</pre>
+<pre hidden data-run="JIT · seed 19937" data-pairs="guarded/array-copy	zig	v8	11	0	0	11
+guarded/array-copy	zig	zig-previous	11	11	0	0
+guarded/array-copy	v8	zig-previous	11	11	0	0
+guarded/array-moves	zig	v8	11	0	0	11
+guarded/array-moves	zig	zig-previous	11	11	0	0
+guarded/array-moves	v8	zig-previous	11	11	0	0
+guarded/array-wrapper	zig	v8	11	0	0	11
+guarded/array-wrapper	zig	zig-previous	11	11	0	0
+guarded/array-wrapper	v8	zig-previous	11	11	0	0
+guarded/column-read	zig	v8	11	5	0	6
+guarded/column-read	zig	zig-previous	11	11	0	0
+guarded/column-read	v8	zig-previous	11	11	0	0
+guarded/construct	zig	v8	11	0	0	11
+guarded/construct	zig	zig-previous	11	11	0	0
+guarded/construct	v8	zig-previous	11	11	0	0
+guarded/dictionary	zig	v8	11	11	0	0
+guarded/dictionary	zig	zig-previous	11	11	0	0
+guarded/dictionary	v8	zig-previous	11	11	0	0
+guarded/field-read	zig	v8	11	0	0	11
+guarded/field-read	zig	zig-previous	11	11	0	0
+guarded/field-read	v8	zig-previous	11	11	0	0
+guarded/field-write	zig	v8	11	0	0	11
+guarded/field-write	zig	zig-previous	11	11	0	0
+guarded/field-write	v8	zig-previous	11	11	0	0
+guarded/gaps	zig	v8	11	0	0	11
+guarded/gaps	zig	zig-previous	11	11	0	0
+guarded/gaps	v8	zig-previous	11	11	0	0
+guarded/integer-join	zig	v8	11	0	0	11
+guarded/integer-join	zig	zig-previous	11	11	0	0
+guarded/integer-join	v8	zig-previous	11	11	0	0
+guarded/iterators	zig	v8	11	0	0	11
+guarded/iterators	zig	zig-previous	11	11	0	0
+guarded/iterators	v8	zig-previous	11	11	0	0
+guarded/keyed	zig	v8	11	11	0	0
+guarded/keyed	zig	zig-previous	11	11	0	0
+guarded/keyed	v8	zig-previous	11	10	0	1
+guarded/lexical	zig	v8	11	0	0	11
+guarded/lexical	zig	zig-previous	11	11	0	0
+guarded/lexical	v8	zig-previous	11	11	0	0
+guarded/literal-keys	zig	v8	11	11	0	0
+guarded/literal-keys	zig	zig-previous	11	11	0	0
+guarded/literal-keys	v8	zig-previous	11	11	0	0
+guarded/math-call	zig	v8	11	11	0	0
+guarded/math-call	zig	zig-previous	11	11	0	0
+guarded/math-call	v8	zig-previous	11	11	0	0
+guarded/math-forward	zig	v8	11	0	0	11
+guarded/math-forward	zig	zig-previous	11	11	0	0
+guarded/math-forward	v8	zig-previous	11	11	0	0
+guarded/math-map	zig	v8	11	11	0	0
+guarded/math-map	zig	zig-previous	11	11	0	0
+guarded/math-map	v8	zig-previous	11	0	0	11
+guarded/math-reduce	zig	v8	11	11	0	0
+guarded/math-reduce	zig	zig-previous	11	11	0	0
+guarded/math-reduce	v8	zig-previous	11	0	0	11
+guarded/predicates	zig	v8	11	0	0	11
+guarded/predicates	zig	zig-previous	11	11	0	0
+guarded/predicates	v8	zig-previous	11	11	0	0
+guarded/record-assign	zig	v8	11	11	0	0
+guarded/record-assign	zig	zig-previous	11	11	0	0
+guarded/record-assign	v8	zig-previous	11	11	0	0
+guarded/record-attrs	zig	v8	11	0	0	11
+guarded/record-attrs	zig	zig-previous	11	11	0	0
+guarded/record-attrs	v8	zig-previous	11	11	0	0
+guarded/record-freeze	zig	v8	11	0	0	11
+guarded/record-freeze	zig	zig-previous	11	11	0	0
+guarded/record-freeze	v8	zig-previous	11	11	0	0
+guarded/record-spread	zig	v8	11	0	0	11
+guarded/record-spread	zig	zig-previous	11	11	0	0
+guarded/record-spread	v8	zig-previous	11	11	0	0
+guarded/ref-write	zig	v8	11	0	0	11
+guarded/ref-write	zig	zig-previous	11	11	0	0
+guarded/ref-write	v8	zig-previous	11	11	0	0
+guarded/sum-array	zig	v8	11	0	0	11
+guarded/sum-array	zig	zig-previous	11	11	0	0
+guarded/sum-array	v8	zig-previous	11	11	0	0
+guarded/sum-floats	zig	v8	11	11	0	0
+guarded/sum-floats	zig	zig-previous	11	11	0	0
+guarded/sum-floats	v8	zig-previous	11	10	0	1
+guarded/sum-integers	zig	v8	11	11	0	0
+guarded/sum-integers	zig	zig-previous	11	11	0	0
+guarded/sum-integers	v8	zig-previous	11	0	0	11
+guarded/sum-set	zig	v8	11	11	0	0
+guarded/sum-set	zig	zig-previous	11	11	0	0
+guarded/sum-set	v8	zig-previous	11	0	0	11
+guarded/text-fold	zig	v8	11	11	0	0
+guarded/text-fold	zig	zig-previous	11	5	0	6
+guarded/text-fold	v8	zig-previous	11	0	0	11
+guarded/typed-fields	zig	v8	11	0	0	11
+guarded/typed-fields	zig	zig-previous	11	7	0	4
+guarded/typed-fields	v8	zig-previous	11	11	0	0
+guarded/typed-getters	zig	v8	11	0	0	11
+guarded/typed-getters	zig	zig-previous	11	11	0	0
+guarded/typed-getters	v8	zig-previous	11	11	0	0
+guarded/typed-transfer	zig	v8	11	0	0	11
+guarded/typed-transfer	zig	zig-previous	11	11	0	0
+guarded/typed-transfer	v8	zig-previous	11	11	0	0
+guarded/view-copy	zig	v8	11	0	0	11
+guarded/view-copy	zig	zig-previous	11	11	0	0
+guarded/view-copy	v8	zig-previous	11	11	0	0
+guarded/word-fold	zig	v8	11	0	0	11
+guarded/word-fold	zig	zig-previous	11	5	0	6
+guarded/word-fold	v8	zig-previous	11	11	0	0
+guarded/word-offsets	zig	v8	11	0	0	11
+guarded/word-offsets	zig	zig-previous	11	3	0	8
+guarded/word-offsets	v8	zig-previous	11	11	0	0
+">guarded/array-copy	zig	11	5555.886015982	1.77	7592	956557
+guarded/array-copy	v8	11	4919.571713147	1.84	30848	1057818
+guarded/array-copy	zig-previous	11	7988.718715217	3.78	7212	979721
+guarded/array-moves	zig	11	10739.165144435	4.58	7336	1004592
+guarded/array-moves	v8	11	5224.396469212	3.59	31012	966656
+guarded/array-moves	zig-previous	11	16162.312036141	2.71	6956	1024685
+guarded/array-wrapper	zig	11	5180.939132734	2.61	6696	962223
+guarded/array-wrapper	v8	11	1437.300422888	2.50	30668	1018949
+guarded/array-wrapper	zig-previous	11	23281.270095694	2.94	6316	1031598
+guarded/column-read	zig	11	3159.574064483	1.29	6696	1033188
+guarded/column-read	v8	11	3159.891769444	1.11	30172	1043271
+guarded/column-read	zig-previous	11	6486.192503259	1.13	6316	965408
+guarded/construct	zig	11	5023.150846770	5.01	7464	1052246
+guarded/construct	v8	11	775.298637467	4.38	33060	971621
+guarded/construct	zig-previous	11	7898.501100456	4.36	7084	980129
+guarded/dictionary	zig	11	1496.412979177	1.73	6696	1016318
+guarded/dictionary	v8	11	4283.516483516	1.91	29564	1050918
+guarded/dictionary	zig-previous	11	7028.559448874	2.34	6316	969681
+guarded/field-read	zig	11	1166.216737446	0.94	6696	996166
+guarded/field-read	v8	11	546.992833001	2.88	30600	1054129
+guarded/field-read	zig-previous	11	5553.699878022	1.67	6316	956478
+guarded/field-write	zig	11	1260.205846162	2.37	6696	996781
+guarded/field-write	v8	11	493.058654119	2.67	30200	1048169
+guarded/field-write	zig-previous	11	6293.752444444	2.41	6316	964319
+guarded/gaps	zig	11	4187.302736173	2.81	28840	1039367
+guarded/gaps	v8	11	670.091842436	16.65	37964	1063052
+guarded/gaps	zig-previous	11	6268.114834956	1.55	28460	964723
+guarded/integer-join	zig	11	5907.221221751	2.03	6696	959793
+guarded/integer-join	v8	11	3124.394785847	2.36	31132	1043725
+guarded/integer-join	zig-previous	11	10863.122477761	0.98	6316	1008020
+guarded/iterators	zig	11	8825.753222342	3.23	7720	987633
+guarded/iterators	v8	11	967.511901880	2.28	31168	991226
+guarded/iterators	zig-previous	11	10398.167189133	3.37	7340	1002729
+guarded/keyed	zig	11	1514.263048806	1.91	6696	1016474
+guarded/keyed	v8	11	4184.607059607	2.98	29584	1050941
+guarded/keyed	zig-previous	11	6986.963592233	2.37	6316	970671
+guarded/lexical	zig	11	713.698321542	1.13	6696	959613
+guarded/lexical	v8	11	322.465881255	1.58	30468	1035491
+guarded/lexical	zig-previous	11	4000.491320000	1.53	6316	1041684
+guarded/literal-keys	zig	11	1519.614122855	1.82	6696	1017020
+guarded/literal-keys	v8	11	5337.364291089	1.71	29296	962519
+guarded/literal-keys	zig-previous	11	7069.426049348	1.87	6316	970406
+guarded/math-call	zig	11	1031.254660763	1.98	6696	981989
+guarded/math-call	v8	11	2567.380417007	2.59	30348	1035966
+guarded/math-call	zig-previous	11	21738.914476615	2.79	6316	1029641
+guarded/math-forward	zig	11	992.914660463	1.92	6872	980952
+guarded/math-forward	v8	11	111.132810333	2.77	30320	980694
+guarded/math-forward	zig-previous	11	24883.675944334	2.44	6444	1031784
+guarded/math-map	zig	11	3251.840007789	4.57	9384	1037012
+guarded/math-map	v8	11	8411.283794722	5.61	30744	993454
+guarded/math-map	zig-previous	11	6383.996851709	4.36	9004	963973
+guarded/math-reduce	zig	11	3850.488262007	2.04	6696	1041010
+guarded/math-reduce	v8	11	10609.129066107	3.32	30248	1011314
+guarded/math-reduce	zig-previous	11	8565.224855097	1.27	6316	985222
+guarded/predicates	zig	11	3275.411797495	2.78	6696	1035326
+guarded/predicates	v8	11	997.614151377	2.15	27952	986917
+guarded/predicates	zig-previous	11	13829.848955470	3.16	6440	1020770
+guarded/record-assign	zig	11	4050.127202780	4.66	7464	1042471
+guarded/record-assign	v8	11	6134.808975136	3.28	30212	967440
+guarded/record-assign	zig-previous	11	17545.871569317	3.93	7212	1025931
+guarded/record-attrs	zig	11	5692.978192236	3.65	7464	959511
+guarded/record-attrs	v8	11	937.868162693	1.75	30428	982993
+guarded/record-attrs	zig-previous	11	8201.938980263	2.41	7208	989711
+guarded/record-freeze	zig	11	9232.540309925	3.46	9768	992735
+guarded/record-freeze	v8	11	2287.824948569	2.60	30208	1033343
+guarded/record-freeze	zig-previous	11	21166.438206954	2.79	9516	1031152
+guarded/record-spread	zig	11	3898.197986313	4.48	7464	1043012
+guarded/record-spread	v8	11	932.214218255	2.15	30424	983094
+guarded/record-spread	zig-previous	11	5701.829725748	2.70	7212	957837
+guarded/ref-write	zig	11	973.503324572	1.54	6696	978287
+guarded/ref-write	v8	11	807.852358076	1.92	30148	1104236
+guarded/ref-write	zig-previous	11	4916.380021662	2.02	6316	1048601
+guarded/sum-array	zig	11	649.319710389	2.12	6696	1051590
+guarded/sum-array	v8	11	555.796304321	1.87	27856	1052073
+guarded/sum-array	zig-previous	11	770.404457915	3.15	7340	963242
+guarded/sum-floats	zig	11	605.711125502	0.90	6696	1049787
+guarded/sum-floats	v8	11	765.003521235	0.63	27760	967291
+guarded/sum-floats	zig-previous	11	828.713251725	0.83	7340	968350
+guarded/sum-integers	zig	11	145.954831625	3.34	6696	991039
+guarded/sum-integers	v8	11	2951.049157138	3.14	29980	1036313
+guarded/sum-integers	zig-previous	11	344.955832629	3.62	7340	1031588
+guarded/sum-set	zig	11	648.597768257	3.90	6696	959502
+guarded/sum-set	v8	11	1032.568155124	4.65	29960	991133
+guarded/sum-set	zig-previous	11	809.500892053	4.37	7340	965392
+guarded/text-fold	zig	11	1142.641615857	1.69	6696	989251
+guarded/text-fold	v8	11	1622.369291860	2.32	30816	1003918
+guarded/text-fold	zig-previous	11	1142.278222770	1.31	6316	990231
+guarded/typed-fields	zig	11	971.648448266	1.34	6696	979024
+guarded/typed-fields	v8	11	438.501850924	1.32	30768	1028123
+guarded/typed-fields	zig-previous	11	974.245797324	1.81	6316	977621
+guarded/typed-getters	zig	11	4804.080130044	3.59	6696	1050130
+guarded/typed-getters	v8	11	1941.788879304	5.01	30464	1031548
+guarded/typed-getters	zig-previous	11	23680.469454887	2.27	6444	1031436
+guarded/typed-transfer	zig	11	2577.812974587	1.41	6696	1027866
+guarded/typed-transfer	v8	11	459.157264564	1.69	30384	1045467
+guarded/typed-transfer	zig-previous	11	17595.648273407	1.37	6440	1024904
+guarded/view-copy	zig	11	6756.372596805	2.89	7720	966778
+guarded/view-copy	v8	11	1754.586264183	2.73	30712	1026905
+guarded/view-copy	zig-previous	11	24318.129866930	3.42	7340	1032842
+guarded/word-fold	zig	11	1773.495379386	2.10	6696	1020341
+guarded/word-fold	v8	11	1661.380503877	2.33	30232	1025727
+guarded/word-fold	zig-previous	11	1775.190917796	2.26	6316	1020543
+guarded/word-offsets	zig	11	712.788224406	2.01	6696	957377
+guarded/word-offsets	v8	11	443.123230782	1.63	30432	1040242
+guarded/word-offsets	zig-previous	11	713.234323549	2.18	6316	957938</pre>
+<pre hidden data-run="Main · seed 481516" data-pairs="libraries/acorn	zig	v8	11	0	0	11
+libraries/acorn	zig	zig-previous	11	11	0	0
+libraries/acorn	v8	zig-previous	11	11	0	0
+libraries/babel	zig	v8	11	0	0	11
+libraries/babel	zig	zig-previous	11	11	0	0
+libraries/babel	v8	zig-previous	11	11	0	0
+libraries/handlebars	zig	v8	11	0	0	11
+libraries/handlebars	zig	zig-previous	11	11	0	0
+libraries/handlebars	v8	zig-previous	11	11	0	0
+libraries/lodash	zig	v8	11	0	0	11
+libraries/lodash	zig	zig-previous	11	11	0	0
+libraries/lodash	v8	zig-previous	11	11	0	0
+libraries/marked	zig	v8	11	0	0	11
+libraries/marked	zig	zig-previous	11	10	0	1
+libraries/marked	v8	zig-previous	11	11	0	0
+libraries/mustache	zig	v8	11	0	0	11
+libraries/mustache	zig	zig-previous	11	11	0	0
+libraries/mustache	v8	zig-previous	11	11	0	0
+libraries/pako	zig	v8	11	0	0	11
+libraries/pako	zig	zig-previous	11	11	0	0
+libraries/pako	v8	zig-previous	11	11	0	0
+libraries/prettier	zig	v8	11	0	0	11
+libraries/prettier	zig	zig-previous	11	10	0	1
+libraries/prettier	v8	zig-previous	11	11	0	0
+libraries/react	zig	v8	11	0	0	11
+libraries/react	zig	zig-previous	11	11	0	0
+libraries/react	v8	zig-previous	11	11	0	0
+libraries/typescript	zig	v8	11	0	0	11
+libraries/typescript	zig	zig-previous	11	11	0	0
+libraries/typescript	v8	zig-previous	11	11	0	0
+load/acorn	zig	v8	11	0	0	11
+load/acorn	zig	zig-previous	11	11	0	0
+load/acorn	v8	zig-previous	11	11	0	0
+load/babel	zig	v8	11	0	0	11
+load/babel	zig	zig-previous	11	10	0	1
+load/babel	v8	zig-previous	11	11	0	0
+load/handlebars	zig	v8	11	0	0	11
+load/handlebars	zig	zig-previous	11	11	0	0
+load/handlebars	v8	zig-previous	11	11	0	0
+load/lodash	zig	v8	11	9	0	2
+load/lodash	zig	zig-previous	11	11	0	0
+load/lodash	v8	zig-previous	11	7	0	4
+load/marked	zig	v8	11	11	0	0
+load/marked	zig	zig-previous	11	10	0	1
+load/marked	v8	zig-previous	11	0	0	11
+load/mustache	zig	v8	11	11	0	0
+load/mustache	zig	zig-previous	11	8	0	3
+load/mustache	v8	zig-previous	11	0	0	11
+load/pako	zig	v8	11	11	0	0
+load/pako	zig	zig-previous	11	11	0	0
+load/pako	v8	zig-previous	11	11	0	0
+load/prettier	zig	v8	11	0	0	11
+load/prettier	zig	zig-previous	11	11	0	0
+load/prettier	v8	zig-previous	11	11	0	0
+load/react	zig	v8	11	10	0	1
+load/react	zig	zig-previous	11	10	0	1
+load/react	v8	zig-previous	11	9	0	2
+load/typescript	zig	v8	11	0	0	11
+load/typescript	zig	zig-previous	11	11	0	0
+load/typescript	v8	zig-previous	11	11	0	0
+octane/deltablue	zig	v8	11	0	0	11
+octane/deltablue	zig	zig-previous	11	11	0	0
+octane/deltablue	v8	zig-previous	11	11	0	0
+octane/navier-stokes	zig	v8	11	0	0	11
+octane/navier-stokes	zig	zig-previous	11	11	0	0
+octane/navier-stokes	v8	zig-previous	11	11	0	0
+octane/raytrace	zig	v8	11	0	0	11
+octane/raytrace	zig	zig-previous	11	11	0	0
+octane/raytrace	v8	zig-previous	11	11	0	0
+octane/richards	zig	v8	11	0	0	11
+octane/richards	zig	zig-previous	11	11	0	0
+octane/richards	v8	zig-previous	11	11	0	0
+octane/splay	zig	v8	11	0	0	11
+octane/splay	zig	zig-previous	11	11	0	0
+octane/splay	v8	zig-previous	11	11	0	0
+rust/bigint	zig	v8	11	11	0	0
+rust/bigint	zig	zig-previous	11	11	0	0
+rust/bigint	v8	zig-previous	11	0	0	11
+rust/bitwise	zig	v8	11	1	0	10
+rust/bitwise	zig	zig-previous	11	8	0	3
+rust/bitwise	v8	zig-previous	11	10	0	1
+rust/branches	zig	v8	11	1	0	10
+rust/branches	zig	zig-previous	11	8	0	3
+rust/branches	v8	zig-previous	11	9	0	2
+rust/callbacks	zig	v8	11	11	0	0
+rust/callbacks	zig	zig-previous	11	9	0	2
+rust/callbacks	v8	zig-previous	11	0	0	11
+rust/denseArray	zig	v8	11	11	0	0
+rust/denseArray	zig	zig-previous	11	11	0	0
+rust/denseArray	v8	zig-previous	11	1	0	10
+rust/json	zig	v8	11	11	0	0
+rust/json	zig	zig-previous	11	6	0	5
+rust/json	v8	zig-previous	11	0	0	11
+rust/maps	zig	v8	11	11	0	0
+rust/maps	zig	zig-previous	11	7	0	4
+rust/maps	v8	zig-previous	11	0	0	11
+rust/objects	zig	v8	11	11	0	0
+rust/objects	zig	zig-previous	11	6	0	5
+rust/objects	v8	zig-previous	11	0	0	11
+rust/recursion	zig	v8	11	11	0	0
+rust/recursion	zig	zig-previous	11	11	0	0
+rust/recursion	v8	zig-previous	11	0	0	11
+rust/regexp	zig	v8	11	11	0	0
+rust/regexp	zig	zig-previous	11	4	0	7
+rust/regexp	v8	zig-previous	11	0	0	11
+rust/strings	zig	v8	11	0	0	11
+rust/strings	zig	zig-previous	11	5	0	6
+rust/strings	v8	zig-previous	11	11	0	0
+rust/sumSquares	zig	v8	11	11	0	0
+rust/sumSquares	zig	zig-previous	11	11	0	0
+rust/sumSquares	v8	zig-previous	11	0	0	11
+rust/typedArray	zig	v8	11	11	0	0
+rust/typedArray	zig	zig-previous	11	10	0	1
+rust/typedArray	v8	zig-previous	11	0	0	11
+startup/print	zig	v8	201	201	0	0
+startup/print	zig	zig-previous	201	106	0	95
+startup/print	v8	zig-previous	201	0	0	201
+wasm/integer	zig	v8	11	0	0	11
+wasm/integer	zig	zig-previous	11	4	0	7
+wasm/integer	v8	zig-previous	11	10	0	1
+wasm/interop	zig	v8	11	11	0	0
+wasm/interop	zig	zig-previous	11	10	0	1
+wasm/interop	v8	zig-previous	11	0	0	11
+wasm/oscillator	zig	v8	11	2	0	9
+wasm/oscillator	zig	zig-previous	11	6	0	5
+wasm/oscillator	v8	zig-previous	11	9	0	2
+wasm/recursion	zig	v8	11	0	0	11
+wasm/recursion	zig	zig-previous	11	6	0	5
+wasm/recursion	v8	zig-previous	11	11	0	0
+wasm/simd	zig	v8	11	11	0	0
+wasm/simd	zig	zig-previous	11	8	0	3
+wasm/simd	v8	zig-previous	11	0	0	11
+wasm/stencil	zig	v8	11	0	0	11
+wasm/stencil	zig	zig-previous	11	3	0	8
+wasm/stencil	v8	zig-previous	11	11	0	0
+zig/allocation	zig	v8	11	11	0	0
+zig/allocation	zig	zig-previous	11	11	0	0
+zig/allocation	v8	zig-previous	11	0	0	11
+zig/bitwise	zig	v8	11	11	0	0
+zig/bitwise	zig	zig-previous	11	7	0	4
+zig/bitwise	v8	zig-previous	11	0	0	11
+zig/branch	zig	v8	11	11	0	0
+zig/branch	zig	zig-previous	11	8	0	3
+zig/branch	v8	zig-previous	11	0	0	11
+zig/calls	zig	v8	11	11	0	0
+zig/calls	zig	zig-previous	11	11	0	0
+zig/calls	v8	zig-previous	11	0	0	11
+zig/dense-read	zig	v8	11	10	0	1
+zig/dense-read	zig	zig-previous	11	9	0	2
+zig/dense-read	v8	zig-previous	11	1	0	10
+zig/f64-dot	zig	v8	11	1	0	10
+zig/f64-dot	zig	zig-previous	11	8	0	3
+zig/f64-dot	v8	zig-previous	11	10	0	1
+zig/i32-write	zig	v8	11	11	0	0
+zig/i32-write	zig	zig-previous	11	11	0	0
+zig/i32-write	v8	zig-previous	11	2	0	9
+zig/json	zig	v8	11	11	0	0
+zig/json	zig	zig-previous	11	8	0	3
+zig/json	v8	zig-previous	11	0	0	11
+zig/map	zig	v8	11	11	0	0
+zig/map	zig	zig-previous	11	8	0	3
+zig/map	v8	zig-previous	11	0	0	11
+zig/map-mixed	zig	v8	11	11	0	0
+zig/map-mixed	zig	zig-previous	11	10	0	1
+zig/map-mixed	v8	zig-previous	11	1	0	10
+zig/properties	zig	v8	11	11	0	0
+zig/properties	zig	zig-previous	11	11	0	0
+zig/properties	v8	zig-previous	11	0	0	11
+zig/recursive	zig	v8	11	11	0	0
+zig/recursive	zig	zig-previous	11	11	0	0
+zig/recursive	v8	zig-previous	11	0	0	11
+zig/regexp	zig	v8	11	11	0	0
+zig/regexp	zig	zig-previous	11	8	0	3
+zig/regexp	v8	zig-previous	11	0	0	11
+zig/string	zig	v8	11	11	0	0
+zig/string	zig	zig-previous	11	11	0	0
+zig/string	v8	zig-previous	11	0	0	11
+zig/sum	zig	v8	11	11	0	0
+zig/sum	zig	zig-previous	11	11	0	0
+zig/sum	v8	zig-previous	11	0	0	11
+">libraries/acorn	zig	11	63418481.999999985	6.37	42424	1266139
+libraries/acorn	v8	11	4304136.363636365	3.50	122588	1083531
+libraries/acorn	zig-previous	11	69302507.000000045	5.08	40112	1090405
+libraries/babel	zig	11	82006159.500000030	2.19	169152	1985478
+libraries/babel	v8	11	8342833.333333336	5.42	181680	1963263
+libraries/babel	zig-previous	11	86999903.000000015	1.17	170688	2098564
+libraries/handlebars	zig	11	889953.700000000	5.47	16420	1041829
+libraries/handlebars	v8	11	150857.352941177	3.05	49496	1030002
+libraries/handlebars	zig-previous	11	1150227.866666667	4.92	15592	1048084
+libraries/lodash	zig	11	1685733.534482759	8.68	17216	1060565
+libraries/lodash	v8	11	362518.656716418	2.82	44496	979917
+libraries/lodash	zig-previous	11	2292922.977272727	8.16	16848	1070592
+libraries/marked	zig	11	4859952.449999997	3.60	18696	1022077
+libraries/marked	v8	11	686659.420289855	4.46	67728	1002721
+libraries/marked	zig-previous	11	5325889.499999997	7.06	18032	1017143
+libraries/mustache	zig	11	1346300.628205128	2.31	9620	1035352
+libraries/mustache	v8	11	164183.168316832	1.75	38664	1044934
+libraries/mustache	zig-previous	11	1557863.359375000	3.34	9112	1038128
+libraries/pako	zig	11	3728895.535714287	5.20	29796	1000944
+libraries/pako	v8	11	920463.636363636	3.20	86812	1032695
+libraries/pako	zig-previous	11	4630617.863636362	3.85	27532	1071091
+libraries/prettier	zig	11	67446357.999999970	6.96	101140	1582288
+libraries/prettier	v8	11	6259937.500000007	5.08	125708	1099483
+libraries/prettier	zig-previous	11	77458933.000000000	6.16	113552	1689029
+libraries/react	zig	11	2199942.782608698	4.85	14516	1065944
+libraries/react	v8	11	145571.428571428	1.51	66232	1022024
+libraries/react	zig-previous	11	3332301.766666666	4.17	16816	979668
+libraries/typescript	zig	11	56662552.000000007	2.18	156120	1689426
+libraries/typescript	v8	11	6946166.666666671	2.63	183744	1187061
+libraries/typescript	zig-previous	11	63287160.999999970	3.73	227056	1849549
+load/acorn	zig	11	149318645.000000000	6.92	25640	148861
+load/acorn	v8	11	86196252.000000000	5.41	42808	82650
+load/acorn	zig-previous	11	158883394.000000000	5.72	23828	158419
+load/babel	zig	11	526914662.000000000	4.22	169024	526340
+load/babel	v8	11	231713085.000000000	6.83	54216	229143
+load/babel	zig-previous	11	542836431.000000000	3.50	170644	542351
+load/handlebars	zig	11	26695298.000000000	2.47	16240	26299
+load/handlebars	v8	11	22357237.000000000	3.87	30656	19764
+load/handlebars	zig-previous	11	30210435.000000000	2.95	15400	28731
+load/lodash	zig	11	27851257.000000000	6.22	16960	27035
+load/lodash	v8	11	28817042.000000000	1.76	35700	26122
+load/lodash	zig-previous	11	31223772.000000000	3.32	16468	30126
+load/marked	zig	11	30117889.000000000	6.88	18508	29450
+load/marked	v8	11	38063553.000000000	5.30	36908	34672
+load/marked	zig-previous	11	30926494.000000000	4.96	17972	30535
+load/mustache	zig	11	9346462.000000000	7.73	9492	8773
+load/mustache	v8	11	16370736.000000000	4.66	30160	13791
+load/mustache	zig-previous	11	9731287.000000000	3.39	8980	9263
+load/pako	zig	11	36631627.000000000	2.81	12092	35835
+load/pako	v8	11	50250130.000000000	6.43	32856	44538
+load/pako	zig-previous	11	84432501.000000000	3.90	11660	82757
+load/prettier	zig	11	295488934.000000000	6.07	101076	294978
+load/prettier	v8	11	151255248.000000000	5.75	49280	147263
+load/prettier	zig-previous	11	343245031.000000000	4.53	113484	342742
+load/react	zig	11	17998557.000000000	7.16	14204	17617
+load/react	v8	11	20220233.000000000	4.37	31908	17828
+load/react	zig-previous	11	23315859.000000000	2.73	16744	22132
+load/typescript	zig	11	537513613.000000000	1.86	156120	536946
+load/typescript	v8	11	244321037.000000000	7.07	66660	240722
+load/typescript	zig-previous	11	622184216.000000000	2.67	227056	621624
+octane/deltablue	zig	11	321348.636666667	6.15	11072	1036091
+octane/deltablue	v8	11	42890.043290043	4.28	48904	1022462
+octane/deltablue	zig-previous	11	1021553.910000000	5.43	8592	984142
+octane/navier-stokes	zig	11	3778438.500000000	2.16	9300	278201
+octane/navier-stokes	v8	11	2243250.000000000	2.13	35588	200054
+octane/navier-stokes	zig-previous	11	3954076.624999999	1.83	8560	427561
+octane/raytrace	zig	11	2497465.974358977	2.68	17000	1041445
+octane/raytrace	v8	11	390079.812206573	4.43	41268	1032046
+octane/raytrace	zig-previous	11	11338990.000000006	3.50	15708	1028723
+octane/richards	zig	11	64696.996770026	2.00	7896	1049638
+octane/richards	v8	11	45834.170854271	3.26	32480	1040497
+octane/richards	zig-previous	11	661788.072368422	4.22	7024	1050387
+octane/splay	zig	11	1301414.937500001	6.64	147672	498375
+octane/splay	v8	11	306156.250000000	11.70	165524	299731
+octane/splay	zig-previous	11	1516852.250000000	8.39	146800	537161
+rust/bigint	zig	11	999.313782668	2.73	6360	1041168
+rust/bigint	v8	11	2452.528201069	2.62	30124	1006872
+rust/bigint	zig-previous	11	1025.404516884	3.81	6000	1041820
+rust/bitwise	zig	11	4944.709325397	0.86	5976	1025574
+rust/bitwise	v8	11	4917.927308448	0.85	28872	1028074
+rust/bitwise	zig-previous	11	4940.280756319	0.60	5488	1025782
+rust/branches	zig	11	14935.873954600	4.90	5976	974175
+rust/branches	v8	11	10983.348134991	7.10	27920	1055236
+rust/branches	zig-previous	11	14842.488898501	3.93	5488	976247
+rust/callbacks	zig	11	1255.866559086	2.30	10072	1049979
+rust/callbacks	v8	11	2706.441451227	1.73	30948	986443
+rust/callbacks	zig-previous	11	1278.620888493	1.95	9584	961003
+rust/denseArray	zig	11	1573.750930365	1.89	23000	967278
+rust/denseArray	v8	11	1693.373576622	1.74	32700	979227
+rust/denseArray	zig-previous	11	1659.797203491	1.20	22512	971440
+rust/json	zig	11	9402.587058824	2.71	6744	1047638
+rust/json	v8	11	14319.810779817	2.31	32604	976777
+rust/json	zig-previous	11	9285.935784734	4.33	6256	1047952
+rust/maps	zig	11	864.439236365	11.35	17112	1042225
+rust/maps	v8	11	3898.317080843	0.98	30596	1019073
+rust/maps	zig-previous	11	924.834085148	5.37	16624	1049595
+rust/objects	zig	11	723.861972957	2.22	6616	1031479
+rust/objects	v8	11	1197.250390016	2.63	29844	995500
+rust/objects	zig-previous	11	725.319034990	2.95	6128	1016186
+rust/recursion	zig	11	101.696047078	4.27	6104	1032727
+rust/recursion	v8	11	3769.713127065	2.09	27360	1020893
+rust/recursion	zig-previous	11	130.665355102	2.59	5616	1042050
+rust/regexp	zig	11	2618.564663261	1.50	7128	1002992
+rust/regexp	v8	11	7526.101388051	2.60	30472	1040657
+rust/regexp	zig-previous	11	2610.627441305	2.26	6512	1002045
+rust/strings	zig	11	3451.045923988	1.28	10456	1014153
+rust/strings	v8	11	1693.187901499	2.04	33108	981135
+rust/strings	zig-previous	11	3428.813511105	1.65	10096	1013085
+rust/sumSquares	zig	11	36.189255980	2.45	5848	988722
+rust/sumSquares	v8	11	12442.088293651	1.85	29152	970068
+rust/sumSquares	zig-previous	11	65.601632148	2.82	5488	1023489
+rust/typedArray	zig	11	795.508457354	5.88	15320	1042191
+rust/typedArray	v8	11	3553.535856574	1.68	72120	1015543
+rust/typedArray	zig-previous	11	847.083499833	5.20	14832	1040963
+startup/print	zig	201	1349930.000000000	6.49	4312	1103
+startup/print	v8	201	8964001.000000000	2.24	16988	5578
+startup/print	zig-previous	201	1370740.000000000	5.68	4080	1115
+wasm/integer	zig	11	23474.152673546	2.38	6360	957804
+wasm/integer	v8	11	22867.795059469	2.40	31576	968082
+wasm/integer	zig-previous	11	23453.898526616	2.19	6000	958647
+wasm/interop	zig	11	234.203166183	2.04	6232	1037278
+wasm/interop	v8	11	2400.029117733	3.27	30600	1053154
+wasm/interop	zig-previous	11	238.592056700	2.16	6000	1039266
+wasm/oscillator	zig	11	104249.180208333	1.07	6360	1034711
+wasm/oscillator	v8	11	104214.583333333	1.27	30180	1042732
+wasm/oscillator	zig-previous	11	104674.881856540	1.00	6000	1034481
+wasm/recursion	zig	11	9568.926594120	0.82	6360	1025230
+wasm/recursion	v8	11	4953.801111552	1.43	29924	1002171
+wasm/recursion	zig-previous	11	9540.692218351	0.64	6000	1025846
+wasm/simd	zig	11	5900.114709371	2.66	6360	1014967
+wasm/simd	v8	11	6503.422888143	3.06	32232	1024168
+wasm/simd	zig-previous	11	5881.993589744	3.15	6000	1014426
+wasm/stencil	zig	11	34410.236420613	4.38	6616	996586
+wasm/stencil	v8	11	24639.546351085	2.75	30024	971346
+wasm/stencil	zig-previous	11	34407.900412088	2.51	6256	991970
+zig/allocation	zig	11	97.955403582	2.27	6872	961094
+zig/allocation	v8	11	2556.369191866	4.99	46336	1049424
+zig/allocation	zig-previous	11	150.262708771	3.13	6512	994076
+zig/bitwise	zig	11	19918.677817603	1.74	6872	1026098
+zig/bitwise	v8	11	126027.777777778	1.92	29604	1031263
+zig/bitwise	zig-previous	11	19962.589300080	1.81	6504	1026657
+zig/branch	zig	11	29043.219277810	1.16	6872	1037726
+zig/branch	v8	11	40391.980360065	1.83	28688	968139
+zig/branch	zig-previous	11	29179.076477757	1.59	6508	1038131
+zig/calls	zig	11	96.199361270	5.86	6872	961034
+zig/calls	v8	11	26035.529045643	1.85	30056	1046569
+zig/calls	zig-previous	11	137.146504572	3.08	6504	985771
+zig/dense-read	zig	11	10061.035224061	1.39	6872	996744
+zig/dense-read	v8	11	12072.692028108	1.99	29692	976296
+zig/dense-read	zig-previous	11	10087.882311273	1.71	6508	997459
+zig/f64-dot	zig	11	10141.592603850	1.94	6872	998173
+zig/f64-dot	v8	11	10024.292310781	1.68	30576	1008418
+zig/f64-dot	zig-previous	11	10160.933265514	1.24	6508	998509
+zig/i32-write	zig	11	6038.207824404	2.18	6872	958746
+zig/i32-write	v8	11	6121.088019560	1.40	29348	968220
+zig/i32-write	zig-previous	11	6069.486864510	1.87	6508	960497
+zig/json	zig	11	19841.976611635	3.15	6880	1026476
+zig/json	v8	11	31220.625000000	2.43	30328	1047003
+zig/json	zig-previous	11	20426.044099879	3.80	6492	1027127
+zig/map	zig	11	2333.754878607	9.27	21516	1036411
+zig/map	v8	11	15359.919777846	1.70	33568	1024564
+zig/map	zig-previous	11	2370.039197705	6.89	21136	1026735
+zig/map-mixed	zig	11	19579.783789564	3.06	19872	1017451
+zig/map-mixed	v8	11	23950.683593750	3.84	32728	1043013
+zig/map-mixed	zig-previous	11	20117.730158730	4.09	19484	1019627
+zig/properties	zig	11	85.266365571	1.41	6872	955470
+zig/properties	v8	11	27484.724495363	2.56	28572	1051467
+zig/properties	zig-previous	11	131.663442287	0.89	6508	968128
+zig/recursive	zig	11	129.544979456	1.95	6872	983119
+zig/recursive	v8	11	20449.159491595	2.06	28364	1038029
+zig/recursive	zig-previous	11	664.578448404	2.84	6504	1050821
+zig/regexp	zig	11	12366.884263834	3.22	7436	1016890
+zig/regexp	v8	11	21968.159859464	2.33	30788	1039090
+zig/regexp	zig-previous	11	12521.970580871	1.73	7064	1017412
+zig/string	zig	11	109.376021147	4.67	6872	969583
+zig/string	v8	11	2709.271415396	3.52	31092	1029605
+zig/string	zig-previous	11	157.303647336	3.65	6508	972069
+zig/sum	zig	11	38.363426033	2.42	6872	1026366
+zig/sum	v8	11	83510.050251256	2.47	29680	1010627
+zig/sum	zig-previous	11	117.243806775	2.82	6508	968526</pre>
+<pre hidden data-run="JIT · seed 481516" data-pairs="guarded/array-copy	zig	v8	11	0	0	11
+guarded/array-copy	zig	zig-previous	11	11	0	0
+guarded/array-copy	v8	zig-previous	11	11	0	0
+guarded/array-moves	zig	v8	11	0	0	11
+guarded/array-moves	zig	zig-previous	11	11	0	0
+guarded/array-moves	v8	zig-previous	11	11	0	0
+guarded/array-wrapper	zig	v8	11	0	0	11
+guarded/array-wrapper	zig	zig-previous	11	11	0	0
+guarded/array-wrapper	v8	zig-previous	11	11	0	0
+guarded/column-read	zig	v8	11	9	0	2
+guarded/column-read	zig	zig-previous	11	11	0	0
+guarded/column-read	v8	zig-previous	11	11	0	0
+guarded/construct	zig	v8	11	0	0	11
+guarded/construct	zig	zig-previous	11	11	0	0
+guarded/construct	v8	zig-previous	11	11	0	0
+guarded/dictionary	zig	v8	11	11	0	0
+guarded/dictionary	zig	zig-previous	11	11	0	0
+guarded/dictionary	v8	zig-previous	11	11	0	0
+guarded/field-read	zig	v8	11	0	0	11
+guarded/field-read	zig	zig-previous	11	11	0	0
+guarded/field-read	v8	zig-previous	11	11	0	0
+guarded/field-write	zig	v8	11	0	0	11
+guarded/field-write	zig	zig-previous	11	11	0	0
+guarded/field-write	v8	zig-previous	11	11	0	0
+guarded/gaps	zig	v8	11	0	0	11
+guarded/gaps	zig	zig-previous	11	11	0	0
+guarded/gaps	v8	zig-previous	11	11	0	0
+guarded/integer-join	zig	v8	11	0	0	11
+guarded/integer-join	zig	zig-previous	11	11	0	0
+guarded/integer-join	v8	zig-previous	11	11	0	0
+guarded/iterators	zig	v8	11	0	0	11
+guarded/iterators	zig	zig-previous	11	11	0	0
+guarded/iterators	v8	zig-previous	11	11	0	0
+guarded/keyed	zig	v8	11	11	0	0
+guarded/keyed	zig	zig-previous	11	11	0	0
+guarded/keyed	v8	zig-previous	11	11	0	0
+guarded/lexical	zig	v8	11	0	0	11
+guarded/lexical	zig	zig-previous	11	11	0	0
+guarded/lexical	v8	zig-previous	11	11	0	0
+guarded/literal-keys	zig	v8	11	11	0	0
+guarded/literal-keys	zig	zig-previous	11	11	0	0
+guarded/literal-keys	v8	zig-previous	11	11	0	0
+guarded/math-call	zig	v8	11	11	0	0
+guarded/math-call	zig	zig-previous	11	11	0	0
+guarded/math-call	v8	zig-previous	11	11	0	0
+guarded/math-forward	zig	v8	11	0	0	11
+guarded/math-forward	zig	zig-previous	11	11	0	0
+guarded/math-forward	v8	zig-previous	11	11	0	0
+guarded/math-map	zig	v8	11	11	0	0
+guarded/math-map	zig	zig-previous	11	11	0	0
+guarded/math-map	v8	zig-previous	11	0	0	11
+guarded/math-reduce	zig	v8	11	11	0	0
+guarded/math-reduce	zig	zig-previous	11	11	0	0
+guarded/math-reduce	v8	zig-previous	11	0	0	11
+guarded/predicates	zig	v8	11	0	0	11
+guarded/predicates	zig	zig-previous	11	11	0	0
+guarded/predicates	v8	zig-previous	11	11	0	0
+guarded/record-assign	zig	v8	11	11	0	0
+guarded/record-assign	zig	zig-previous	11	11	0	0
+guarded/record-assign	v8	zig-previous	11	11	0	0
+guarded/record-attrs	zig	v8	11	0	0	11
+guarded/record-attrs	zig	zig-previous	11	11	0	0
+guarded/record-attrs	v8	zig-previous	11	11	0	0
+guarded/record-freeze	zig	v8	11	0	0	11
+guarded/record-freeze	zig	zig-previous	11	11	0	0
+guarded/record-freeze	v8	zig-previous	11	11	0	0
+guarded/record-spread	zig	v8	11	0	0	11
+guarded/record-spread	zig	zig-previous	11	11	0	0
+guarded/record-spread	v8	zig-previous	11	11	0	0
+guarded/ref-write	zig	v8	11	0	0	11
+guarded/ref-write	zig	zig-previous	11	11	0	0
+guarded/ref-write	v8	zig-previous	11	11	0	0
+guarded/sum-array	zig	v8	11	0	0	11
+guarded/sum-array	zig	zig-previous	11	11	0	0
+guarded/sum-array	v8	zig-previous	11	11	0	0
+guarded/sum-floats	zig	v8	11	11	0	0
+guarded/sum-floats	zig	zig-previous	11	11	0	0
+guarded/sum-floats	v8	zig-previous	11	11	0	0
+guarded/sum-integers	zig	v8	11	11	0	0
+guarded/sum-integers	zig	zig-previous	11	11	0	0
+guarded/sum-integers	v8	zig-previous	11	0	0	11
+guarded/sum-set	zig	v8	11	11	0	0
+guarded/sum-set	zig	zig-previous	11	11	0	0
+guarded/sum-set	v8	zig-previous	11	0	0	11
+guarded/text-fold	zig	v8	11	11	0	0
+guarded/text-fold	zig	zig-previous	11	6	0	5
+guarded/text-fold	v8	zig-previous	11	0	0	11
+guarded/typed-fields	zig	v8	11	0	0	11
+guarded/typed-fields	zig	zig-previous	11	6	0	5
+guarded/typed-fields	v8	zig-previous	11	11	0	0
+guarded/typed-getters	zig	v8	11	0	0	11
+guarded/typed-getters	zig	zig-previous	11	11	0	0
+guarded/typed-getters	v8	zig-previous	11	11	0	0
+guarded/typed-transfer	zig	v8	11	0	0	11
+guarded/typed-transfer	zig	zig-previous	11	11	0	0
+guarded/typed-transfer	v8	zig-previous	11	11	0	0
+guarded/view-copy	zig	v8	11	0	0	11
+guarded/view-copy	zig	zig-previous	11	11	0	0
+guarded/view-copy	v8	zig-previous	11	11	0	0
+guarded/word-fold	zig	v8	11	0	0	11
+guarded/word-fold	zig	zig-previous	11	6	0	5
+guarded/word-fold	v8	zig-previous	11	11	0	0
+guarded/word-offsets	zig	v8	11	0	0	11
+guarded/word-offsets	zig	zig-previous	11	4	0	7
+guarded/word-offsets	v8	zig-previous	11	11	0	0
+">guarded/array-copy	zig	11	5519.601338226	1.46	7592	956116
+guarded/array-copy	v8	11	4854.081234134	1.09	30608	1053791
+guarded/array-copy	zig-previous	11	7770.474147329	3.05	7212	978372
+guarded/array-moves	zig	11	10594.888319672	1.40	7336	1004024
+guarded/array-moves	v8	11	5180.612846199	2.59	30964	965797
+guarded/array-moves	zig-previous	11	16005.073393028	1.58	6956	1022226
+guarded/array-wrapper	zig	11	5192.805243059	2.39	6696	1050740
+guarded/array-wrapper	v8	11	1434.354647721	1.27	30452	1011426
+guarded/array-wrapper	zig-previous	11	23297.008705882	3.05	6316	1033207
+guarded/column-read	zig	11	3126.584761074	1.80	6696	1033324
+guarded/column-read	v8	11	3157.407991920	1.86	30180	1043113
+guarded/column-read	zig-previous	11	6564.618021293	2.20	6316	966229
+guarded/construct	zig	11	4865.420618557	2.97	7464	1049580
+guarded/construct	v8	11	781.590599455	3.36	33176	972342
+guarded/construct	zig-previous	11	7674.566342292	2.49	7084	977205
+guarded/dictionary	zig	11	1497.521428785	1.80	6696	1017987
+guarded/dictionary	v8	11	4172.602168474	2.18	29524	1051840
+guarded/dictionary	zig-previous	11	6979.812296778	1.75	6316	970263
+guarded/field-read	zig	11	1156.334130726	0.69	6696	992793
+guarded/field-read	v8	11	549.414262128	1.18	30640	1043164
+guarded/field-read	zig-previous	11	5539.074111111	1.69	6316	956961
+guarded/field-write	zig	11	1231.254104606	0.34	6696	997209
+guarded/field-write	v8	11	483.038525608	0.98	30392	1051923
+guarded/field-write	zig-previous	11	6318.442774856	2.09	6316	966075
+guarded/gaps	zig	11	4074.518932593	1.67	28840	1040894
+guarded/gaps	v8	11	566.789166733	11.20	37892	1051994
+guarded/gaps	zig-previous	11	6211.800335362	1.55	28460	964164
+guarded/integer-join	zig	11	5916.835631647	1.52	6696	961210
+guarded/integer-join	v8	11	3141.247887853	2.65	31232	1043193
+guarded/integer-join	zig-previous	11	11194.502380952	3.88	6316	1005605
+guarded/iterators	zig	11	8809.552057686	2.78	7720	986731
+guarded/iterators	v8	11	955.991180982	2.16	31128	987183
+guarded/iterators	zig-previous	11	10544.315537018	3.17	7340	1004545
+guarded/keyed	zig	11	1503.461606954	1.38	6696	1018732
+guarded/keyed	v8	11	4152.746890701	3.33	29656	1049180
+guarded/keyed	zig-previous	11	7052.677080415	1.74	6316	970044
+guarded/lexical	zig	11	721.614358410	1.91	6696	958732
+guarded/lexical	v8	11	325.033165986	1.86	30380	1038708
+guarded/lexical	zig-previous	11	4026.935438342	1.70	6316	1041928
+guarded/literal-keys	zig	11	1518.516411781	1.58	6696	1017640
+guarded/literal-keys	v8	11	5290.644578953	1.27	29472	961695
+guarded/literal-keys	zig-previous	11	6978.528398166	2.39	6312	971368
+guarded/math-call	zig	11	1025.586945649	0.74	6696	981521
+guarded/math-call	v8	11	2515.125713713	1.14	30172	1036425
+guarded/math-call	zig-previous	11	21511.326632080	0.52	6316	1030295
+guarded/math-forward	zig	11	991.921646308	2.04	6828	979753
+guarded/math-forward	v8	11	109.740000176	1.44	30656	979971
+guarded/math-forward	zig-previous	11	24569.988031265	4.31	6444	1033760
+guarded/math-map	zig	11	3321.762786003	2.57	9384	1039351
+guarded/math-map	v8	11	8639.667106131	4.26	30696	993727
+guarded/math-map	zig-previous	11	6187.217643468	2.70	9004	964593
+guarded/math-reduce	zig	11	3841.619234016	0.79	6696	1040603
+guarded/math-reduce	v8	11	10435.171696150	2.19	30244	1009525
+guarded/math-reduce	zig-previous	11	8550.622928413	0.95	6316	984370
+guarded/predicates	zig	11	3309.719299987	2.32	6696	1035229
+guarded/predicates	v8	11	1022.054912230	1.56	28132	989836
+guarded/predicates	zig-previous	11	14030.074628995	3.63	6444	1021720
+guarded/record-assign	zig	11	4027.955679580	1.62	7464	1043423
+guarded/record-assign	v8	11	6147.217786513	1.33	30204	969489
+guarded/record-assign	zig-previous	11	17451.309531886	2.18	7212	1025212
+guarded/record-attrs	zig	11	5796.699505690	3.18	7464	959202
+guarded/record-attrs	v8	11	941.045857404	3.35	30436	984005
+guarded/record-attrs	zig-previous	11	8331.498746867	3.58	7212	983505
+guarded/record-freeze	zig	11	9156.194321534	3.17	9768	990721
+guarded/record-freeze	v8	11	2263.145830468	1.21	30216	1032649
+guarded/record-freeze	zig-previous	11	20917.134751773	3.31	9516	1031304
+guarded/record-spread	zig	11	3994.078955785	3.54	7464	1041008
+guarded/record-spread	v8	11	975.945050663	5.47	30308	986967
+guarded/record-spread	zig-previous	11	5831.545579568	5.17	7212	964555
+guarded/ref-write	zig	11	969.607533249	2.32	6696	976532
+guarded/ref-write	v8	11	804.177166996	2.60	30068	1104851
+guarded/ref-write	zig-previous	11	4992.071563651	2.72	6316	1052086
+guarded/sum-array	zig	11	643.430690347	0.66	6696	1051924
+guarded/sum-array	v8	11	546.244188892	0.55	27784	1051650
+guarded/sum-array	zig-previous	11	746.926835833	1.00	7340	961211
+guarded/sum-floats	zig	11	589.062202820	0.63	6696	1048708
+guarded/sum-floats	v8	11	754.495179958	0.89	27776	966906
+guarded/sum-floats	zig-previous	11	819.521194752	1.76	7340	966756
+guarded/sum-integers	zig	11	142.455608275	1.58	6696	992039
+guarded/sum-integers	v8	11	2935.175345377	1.38	30024	1037427
+guarded/sum-integers	zig-previous	11	337.253409582	1.01	7340	1030905
+guarded/sum-set	zig	11	621.056381660	1.38	6696	1049693
+guarded/sum-set	v8	11	1018.768860615	1.87	29988	985443
+guarded/sum-set	zig-previous	11	780.556167435	2.09	7340	963289
+guarded/text-fold	zig	11	1131.340580042	1.05	6696	989039
+guarded/text-fold	v8	11	1624.347397800	1.93	30856	1006671
+guarded/text-fold	zig-previous	11	1139.556434310	0.65	6316	990145
+guarded/typed-fields	zig	11	980.563751276	1.69	6696	977749
+guarded/typed-fields	v8	11	443.584981611	2.33	30420	1027797
+guarded/typed-fields	zig-previous	11	985.986665747	2.90	6316	978691
+guarded/typed-getters	zig	11	4671.454283322	1.57	6696	1049492
+guarded/typed-getters	v8	11	1852.946808103	1.32	30572	1030264
+guarded/typed-getters	zig-previous	11	23290.422503389	1.25	6444	1030211
+guarded/typed-transfer	zig	11	2618.609668450	2.65	6696	1028594
+guarded/typed-transfer	v8	11	456.015893607	2.36	30420	1046479
+guarded/typed-transfer	zig-previous	11	17747.568812233	3.07	6320	1024864
+guarded/view-copy	zig	11	6925.754199328	4.48	7720	967151
+guarded/view-copy	v8	11	1763.746521540	2.63	30716	1026280
+guarded/view-copy	zig-previous	11	24525.877274963	3.57	7340	1033206
+guarded/word-fold	zig	11	1766.804019475	1.54	6696	1020201
+guarded/word-fold	v8	11	1645.229982964	1.60	30236	1025126
+guarded/word-fold	zig-previous	11	1745.365180874	0.80	6316	1021368
+guarded/word-offsets	zig	11	712.175019259	1.46	6696	957745
+guarded/word-offsets	v8	11	444.351665142	0.85	30464	1040384
+guarded/word-offsets	zig-previous	11	706.455899343	1.25	6316	959404</pre>
+
+<script>
+"use strict";
+const byId = id => document.getElementById(id);
+const controls = ["dataset","group","first","second","metric","sort","query"].map(byId);
+const [dataset, group, first, second, metric, sort, query] = controls;
+const names = new Map(Object.entries({
+  zig:"Zig 819","zig-previous":"Zig 220",rust:"Bump Rust",v8:"V8 (d8)","zig-off":"Zig · JIT off","rust-off":"Rust · JIT off","v8-off":"V8 · JIT off"
+}));
+const engine = tag => names.get(tag) || tag;
+const groups = new Map(Object.entries({
+  warm:"Warm libraries and Octane",libraries:"Warm libraries",load:"Library loads",octane:"Octane subset",wasm:"WebAssembly",
+  micro:"All microbenchmarks",trimmed:"Micro except two sums",reduced:"Micro except sums and calls",subset:"Micro except 7 special cases",zig:"Zig microbenchmarks",
+  rust:"Rust microbenchmarks",guarded:"Guarded operations",copies:"Object copies",sums:"Precise sums",
+  searches:"Array searches",dense:"Dense searches",sparse:"Sparse searches",startup:"Process startup",all:"All except startup",main57:"All except startup and two sums"
+}));
+const inGroup = (id, key) => {
+  const suite = key.split("/")[0];
+  if (id === "copies") return key.startsWith("guarded/record-");
+  if (id === "sums") return key.startsWith("guarded/sum-");
+  if (id === "searches") return key.startsWith("zig/search-");
+  if (id === "sparse") return key.startsWith("zig/search-sparse-");
+  if (id === "dense") return inGroup("searches",key) && !inGroup("sparse",key);
+  if (id === "all") return suite !== "startup";
+  if (id === "main57") return !["guarded","startup"].includes(suite) && !["zig/sum","rust/sumSquares"].includes(key);
+  if (id === "warm") return suite === "libraries" || suite === "octane";
+  if (id === "subset") return inGroup("reduced",key) && !["zig/allocation","zig/properties","zig/recursive","rust/recursion"].includes(key);
+  if (["micro","trimmed","reduced"].includes(id)) return (suite === "zig" || suite === "rust") &&
+      (id === "micro" || !["zig/sum","rust/sumSquares"].includes(key)) &&
+      (id !== "reduced" || key !== "zig/calls");
+  return suite === id;
+};
+const runs = Array.from(document.querySelectorAll("pre[data-run]"), pre => {
+  const entries = new Map(), engines = new Set();
+  let total = 0;
+  for (const line of pre.textContent.split("\n")) {
+    const [key, id, n, time, mad, rss] = line.split("\t");
+    if (!entries.has(key)) entries.set(key, new Map());
+    entries.get(key).set(id, {time:+time, mad:+mad, rss:+rss, trials:+n});
+    engines.add(id);
+    total += +n;
+  }
+  for (const line of (pre.dataset.pairs || "").split("\n")) {
+    if (!line) continue;
+    const [key,a,b,n,aw,ties,bw] = line.split("\t");
+    const values = entries.get(key);
+    if (values?.get(a)?.trials !== +n || values?.get(b)?.trials !== +n) continue;
+    (values.get(a).wins ??= new Map()).set(b,+aw);
+    (values.get(b).wins ??= new Map()).set(a,+bw);
+  }
+  return {title:pre.dataset.run, items:Array.from(entries), engines:Array.from(engines), total};
+});
+function create(tag, cls, text) {
+  const obj = document.createElement(tag);
+  if (cls) obj.className = cls;
+  if (text != null) obj.textContent = text;
+  return obj;
+}
+function select(el, choices, preferred) {
+  el.replaceChildren(...choices.map(([value, label]) => new Option(label, value)));
+  if (choices.some(([v]) => v === preferred)) el.value = preferred;
+}
+const number = x => x.toLocaleString("en-US",{maximumSignificantDigits:4});
+const count = x => x.toLocaleString("en-US");
+function unit(value, isTime) {
+  if (!isTime) return number(value/1024)+" MiB";
+  const index = Math.min(3,Math.max(0,Math.floor(Math.log10(value)/3)));
+  return number(value/1000**index)+" "+["ns","µs","ms","s"][index];
+}
+function factor(value) {
+  if (value > 1 && value < 1.005) return "<1.005×";
+  return number(value)+"×";
+}
+const active = () => runs[dataset.selectedIndex];
+const view = byId("view");
+function columns(run) {
+  if (run.engines.includes("zig-previous") && !run.engines.includes("rust"))
+    return ["zig-previous","zig","v8"];
+  const ids=["zig","rust","v8"];
+  if (run.engines.includes("zig-previous")) ids.push("zig-previous");
+  return ids;
+}
+const pairOrders = Array.from(sort.options, o=>[o.value,o.textContent]);
+function setView(){
+  const run=active(), ids=columns(run);
+  const available=run.engines.length===ids.length && ids.every(e=>run.engines.includes(e));
+  view.options[0].textContent=ids.length===4?"Four builds":ids.includes("zig-previous")?"Three builds":"Three engines";
+  const overview=available && view.value==="all";
+  byId("controls").className=available?(overview?"with-mode overview":"with-mode"):"";
+  for(const id of ["chart","summary"]) {
+    byId(id).className=overview?"overview":"";
+    byId(id).dataset.width=String(ids.length);
+  }
+  select(sort,overview?[["gain","Zig improvement"],["name","Name"],["near","Closest leaders"],["wide","Largest lead"],["spread","Time variation"]]:pairOrders,sort.value);
+  render();
+}
+function setData() {
+  const run = active();
+  const choices = run.engines.map(id=>[id,engine(id)]);
+  select(first,choices,first.value || "zig");
+  const previous=run.engines.includes("zig-previous") && !run.engines.includes("rust");
+  select(second,choices,second.value || (previous?"zig-previous":"v8"));
+  if (first.value === second.value && choices.length > 1)
+    second.value = run.engines.find(id => id !== first.value);
+  const onlySearches=run.items.every(([key])=>inGroup("searches",key));
+  const warm = ["libraries","octane"].every(suite=>run.items.some(([key])=>inGroup(suite,key)));
+  const ids = Array.from(groups).filter(([id])=>{
+    if (onlySearches && !["searches","dense","sparse"].includes(id)) return false;
+    if (id === "warm") return warm;
+    return run.items.some(([key])=>inGroup(id,key));
+  });
+  const start = onlySearches?"searches":previous && warm?"warm":run.engines.length===3?"all":"";
+  select(group, ids, ids.some(([id])=>id===group.value)?group.value:start);
+  if(run.engines.length>3 && run.engines.includes(first.value+"-off")) second.value=first.value+"-off";
+  byId("scope").textContent = count(run.total)+" launches  ·  "+(run.items.some(([k])=>k==="startup/print") ? "59 workloads + startup" : "35 JIT cases")+"  ·  V8 16.2.68";
+  query.value = "";
+  setView();
+}
+function valueBlock(x, cls, isTime) {
+  const div = create("div","value "+cls,unit(x[metric.value],isTime));
+  const spread = isTime ? " · "+x.mad.toFixed(1)+"% MAD" : "";
+  const wins = isTime ? x.wins?.get(cls==="a"?second.value:first.value) : null;
+  const detail = wins == null ? x.trials+(x.trials === 1?" run":" runs") : wins+"/"+x.trials+" faster";
+  div.append(create("small","",detail+spread));
+  return div;
+}
+function overview(run) {
+  const ids=columns(run), classes=["a","b","c","d"], measure=metric.value, isTime=measure==="time";
+  const filter=query.value.trim().toLowerCase(), data=[];
+
+  const chart=byId("chart"), summary=byId("summary"), foot=byId("foot");
+  chart.replaceChildren();
+  summary.replaceChildren();
+  for (const [key,values] of run.items) {
+    if (!inGroup(group.value,key) || !key.toLowerCase().includes(filter)) continue;
+    const row=ids.map(e=>values.get(e));
+    if (!row.every(x=>x?.[measure]>0)) continue;
+    const ordered=row.map(x=>x[measure]).sort((a,b)=>a-b);
+    const low=ordered[0];
+    const tied=ordered[1]===low;
+    const gain=row[0][measure]/row[1][measure];
+    data.push({key,row,low,tied,gain,gap:ordered[1]/low,mad:Math.max(...row.map(x=>x.mad))});
+  }
+  const n=data.length;
+  byId("title").textContent=groups.get(group.value)+" ("+n+")";
+  if(!n){
+    chart.append(create("div","","No complete rows match the filter."));
+    chart.firstChild.id="empty";
+    foot.textContent="";
+    return;
+  }
+  const head=create("div","row heading");
+  head.append(create("span","name","Workload"));
+  ids.forEach((id,i)=>head.append(create("span",classes[i],engine(id))));
+  const mean=(a,b)=>Math.exp(data.reduce((sum,x)=>sum+Math.log(x.row[a][measure]/x.row[b][measure]),0)/n);
+  const amount=x=>x.toLocaleString("en-US",{maximumSignificantDigits:5})+"×";
+  function compare(title,cls,a,b,invert=false) {
+    const card=create("article",cls), track=create("div","gauge"), bar=create("i");
+    const value=invert?mean(b,a):mean(a,b);
+    const won=data.filter(x=>x.row[a][measure]<x.row[b][measure]).length;
+    bar.style.width=won/n*100+"%";
+    track.append(bar);
+    const detail=won+" of "+n+(isTime?" faster":" lower RSS");
+    card.append(create("div","tiny",title),create("strong","",amount(value)),track,create("small","",detail));
+    summary.append(card);
+  }
+  compare(isTime?"819 speedup vs 220":"819 RSS ÷ 220","b",1,0,isTime);
+  compare(isTime?"220 time ÷ V8":"220 RSS ÷ V8","a",0,2);
+  compare(isTime?"819 time ÷ V8":"819 RSS ÷ V8","c",1,2);
+  chart.append(head);
+  data.sort((x,y)=>({gain:y.gain-x.gain,near:x.gap-y.gap,wide:y.gap-x.gap,spread:y.mad-x.mad})[sort.value] || x.key.localeCompare(y.key));
+  for(const x of data){
+    const row=create("div","row");
+    const name=create("div","name",x.key.slice(x.key.indexOf("/")+1));
+    const label=groups.get(x.key.split("/")[0]) || x.key;
+    name.append(create("small","",label+" · "+(isTime?amount(x.gain)+" speedup":amount(1/x.gain)+" RSS vs 220")));
+    row.append(name);
+    x.row.forEach((v,i)=>{
+      const best=v[measure]===x.low, val=unit(v[measure],isTime);
+      const cell=create("div","value "+classes[i]+(best?" best":""),val);
+      const ratio=best?(x.tied?"Tie":isTime?"Fastest":"Lowest"):factor(v[measure]/x.low);
+      const detail=ratio+(isTime?" · "+v.mad.toFixed(1)+"% MAD":"");
+      cell.append(create("small","",detail));
+      cell.dataset.engine=engine(ids[i]);
+      cell.setAttribute("aria-label",engine(ids[i])+", "+val+", "+detail);
+      row.append(cell);
+    });
+    chart.append(row);
+  }
+
+  foot.textContent=(isTime?
+      "Highlighted cells have the lowest median time. Ratios compare each time with that median.":
+      "Highlighted cells have the lowest median peak RSS. Ratios compare memory use with that median.")+
+      " The cards use geometric means of the visible ratios. Speedup divides the old time by the new one. A time ratio to V8 of 2× means twice the elapsed time. Select Head to head for paired wins.";
+}
+function render() {
+  const run = active(), labelA = engine(first.value), labelB = engine(second.value);
+  if(byId("chart").className==="overview") return overview(run);
+  const isTime = metric.value === "time";
+  const queryText = query.value.trim().toLowerCase();
+  const data = [];
+  for (const [key,values] of run.items) {
+    if (!inGroup(group.value,key) || !key.toLowerCase().includes(queryText)) continue;
+    const a = values.get(first.value), b = values.get(second.value);
+    if (!(a && b && a[metric.value] && b[metric.value])) continue;
+    const gap = Math.log2(b[metric.value]/a[metric.value]);
+    data.push({key, a, b, gap, mad:Math.max(a.mad,b.mad)});
+  }
+  const n = data.length;
+  const aw = data.filter(x=>x.gap>0).length, bw = data.filter(x=>x.gap<0).length;
+  const avg = data.reduce((s,x)=>s+x.gap,0)/(n || 1);
+  const summary = byId("summary"), chart = byId("chart");
+  chart.replaceChildren();
+  summary.replaceChildren();
+  const title = byId("title");
+  title.textContent = groups.get(group.value)+" ("+n+")";
+  const foot = byId("foot");
+  if (!n) {
+    chart.append(create("div","", "No paired measurements match the filter."));
+    chart.firstChild.id = "empty";
+    foot.textContent = "";
+    return;
+  }
+  for (const [label,wins,cls] of [[labelA,aw,"a"],[labelB,bw,"b"]]) {
+    const card = create("article",cls);
+    card.append(create("div","tiny",label));
+    card.append(create("strong","",wins+" / "+n));
+    const track = create("div","gauge"), bar = create("i");
+    bar.style.width = (wins/n*100)+"%";
+    track.append(bar);
+    card.append(track,create("small","",isTime?"Lower median time":"Lower median peak RSS"));
+    summary.append(card);
+  }
+  const mean = create("article",avg>0?"a":avg<0?"b":"");
+  const lead = avg>0?labelA:labelB, other = avg>0?labelB:labelA;
+  mean.append(create("div","tiny","Geometric mean"));
+  mean.append(create("strong","", avg === 0 ? "Equal" : factor(2**Math.abs(avg))));
+  const comparison = avg === 0 ? "Equal group ratios" : isTime ?
+    lead+" faster than "+other : other+" used more memory than "+lead;
+  mean.append(create("small","",comparison));
+  summary.append(mean);
+  const extent = Math.max(1, Math.ceil(data.reduce((acc,x)=>Math.max(acc,Math.abs(x.gap)),0)));
+  const limit = factor(2**extent);
+  const head = create("div","row heading"), scale = create("div","scale");
+  scale.append(create("span","a","← "+limit),create("span","","1×"),create("span","b",limit+" →"));
+  head.append(create("span","name","Workload"),create("span","a",labelA),scale,create("span","b",labelB));
+  chart.append(head);
+  data.sort((x,y) => {
+    const by = {a:y.gap-x.gap, b:x.gap-y.gap, near:Math.abs(x.gap)-Math.abs(y.gap), spread:y.mad-x.mad};
+    return by[sort.value] || x.key.localeCompare(y.key);
+  });
+  for (const x of data) {
+    const row = create("div","row");
+    const name = create("div","name",x.key.slice(x.key.indexOf("/")+1));
+    name.append(create("small","",groups.get(x.key.split("/")[0]) || x.key));
+    const cls = x.gap>0?"a":x.gap<0?"b":"";
+    const plot = create("div","plot"), track = create("div","track"), bar = create("i","bar "+cls);
+    bar.style.width = Math.abs(x.gap)*50/extent+"%";
+    track.append(bar);
+    const word = x.gap===0?"Tie":factor(2**Math.abs(x.gap));
+    const ratio = create("span","ratio "+cls,(x.gap>0?"← ":"")+word+(x.gap<0?" →":""));
+    ratio.setAttribute("aria-label",x.gap===0?"Tie":(x.gap>0?labelA:labelB)+" wins by a factor of "+number(2**Math.abs(x.gap)));
+    plot.append(track,ratio);
+    row.append(name,valueBlock(x.a,"a",isTime),plot,valueBlock(x.b,"b",isTime));
+    chart.append(row);
+  }
+  foot.textContent = "Bars point to the lower median on a log scale. "+(isTime?
+    "Each value is time per operation. MAD measures variation between processes.":
+    "RSS includes mapped code and data.")+(n-aw-bw?" Tied workloads "+(n-aw-bw)+".":"");
+}
+function swap() {
+  const old = first.value;
+  first.value = second.value;
+  second.value = old;
+  render();
+}
+dataset.addEventListener("change",setData);
+view.addEventListener("change",setView);
+for (const [el,other] of [[first,second],[second,first]]) {
+  el.addEventListener("change",()=>{
+    if (el.value === other.value) other.value = active().engines.find(id=>id!==el.value) || el.value;
+    render();
+  });
+}
+for (const el of [metric,group,sort]) el.addEventListener("change",render);
+query.addEventListener("input",render);
+byId("swap").addEventListener("click",swap);
+select(dataset,runs.map((run,i)=>[String(i),run.title]),"0");
+if (runs.length) { sort.selectedIndex = -1; setData(); }
+</script>
+</body>
+</html>

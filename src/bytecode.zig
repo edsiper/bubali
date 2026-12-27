@@ -1,0 +1,1116 @@
+const std = @import("std");
+const builtin = @import("builtin");
+pub const Value = @import("value.zig").Value;
+pub const Loc = @import("lexer.zig").Loc;
+pub const Index = u32;
+pub const none = std.math.maxInt(Index);
+pub const ShellIntrinsic = enum(u8) {
+    IsSmi,
+    _IsSmi,
+    MaxSmi,
+    IsEfficiencyModeEnabled,
+    SetBatterySaverMode,
+    SetPriorityBestEffort,
+    SetPriorityUserVisible,
+    SetPriorityUserBlocking,
+    AllocateHeapNumber,
+    CompleteInobjectSlackTracking,
+    VerifyType,
+    MajorGCForCompilerTesting,
+    Is64Bit,
+    IsArray,
+    IsJSReceiver,
+    SymbolIsPrivate,
+    IsUndefinedDoubleEnabled,
+    HasPackedElements,
+    GetProperty,
+    GetCallable,
+    GetUndetectable,
+    ToLength,
+    ToName,
+    ToString,
+    ToNumber,
+    FlattenString,
+    ConstructDouble,
+    Call,
+    Apply,
+    Typeof,
+    Equal,
+    NotEqual,
+    StrictEqual,
+    StrictNotEqual,
+    LessThan,
+    LessThanOrEqual,
+    GreaterThan,
+    GreaterThanOrEqual,
+    CreateIterResultObject,
+    GetPrivateMember,
+    RuntimeEvaluateREPL,
+    PrepareFunctionForOptimization,
+    EnsureFeedbackVectorForFunction,
+    ArrayBufferDetach,
+    ArrayBufferSetDetachKey,
+    ArrayBufferMaxByteLength,
+    AtomicsNumWaitersForTesting,
+    AtomicsNumUnresolvedAsyncPromisesForTesting,
+    SetAllowAtomicsWait,
+    NormalizeElements,
+    HasOwnConstDataProperty,
+    HasFastElements,
+    PerformMicrotaskCheckpoint,
+    EnqueueMicrotask,
+    GeneratorGetFunction,
+    DebugCollectCoverage,
+    DebugToggleBlockCoverage,
+    DebugTogglePreciseCoverage,
+    GetGeneratorScopeCount,
+    GetGeneratorScopeDetails,
+    SetGeneratorScopeVariableValue,
+    FunctionGetScriptSource,
+    FunctionGetSourceCode,
+    FunctionGetScriptSourcePosition,
+    GetInitializerFunction,
+    CreateAsyncFromSyncIterator,
+    GetAbstractModuleSource,
+    OptimizeObjectForAddingMultipleProperties,
+    ArraySpeciesProtector,
+    PromiseSpeciesProtector,
+    RegExpSpeciesProtector,
+    TypedArraySpeciesProtector,
+    ArrayIteratorProtector,
+    MapIteratorProtector,
+    SetIteratorProtector,
+    StringIteratorProtector,
+    StringWrapperToPrimitiveProtector,
+    IsConcatSpreadableProtector,
+    NoElementsProtector,
+    AbortJS,
+    OptimizeFunctionOnNextCall,
+    NeverOptimizeFunction,
+    DeoptimizeFunction,
+    ClearFunctionFeedback,
+    GetOptimizationStatus,
+    InYoungGeneration,
+    HasFastProperties,
+    HasObjectElements,
+    HasDoubleElements,
+    HasSmiElements,
+    HasDictionaryElements,
+    HasHoleyElements,
+    HasSloppyArgumentsElements,
+    CreatePrivateSymbol,
+    HaveSameMap,
+    HeapObjectVerify,
+    SetAllocationTimeout,
+    RegexpTypeTag,
+    RegexpQuickCheckRejects,
+    OptimizeOsr,
+    DeoptimizeNow,
+    _DeoptimizeNow,
+
+    /// These intrinsics evaluate their arguments first. The bytecode for
+    /// the actual operation is shared with the ordinary JS operators.
+    pub fn operator(op: ShellIntrinsic) ?Op {
+        return switch (op) {
+            .Typeof => .typeof,
+            .Equal => .eq,
+            .NotEqual => .ne,
+            .StrictEqual => .strict_eq,
+            .StrictNotEqual => .strict_ne,
+            .LessThan => .lt,
+            .LessThanOrEqual => .le,
+            .GreaterThan => .gt,
+            .GreaterThanOrEqual => .ge,
+            else => null,
+        };
+    }
+
+    pub fn arity(op: ShellIntrinsic) usize {
+        if (op.operator()) |inst| return if (inst == .typeof) 1 else 2;
+        return switch (op) {
+            .DebugCollectCoverage, .OptimizeOsr, .DeoptimizeNow, ._DeoptimizeNow, .PerformMicrotaskCheckpoint, .GetAbstractModuleSource => 0,
+            .MaxSmi,
+            .IsEfficiencyModeEnabled,
+            .SetPriorityBestEffort,
+            .SetPriorityUserVisible,
+            .SetPriorityUserBlocking,
+            .AllocateHeapNumber,
+            .MajorGCForCompilerTesting,
+            .ArrayBufferMaxByteLength,
+            .Is64Bit,
+            .GetUndetectable,
+            .IsUndefinedDoubleEnabled,
+            .ArraySpeciesProtector,
+            .PromiseSpeciesProtector,
+            .RegExpSpeciesProtector,
+            .TypedArraySpeciesProtector,
+            .ArrayIteratorProtector,
+            .MapIteratorProtector,
+            .SetIteratorProtector,
+            .StringIteratorProtector,
+            .StringWrapperToPrimitiveProtector,
+            .IsConcatSpreadableProtector,
+            .NoElementsProtector,
+            => 0,
+            .Apply => 5,
+            .SetGeneratorScopeVariableValue => 4,
+            .GetGeneratorScopeDetails, .HasOwnConstDataProperty => 2,
+            .AtomicsNumWaitersForTesting, .AtomicsNumUnresolvedAsyncPromisesForTesting => 2,
+            .ArrayBufferSetDetachKey, .Call, .ConstructDouble, .GetProperty => 2,
+            .GetPrivateMember, .CreateIterResultObject, .OptimizeObjectForAddingMultipleProperties, .SetAllocationTimeout, .RegexpQuickCheckRejects, .HaveSameMap => 2,
+            else => 1,
+        };
+    }
+};
+pub const Mode = enum { off, auto, baseline, optimized };
+pub const Tier = enum { baseline, optimized };
+pub const Status = enum(u32) { done, tail, taken, failed, optimize, suspended, deopt, call_child };
+
+/// Register zero holds the completion value. Registers 1 and 2 are reserved
+/// for this and new.target. A call's arguments occupy consecutive registers.
+pub const Op = enum(u8) {
+    module_binding,
+    import_meta,
+    dynamic_import,
+    intrinsic,
+    coverage,
+    number_hint,
+    eval_env,
+    eval_binding,
+    eval_declare,
+    constant,
+    bigint,
+    move,
+    argument,
+    rest,
+    arguments,
+    callee,
+    declare_local,
+    init_local,
+    read_local,
+    write_local,
+    clone_local,
+    read_up,
+    write_up,
+    const_error,
+    reference_error,
+    with_enter,
+    with_lookup,
+    with_get,
+    with_set,
+    declare_global,
+    init_global,
+    resolve_global,
+    read_global,
+    write_global,
+    typeof_global,
+    delete_global,
+    closure,
+    name_function,
+    template_object,
+    array,
+    object,
+    regexp,
+    push,
+    spread,
+    copy_props,
+    object_rest,
+    get,
+    set,
+    define,
+    remove,
+    set_proto,
+    decorate,
+    get_super,
+    class,
+    private_key,
+    field,
+    static_block,
+    call,
+    construct,
+    call_super,
+    require_object,
+    iterator,
+    delegate,
+    delegate_result,
+    next,
+    next_async,
+    unpack_step,
+    close,
+    close_async,
+    close_check,
+    resource_new,
+    resource_add,
+    resource_next,
+    resource_error,
+    add,
+    sub,
+    mul,
+    div,
+    mod,
+    pow,
+    band,
+    bor,
+    bxor,
+    shl,
+    shr,
+    ushr,
+    eq,
+    ne,
+    strict_eq,
+    strict_ne,
+    lt,
+    le,
+    gt,
+    ge,
+    has,
+    instance,
+    not,
+    neg,
+    pos,
+    bnot,
+    typeof,
+    type_is,
+    to_string,
+    to_key,
+    index_key,
+    to_numeric,
+    inc,
+    dec,
+    jump,
+    loop,
+    if_true,
+    if_false,
+    if_nullish,
+    if_not_nullish,
+    if_defined,
+    throw,
+    catch_value,
+    ret,
+    generator_start,
+    yield,
+    await_value,
+};
+
+/// ECMAScript typeof results. No value has the sentinel type.
+pub const RuntimeType = enum(u8) {
+    number,
+    string,
+    boolean,
+    object,
+    function,
+    undefined,
+    symbol,
+    bigint,
+    never,
+    pub fn parse(name: []const u8) RuntimeType {
+        return std.meta.stringToEnum(RuntimeType, name) orelse .never;
+    }
+};
+
+pub const Feedback = enum {
+    cold,
+    number,
+    word,
+    wide_offset,
+    bigint,
+    generic,
+    objects,
+    nullable_objects,
+    symbols,
+    strings,
+    interned_strings,
+    string_add,
+    integer_join,
+    bound_argument,
+    first_true,
+    first_false,
+    second_true,
+    second_false,
+    unchanged_write,
+    present_element,
+    numeric_literal_element,
+    numeric_inline_element,
+    signed_element,
+    unsigned_element,
+    missing_store,
+    short_array,
+    sized_array,
+    record_copy,
+    record_keys,
+    array_values,
+    view_length,
+    view_bytes,
+    view_offset,
+    view_buffer,
+    view_method,
+    number_boolean,
+    boolean_number,
+    named_membership,
+
+    pub fn viewAccessor(value: Feedback) bool {
+        return switch (value) {
+            .view_length, .view_bytes, .view_offset, .view_buffer => true,
+            else => false,
+        };
+    }
+
+    pub fn callFlag(value: Feedback) bool {
+        return switch (value) {
+            .first_true, .first_false, .second_true, .second_false => true,
+            else => false,
+        };
+    }
+};
+
+pub const Intrinsic = enum(u8) {
+    unobserved,
+    unsupported,
+    fast_api,
+    fast_api_undefined,
+    math,
+    sum_precise,
+    to_bigint,
+    is_array,
+    object_keys,
+    object_assign,
+    object_freeze,
+    object_seal,
+    has_own,
+    own_method,
+    own_call,
+    function_call,
+    math_call,
+    math_bound,
+    regexp_test,
+    regexp_exec,
+    promise_resolve,
+    promise_then,
+    collator_compare,
+    localeCompare,
+    slice,
+    substring,
+    substr,
+    includes,
+    startsWith,
+    endsWith,
+    indexOf,
+    lastIndexOf,
+    trim,
+    trimStart,
+    trimEnd,
+    map_get,
+    map_has,
+    map_delete,
+    map_set,
+    set_has,
+    set_delete,
+    set_add,
+    array_includes,
+    array_index_of,
+    array_last_index_of,
+    array_sort,
+    array_for_each,
+    array_slice,
+    typed_slice,
+    array_concat,
+    array_from,
+    array_shift,
+    array_unshift,
+    array_reverse,
+    array_fill,
+    array_copyWithin,
+    array_with,
+    array_toReversed,
+    array_splice,
+    array_toSpliced,
+    math_forEach,
+    math_map,
+    math_filter,
+    math_find,
+    math_findIndex,
+    math_findLast,
+    math_findLastIndex,
+    math_some,
+    math_every,
+    math_reduce,
+    math_reduceRight,
+    push,
+    pop,
+    charAt,
+    at,
+    charCodeAt,
+    codePointAt,
+    json_parse,
+    json_stringify,
+    data_get,
+    data_set,
+
+    pub fn stringSearch(kind: Intrinsic) bool {
+        return switch (kind) {
+            .startsWith, .endsWith, .includes, .indexOf, .lastIndexOf => true,
+            else => false,
+        };
+    }
+
+    pub fn arrayMath(kind: Intrinsic) bool {
+        return @backingInt(kind) >= @backingInt(Intrinsic.math_forEach) and @backingInt(kind) <= @backingInt(Intrinsic.math_reduceRight);
+    }
+
+    pub fn arraySearch(kind: Intrinsic) bool {
+        return kind == .array_includes or kind == .array_index_of or kind == .array_last_index_of;
+    }
+
+    pub fn returnsCharacter(kind: Intrinsic) bool {
+        return kind == .charAt or kind == .at;
+    }
+
+    pub fn readsCharacter(kind: Intrinsic) bool {
+        return kind.returnsCharacter() or kind == .charCodeAt or kind == .codePointAt;
+    }
+};
+
+/// Layout observed by an indexed load or store. The native loop checks the
+/// actual receiver again on each entry, including entry by OSR.
+pub const Indexed = enum(u8) {
+    dense,
+    int8,
+    uint8,
+    int16,
+    uint16,
+    int32,
+    uint32,
+    float32,
+    float64,
+    ascii,
+    map_value,
+    char_unit,
+    char_point,
+    pub fn isCharacter(kind: Indexed) bool {
+        return kind == .char_unit or kind == .char_point;
+    }
+    pub fn from(kind: @import("heap.zig").Element) ?Indexed {
+        return switch (kind) {
+            inline .int8, .uint8, .int16, .uint16, .int32, .uint32, .float32, .float64 => |k| @field(Indexed, @tagName(k)),
+            else => null,
+        };
+    }
+    pub fn mask(kind: Indexed) u16 {
+        return @as(u16, 1) << @intCast(@backingInt(kind));
+    }
+    pub fn scale(kind: Indexed) u8 {
+        return switch (kind) {
+            .int8, .uint8, .ascii => 0,
+            .char_unit, .char_point => unreachable, // Resolved at entry to ascii or uint32.
+            .int16, .uint16 => 1,
+            .int32, .uint32, .float32 => 2,
+            .dense, .float64 => 3,
+            .map_value => 4,
+        };
+    }
+};
+/// Shape IDs determine whether the slots are embedded. A separate backing
+/// array must be loaded from the current receiver on every access.
+pub const PropertyEntry = extern struct {
+    key: u64 = 0,
+    shape: u32 = 0,
+    offset: u32 = 0,
+
+    pub fn embedded(entry: PropertyEntry) ?u32 {
+        const shapes = @import("shapes.zig");
+        if (!shapes.inlineSlots(entry.shape)) return null;
+        std.debug.assert(entry.offset < shapes.inline_count * @sizeOf(Value));
+        return @import("heap.zig").Object.payloadOffset(.ordinary) + entry.offset;
+    }
+};
+/// An own dictionary entry (layout zero), or a key missing from an
+/// immutable receiver layout. A nonzero revision uniquely identifies
+/// the object holding the descriptor and its current storage.
+/// Never follow the weak address before testing the live object's revision.
+pub const PrototypeCache = extern struct {
+    key: u64 = 0,
+    layout: usize = 0,
+    address: usize = 0,
+    revision: u32 = 0,
+    descriptor: bool = false,
+};
+/// Feedback for a static key on a primitive. The prototype slot is
+/// weak. Machine code must check the current realm's prototype revision
+/// before dereferencing address. A string length is an own property.
+pub const PrimitiveCache = extern struct {
+    pub const Type = enum(u8) { unseen, length, string, number, boolean, symbol, bigint };
+    address: usize = 0,
+    revision: u32 = 0,
+    // A second guard covers an inherited field or absence all the way
+    // through Object.prototype. A zero address then represents undefined.
+    parent_revision: u32 = 0,
+    kind: Type = .unseen,
+    refreshes: u8 = 0,
+    pub const parent_offset = @offsetOf(@import("vm.zig").Realm, "prototypes") +
+        @as(u32, @backingInt(@import("vm.zig").Proto.object)) * @sizeOf(Value);
+    pub fn tag(k: Type) @import("value.zig").Tag {
+        return switch (k) {
+            .string, .length => .string,
+            .number => .number,
+            .boolean => .primitive,
+            .symbol => .symbol,
+            .bigint => .bigint,
+            .unseen => unreachable,
+        };
+    }
+    pub fn proto(k: Type) @import("vm.zig").Proto {
+        return switch (k) {
+            .string, .length => .string,
+            .number => .number,
+            .boolean => .boolean,
+            .symbol => .symbol,
+            .bigint => .bigint,
+            .unseen => unreachable,
+        };
+    }
+    pub fn offset(k: Type) u32 {
+        return @offsetOf(@import("vm.zig").Realm, "prototypes") + @as(u32, @backingInt(proto(k))) * @sizeOf(Value);
+    }
+};
+pub const PropertyCache = extern struct {
+    pub const ways = 4;
+    primitive: PrimitiveCache = .{},
+    entries: [ways]PropertyEntry = @splat(.{}),
+    prototype: PrototypeCache = .{},
+    // A dynamic lookup can specialize on a single observed literal or
+    // symbol. Keep a literal alive even if the regular IC entries rotate.
+    // Symbol keys are weak and always require a live descriptor guard.
+    guarded_key: Value = Value.undef,
+    paths: ?*@import("access_path.zig").Cache = null,
+    // One-based last verified slot. Zero means no successful access yet.
+    dictionary_hint: u32 = 0,
+    // Element representations observed at an otherwise numeric read.
+    // A site only grows this set, bounding its recompilations.
+    element_kinds: u16 = 0,
+    array_access: enum(u8) { unseen, dense, mixed } = .unseen,
+    mixed_keys: bool = false,
+    runtime_key: bool = false,
+    dictionary_key: bool = false,
+    compiled_shapes: u8 = 0,
+    compiled_paths: u8 = 0,
+    pending_migration: bool = false,
+    next: u8 = 0,
+    // Candidate distance to a caller with the same receiver as the
+    // observed field value. Never retains an object or a frame.
+    receiver_distance: u8 = 0,
+
+    pub fn specializeKey(site: *PropertyCache) bool {
+        if (site.mixed_keys) return false;
+        const first = site.entries[0];
+        if (first.shape == 0 and site.prototype.revision == 0) return false;
+        const key = if (first.shape != 0) first.key else site.prototype.key;
+        if (site.prototype.revision != 0 and site.prototype.key != key) return false;
+        for (site.entries) |entry| {
+            if (entry.shape == 0) break;
+            if (entry.key != key) return false;
+        }
+        // The next optimized image may only replace a retired one.
+        site.guarded_key = .{ .bits = key };
+        return true;
+    }
+
+    pub fn record(site: *PropertyCache, key: Value, shape: u32, offset: u32) void {
+        // Program references are scanned only during full collections.
+        std.debug.assert(key.isString() and key.ptr(@import("value.zig").String).header.kind == .literal);
+        for (site.entries) |entry| {
+            if (entry.shape == 0) break;
+            if (entry.key == key.bits and entry.shape == shape) return;
+        }
+        site.entries[site.next] = .{ .key = key.bits, .shape = shape, .offset = offset };
+        site.next = (site.next + 1) % ways;
+    }
+};
+pub const EvalBinding = struct {
+    name: []const u8,
+    kind: Binding,
+    from: Capture,
+    policy: enum { outer, reuse, forbid },
+};
+pub const EvalScope = struct {
+    bindings: []const EvalBinding = &.{},
+    owner: Kind = .script,
+    env: []const u8 = "",
+    forbid_arguments: bool = false,
+    strict: bool = false,
+    cached: ?*Code = null,
+};
+/// A global slot belongs to one realm and one version of its environment.
+/// Never load its address before both guards. Structural changes can move
+/// dictionary entries and the global lexical hash table.
+pub const GlobalCache = extern struct {
+    realm: usize = 0,
+    epoch: u64 = 0,
+    address: usize = 0,
+    // Equal to epoch only for writable slots. A store can check the
+    // environment version and permission with a single comparison.
+    write_epoch: u64 = 0,
+};
+
+pub const Inst = struct {
+    op: Op,
+    a: Index = 0,
+    b: Index = 0,
+    // For if_true and if_false, 1 means the condition is dead on both edges.
+    // A nonzero d on that branch records the start PC plus one and
+    // e records the first scratch register released on both edges.
+    // For constant, 1 marks a name used only by static property accesses.
+    // For array, e=0 denotes literal constants, e=1 packed registers and
+    // e=2 a register range that contains a hole. For literal arrays the
+    // compiler marks an entirely numeric range with .number feedback.
+    c: Index = 0,
+    d: Index = 0,
+    // For get/set/remove, zero denotes a dynamic key. Otherwise e-1 is
+    // the constant index for the immutable name at this site.
+    // For local and captured binding accesses with a name, e is its byte length.
+    // For yield and await_value, bit 0 requests a delegated iterator
+    // result. The high bits give the number of registers to retain.
+    e: Index = 0,
+    handler: Index = none,
+    feedback: Feedback = .cold,
+    indexed: Indexed = .dense,
+    // One-based index into Program.extra. Calls keep secondary targets.
+    // Constructors keep a forwarded initializer here. A forwarded Math
+    // call can keep a second weak identity without growing the instruction.
+    extra_targets: u16 = 0,
+    tail: bool = false,
+    // Reuse the byte that carries strict mode for a saturating call
+    // count. Sampling baseline sites adds no bytes to the instruction.
+    flags: packed struct(u8) {
+        strict: bool = false,
+        samples: u7 = 0,
+    } = .{},
+    slot: Slot = .empty,
+    payload: Payload = .{ .empty = 0 },
+
+    /// These feedback records are mutually exclusive. Keep the tag beside
+    /// the one-byte opcode fields, avoiding seven bytes of padding in every
+    /// instruction. record() always publishes the payload and its tag together.
+    const Payload = extern union {
+        empty: usize,
+        observed: usize, // Call executed without a stable target.
+        // Maximum sign and biased exponent seen on the left of '&'.
+        // All negative encodings exceed every finite positive exponent.
+        mask_exponent: u16,
+        property: *PropertyCache,
+        binding: [*]const u8,
+        eval: *EvalScope,
+        target: *Code,
+        builtin: Builtin,
+        forward: @import("jit_math_forward.zig").Plan,
+    };
+    pub const Builtin = extern struct {
+        revision: u32 = 0,
+        intrinsic: Intrinsic = .unobserved,
+        math_op: @import("math_ops.zig").Operation = .abs,
+        element: @import("heap.zig").Element = .data,
+        via_call: bool = false,
+    };
+    const Slot = std.meta.FieldEnum(Payload);
+
+    pub inline fn record(ins: *Inst, comptime field: Slot, value: @FieldType(Payload, @tagName(field))) void {
+        ins.payload = @unionInit(Payload, @tagName(field), value);
+        ins.slot = field;
+    }
+
+    pub fn bindingName(ins: *const Inst) []const u8 {
+        return if (ins.slot == .binding) ins.payload.binding[0..ins.e] else "";
+    }
+
+    pub fn suspensionPrefix(ins: *const Inst) Index {
+        std.debug.assert(ins.op == .yield or ins.op == .await_value);
+        return ins.e >> 1;
+    }
+
+    pub inline fn cache(ins: *const Inst) ?*PropertyCache {
+        return if (ins.slot == .property) ins.payload.property else null;
+    }
+    /// Compact overwrites and property creation can share a write
+    /// site. Only transitions carry a successor layout.
+    pub fn hasTransition(ins: *const Inst) bool {
+        if (ins.op != .set) return false;
+        const feedback = ins.cache() orelse return false;
+        const paths = feedback.paths orelse return false;
+        return paths.count != 0 and paths.entries[0].next != null;
+    }
+    pub inline fn evalScope(ins: *const Inst) ?*EvalScope {
+        return if (ins.slot == .eval) ins.payload.eval else null;
+    }
+    pub inline fn callTarget(ins: *const Inst) ?*Code {
+        return if (ins.slot == .target) ins.payload.target else null;
+    }
+    pub inline fn builtinCall(ins: *const Inst) Builtin {
+        return if (ins.slot == .builtin) ins.payload.builtin else .{};
+    }
+};
+
+pub const Capture = struct { local: bool, index: Index };
+pub const Kind = enum { script, module, function, arrow, method, constructor, derived };
+pub const Binding = enum(u8) { variable, lexical, constant, function, parameter, self };
+pub const PropertyKind = enum(u8) { normal, method, getter, setter };
+/// Class-valued field initializer receives the already converted key.
+pub const field_name_arg = 32;
+
+pub const ClassElement = struct {
+    key: Index = none,
+    value: Index,
+    decorators: Index = none,
+    kind: enum { method, getter, setter, field, accessor, block },
+    static: bool,
+    inferred: bool = false,
+};
+/// One lifetime for a source file, its nested functions, literals and
+/// executable images. The program itself lives in its arena. Only code
+/// explicitly held by a host or module registry is pinned across collections.
+pub const TargetSet = struct {
+    count: u8 = 0,
+    // Monotonic heap revision, never a strong reference to the function.
+    partner_revision: u32 = 0,
+    targets: [3]*Code = undefined,
+    pub fn items(self: *const TargetSet) []const *Code {
+        return self.targets[0..self.count];
+    }
+};
+pub const Program = struct {
+    script: @import("source_info.zig") = .{},
+    script_hash: Value = Value.undef,
+    extra: std.ArrayList(TargetSet) = .empty,
+    arena: std.heap.ArenaAllocator,
+    parent: ?*Program = null,
+    // Compilation inputs for validating dynamically created bytecode.
+    eval_site: ?*EvalScope = null,
+    dynamic_params_end: ?usize = null,
+    marked: bool = false,
+    gray_next: ?*Program = null,
+    pinned: bool = true,
+    coverage_pending: bool = false,
+    accounted_size: usize = 0,
+    references: std.ArrayList(*Inst) = .empty,
+    templates: std.AutoHashMapUnmanaged(struct { site: *const Inst, realm: *const anyopaque }, Value) = .empty,
+
+    fn ensureTargets(unit: *Program, vm: *@import("vm.zig").Engine, site: *Inst) ?*TargetSet {
+        if (site.extra_targets == 0) {
+            if (unit.extra.items.len >= std.math.maxInt(u16)) return null;
+            unit.extra.append(unit.arena.allocator(), .{}) catch return null;
+            site.extra_targets = @intCast(unit.extra.items.len);
+            unit.account(vm);
+        }
+        return &unit.extra.items[site.extra_targets - 1];
+    }
+
+    pub fn rememberPartner(unit: *Program, vm: *@import("vm.zig").Engine, site: *Inst, revision: u32) void {
+        const set = unit.ensureTargets(vm, site) orelse return;
+        set.partner_revision = revision;
+    }
+
+    /// JS calls keep their first code pointer in the instruction. A
+    /// Function.prototype.call site needs that slot for the builtin's
+    /// revision, so its entire set of forwarded codes lives here.
+    pub fn rememberTarget(unit: *Program, vm: *@import("vm.zig").Engine, site: *Inst, code: *Code) ?u8 {
+        const set = unit.ensureTargets(vm, site) orelse return null;
+        if (set.count == set.targets.len) return null;
+        for (set.items()) |old| if (old == code) return null;
+        set.targets[set.count] = code;
+        set.count += 1;
+        return set.count;
+    }
+
+    pub fn attach(unit: *Program, code: *Code) void {
+        code.owner = unit;
+        for (code.constants) |value| if (value.isString()) {
+            const s = value.ptr(@import("value.zig").String);
+            std.debug.assert(s.header.kind == .literal);
+            s.storage.large.source.owner = unit;
+        };
+        for (code.children) |child| unit.attach(child);
+    }
+
+    pub fn account(unit: *Program, vm: *@import("vm.zig").Engine) void {
+        const size = unit.arena.queryCapacity() + unit.references.capacity * @sizeOf(*Inst);
+        const growth = size - unit.accounted_size;
+        vm.stats.program_bytes += growth;
+        vm.heap.external_since_gc +|= growth;
+        unit.accounted_size = size;
+    }
+};
+
+/// Non-computed, distinct, ordinary data fields in source order. Layouts
+/// are immutable and live for the lifetime of the engine's shape table.
+pub const Literal = struct {
+    names: []const []const u8,
+    sparse_indices: bool,
+    layout: ?*@import("shapes.zig").Layout = null,
+};
+
+pub const Callbacks = struct {
+    images: [2]?Image = .{ null, null },
+    tried: [2]bool = .{ false, false },
+};
+
+/// The frequent direct entry checks all tier transitions with one byte
+/// load. The low two bits are also read by generated inline call guards.
+pub const TierState = packed struct(u8) {
+    request: enum(u2) { normal, next, never } = .normal,
+    retire_image: bool = false,
+    clear_feedback: bool = false,
+    invalidated: bool = false,
+    reserved: u3 = 0,
+
+    pub fn stable(state: TierState) bool {
+        return @as(u8, @bitCast(state)) == 0;
+    }
+};
+
+pub const Code = struct {
+    field_family: ?*@import("shapes.zig").Family = null,
+    sealed_layout: ?*@import("shapes.zig").Layout = null,
+    profile: ?*@import("profile.zig").Entry = null,
+    inline_retry: ?*@import("jit_resume.zig").Retry = null,
+    callbacks: ?*Callbacks = null,
+    literals: []Literal = &.{},
+    owner: ?*Program = null,
+    class_plans: []const []const ClassElement = &.{},
+    name: []const u8,
+    debug_name: []const u8 = "",
+    source: []const u8 = "",
+    filename: []const u8 = "<eval>",
+    kind: Kind = .function,
+    module: ?*@import("module_record.zig").Module = null,
+    strict: bool = false,
+    generator: bool = false,
+    coverage: ?*@import("coverage.zig").Function = null,
+    generator_layout: ?*const @import("generator_scopes.zig").Layout = null,
+    default_ctor: bool = false,
+    constructor_source: []const u8 = "",
+    params_offset: u32 = 0,
+    field_range: [2]u32 = .{ 0, 0 },
+    field_init: bool = false,
+    async_fn: bool = false,
+    length: Index = 0,
+    regs: Index,
+    insts: []Inst,
+    /// The body has not been compiled. Until then insts holds a placeholder
+    /// that no compiler accepts, and only activate() may run the function.
+    deferred: ?*const @import("lazy.zig").Deferred = null,
+    positions: @import("positions.zig").Positions = .{},
+    patterns: []const *const @import("pattern.zig").Program = &.{},
+    constants: []const Value = &.{},
+    keys: []const []const u8 = &.{},
+    globals: []GlobalCache = &.{},
+    children: []const *Code = &.{},
+    captures: []const Capture = &.{},
+    mapped_args: ?[]const Index = null,
+    simple_parameters: bool = false,
+    opaque_source: bool = false,
+    forward_pc: Index = none,
+    forward_slot: Index = none,
+    eval_mode: bool = false,
+    repl: bool = false,
+    has_templates: bool = false,
+    has_tail_calls: bool = false,
+    boxed: []const bool = &.{},
+    activated: bool = false,
+    heat: u32 = 0,
+    // A function can get hot from many short calls or from a single
+    // long-running loop. Keep a saturated per-invocation high water mark.
+    peak_backedges: u8 = 0,
+    // A failed attempt to inline a large call tree is remembered only
+    // for the current invocation count range. Zero permits an attempt.
+    inline_budget: u8 = 0,
+    // Structural count collected once during feedback activation.
+    call_sites: u8 = 0,
+    baseline: ?*Image = null,
+    optimized: ?*Image = null,
+    optimized_depth: u32 = 0,
+    tiering: TierState = .{},
+    jit_failed: bool = false,
+
+    /// Inline caches have stable addresses for the lifetime of native code.
+    /// Only functions entered by this program need storage or GC visitation.
+    /// Reserve everything before publishing any new GC edges, allowing a
+    /// failed allocation to be retried without duplicate references.
+    pub fn activate(code: *Code, vm: *@import("vm.zig").Engine) error{OutOfMemory}!void {
+        if (code.activated) return;
+        const unit = code.owner orelse return;
+        try code.prepare(vm);
+        var properties: usize = 0;
+        var calls: usize = 0;
+        var globals_needed = false;
+        for (code.insts) |ins| switch (ins.op) {
+            .get, .set => properties += @intFromBool(ins.d == none),
+            .call, .construct => calls += 1,
+            .iterator => calls += @intFromBool(ins.c == 0),
+            .read_global, .write_global, .resolve_global => globals_needed = true,
+            else => {},
+        };
+        code.call_sites = @intCast(@min(calls, std.math.maxInt(u8)));
+        if (properties == 0 and calls == 0 and !globals_needed) {
+            code.activated = true;
+            return;
+        }
+        defer unit.account(vm);
+        const a = unit.arena.allocator();
+        try unit.references.ensureUnusedCapacity(vm.heap.programAllocator(), properties + calls);
+        const caches = try a.alloc(PropertyCache, properties);
+        if (globals_needed) {
+            code.globals = try a.alloc(GlobalCache, code.keys.len);
+            @memset(code.globals, .{});
+        }
+        @memset(caches, .{});
+        code.activated = true;
+        var i: usize = 0;
+        for (code.insts) |*ins| switch (ins.op) {
+            .get, .set => if (ins.d == none) {
+                ins.record(.property, &caches[i]);
+                i += 1;
+                unit.references.appendAssumeCapacity(ins);
+            },
+            .call, .construct => unit.references.appendAssumeCapacity(ins),
+            .iterator => if (ins.c == 0) {
+                unit.references.appendAssumeCapacity(ins);
+            },
+            else => {},
+        };
+    }
+
+    /// The register count and argument layout of a deferred function are
+    /// unknown. Call this before allocating a frame or inspecting the body.
+    pub inline fn prepare(code: *Code, vm: *@import("vm.zig").Engine) error{OutOfMemory}!void {
+        if (code.deferred != null) try vm.materialize(code);
+    }
+
+    /// Consecutive argument / init_local pairs for legacy reflection.
+    /// The runtime and deopt liveness must agree on which local registers
+    /// can still be read through Function.arguments in the d8 dialect.
+    pub fn reflectedParameters(code: *const Code) []const Inst {
+        if (!code.simple_parameters or code.length == 0 or code.mapped_args != null) return &.{};
+        for (code.insts, 0..) |ins, pc| {
+            if (ins.op != .argument or ins.b + 1 != code.length) continue;
+            const end = pc + 2;
+            if (end > code.insts.len) break;
+            var start = end;
+            while (start >= 2) : (start -= 2) {
+                const load = code.insts[start - 2];
+                const init = code.insts[start - 1];
+                if (load.op != .argument or init.op != .init_local or init.b != load.a) break;
+            }
+            return code.insts[start..end];
+        }
+        return &.{};
+    }
+
+    pub fn importBase(code: *const Code) []const u8 {
+        if (code.owner) |unit| if (unit.script.referrer) |name| return name;
+        return code.filename;
+    }
+
+    pub fn isBoxed(code: *const Code, reg: Index) bool {
+        return reg < code.boxed.len and code.boxed[reg];
+    }
+    pub fn release(code: *Code, a: std.mem.Allocator) void {
+        if (code.callbacks) |cache| {
+            for (cache.images) |entry| if (entry) |img| img.deinit(a);
+            a.destroy(cache);
+        }
+        for (code.insts) |ins| if (ins.cache()) |site| if (site.paths) |paths| {
+            a.destroy(paths);
+            site.paths = null;
+        };
+        for (code.patterns) |pattern| pattern.cache.deinit();
+        if (code.baseline) |img| img.destroy(a);
+        if (code.optimized) |img| img.destroy(a);
+        for (code.children) |child| child.release(a);
+    }
+    pub fn dump(code: *const Code) void {
+        std.debug.print("\n{s} ({d} registers)\n", .{ code.name, code.regs });
+        for (code.insts, 0..) |ins, pc| {
+            std.debug.print("{d:>5}  {d:>4}  {t:<20} {d} {d} {d} {d} {d}\n", .{ pc, code.positions.at(pc).line, ins.op, ins.a, ins.b, ins.c, ins.d, ins.e });
+        }
+        for (code.children) |child| child.dump();
+    }
+};
+
+pub const supported = (builtin.cpu.arch == .x86_64 or builtin.cpu.arch == .aarch64) and builtin.os.tag == .linux;
+pub const Image = struct {
+    memory: []align(std.heap.page_size_min) u8,
+    offsets: []u32,
+    specializations: u32,
+    shape_sites: u32 = 0,
+    forwarded_reads: u32 = 0,
+    reused_reads: u32 = 0,
+    grouped_reads: u32 = 0,
+    branch_sites: u32 = 0,
+    register_loops: u32,
+    inline_sites: u32,
+    recursive_sites: u32,
+    inline_data: ?*@import("jit_resume.zig").Storage = null,
+    memo: ?*@import("jit_function.zig").Memo = null,
+    boolean_result: bool = false,
+    constructors: []@import("jit_construct.zig").Program = &.{},
+    capture_loops: []@import("jit_capture.zig").Program = &.{},
+    collection_loops: []@import("jit_collection.zig").Program = &.{},
+    data_views: []@import("jit_data_view.zig").Program = &.{},
+    watched_buffers: []u32 = &.{},
+    field_shapes: []u32 = &.{},
+    global_writes: []Index = &.{},
+    global_call_sites: bool = false,
+    binding_guard: ?*@import("jit_global.zig").Binding = null,
+    indexed_guard: ?*@import("jit_watch.zig").Watch = null,
+    string_guard: ?*@import("jit_watch.zig").Watch = null,
+    bound_guard: ?*@import("jit_watch.zig").Watch = null,
+    regexp_guard: ?*@import("jit_watch.zig").Watch = null,
+    promise_guard: ?*@import("jit_watch.zig").Watch = null,
+    view_sites: u32 = 0,
+    dense_sites: u32 = 0,
+    fusions: []@import("jit_fusion.zig").Guard = &.{},
+    states: []@import("jit_state.zig").Program = &.{},
+    spans: []@import("jit_span.zig").Program = &.{},
+    bigints: []@import("jit_bigint.zig").Program = &.{},
+    series: []@import("jit_series.zig").Program = &.{},
+    outputs: []@import("jit_loop.zig").Output = &.{},
+
+    pub fn destroy(img: *Image, a: std.mem.Allocator) void {
+        img.deinit(a);
+        a.destroy(img);
+    }
+
+    pub fn deinit(img: Image, a: std.mem.Allocator) void {
+        if (comptime supported) std.posix.munmap(img.memory);
+        a.free(img.offsets);
+        if (img.inline_data) |storage| storage.destroy(a);
+        if (img.memo) |table| a.destroy(table);
+        a.free(img.outputs);
+        a.free(img.bigints);
+        a.free(img.series);
+        a.free(img.capture_loops);
+        a.free(img.collection_loops);
+        a.free(img.spans);
+        a.free(img.states);
+        a.free(img.fusions);
+        a.free(img.watched_buffers);
+        a.free(img.field_shapes);
+        a.free(img.global_writes);
+        if (img.binding_guard) |guard| guard.destroy(a);
+        if (img.indexed_guard) |watch| watch.destroy(a);
+        if (img.string_guard) |watch| watch.destroy(a);
+        if (img.bound_guard) |watch| watch.destroy(a);
+        if (img.regexp_guard) |watch| watch.destroy(a);
+        if (img.promise_guard) |watch| watch.destroy(a);
+        a.free(img.data_views);
+        a.free(img.constructors);
+    }
+
+    /// All live values already reside in the frame at any bytecode boundary.
+    /// This lets a running loop enter a newly optimized body at its header.
+    pub inline fn enter(img: *const Image, frame: *anyopaque, pc: Index) Status {
+        const Entry = *const fn (*anyopaque, ?[*]const u8) callconv(.c) Status;
+        const entry: Entry = @ptrCast(img.memory.ptr);
+        // The first instruction follows the prologue. Only resumption
+        // (including OSR) needs to look up a bytecode offset.
+        return entry(frame, if (pc == 0) null else img.memory.ptr + img.offsets[pc]);
+    }
+};

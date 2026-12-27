@@ -1,0 +1,91 @@
+workload	engine	trials	ns/op	MAD%	RSS_KiB	process_CPU_us
+zig/search-holes	zig	7	443.43	2.07	5748	1035554
+zig/search-holes	rust	7	43693.82	1.36	16444	961278
+zig/search-holes	v8	7	1253.81	1.40	29180	1002632
+zig/search-identity	zig	7	297.71	1.33	6260	1025422
+zig/search-identity	rust	7	7368.90	10.63	18092	975917
+zig/search-identity	v8	7	8108.26	2.34	26660	985125
+zig/search-number	zig	7	303.28	1.26	5748	1027794
+zig/search-number	rust	7	2255.34	0.84	16456	1025444
+zig/search-number	v8	7	1714.55	0.43	28992	1341789
+zig/search-short	zig	7	46.40	1.77	5492	1030022
+zig/search-short	rust	7	470.74	1.45	16224	1039819
+zig/search-short	v8	7	5.05	2.04	26376	1024445
+zig/search-sparse-forward	zig	7	64.94	4.31	5492	1019524
+zig/search-sparse-forward	rust	7	1468.72	0.92	16216	1014812
+zig/search-sparse-forward	v8	7	23.62	0.78	29472	1003439
+zig/search-sparse-getter	zig	7	241.77	2.03	5492	1050014
+zig/search-sparse-getter	rust	7	1547.78	5.61	16336	1019839
+zig/search-sparse-getter	v8	7	54760.70	0.99	25920	975973
+zig/search-sparse-nan	zig	7	79.93	11.34	5492	1044707
+zig/search-sparse-nan	rust	7	1164.43	2.38	16360	991565
+zig/search-sparse-nan	v8	7	20.33	1.90	29072	1009405
+zig/search-sparse-reverse	zig	7	62.34	0.55	5492	945690
+zig/search-sparse-reverse	rust	7	1598.03	0.61	16196	1019359
+zig/search-sparse-reverse	v8	7	246425.12	1.93	22256	1043017
+zig/search-sparse-tail	zig	7	61.31	2.89	5492	1039927
+zig/search-sparse-tail	rust	7	1082.94	1.35	16284	987281
+zig/search-sparse-tail	v8	7	5.17	1.68	26608	1027707
+zig/search-string	zig	7	3271.45	1.85	5876	1032907
+zig/search-string	rust	7	11910.97	5.49	16720	1014692
+zig/search-string	v8	7	15540.12	1.14	26844	1025486
+
+group	engine	cases	lowest_median	geomean_time_over_zig
+zig/	zig	10	6	1.0000
+zig/	rust	10	0	15.1566
+zig/	v8	10	4	4.1661
+micro	zig	10	6	1.0000
+micro	rust	10	0	15.1566
+micro	v8	10	4	4.1661
+micro-without-sums	zig	10	6	1.0000
+micro-without-sums	rust	10	0	15.1566
+micro-without-sums	v8	10	4	4.1661
+micro-without-sums-or-calls	zig	10	6	1.0000
+micro-without-sums-or-calls	rust	10	0	15.1566
+micro-without-sums-or-calls	v8	10	4	4.1661
+
+group	first	second	shared	total	first_faster	ties	second_faster	geomean_time_first_over_second	RSS_cases	geomean_RSS_first_over_second
+zig/	zig	rust	10	10	10	0	0	0.0660	10	0.3421
+zig/	zig	v8	10	10	6	0	4	0.2400	10	0.2090
+zig/	rust	v8	10	10	4	0	6	3.6381	10	0.6108
+micro	zig	rust	10	10	10	0	0	0.0660	10	0.3421
+micro	zig	v8	10	10	6	0	4	0.2400	10	0.2090
+micro	rust	v8	10	10	4	0	6	3.6381	10	0.6108
+micro-without-sums	zig	rust	10	10	10	0	0	0.0660	10	0.3421
+micro-without-sums	zig	v8	10	10	6	0	4	0.2400	10	0.2090
+micro-without-sums	rust	v8	10	10	4	0	6	3.6381	10	0.6108
+micro-without-sums-or-calls	zig	rust	10	10	10	0	0	0.0660	10	0.3421
+micro-without-sums-or-calls	zig	v8	10	10	6	0	4	0.2400	10	0.2090
+micro-without-sums-or-calls	rust	v8	10	10	4	0	6	3.6381	10	0.6108
+
+workload	first	second	matched	first_faster	ties	second_faster	median_time_first_over_second	min_time_first_over_second	max_time_first_over_second
+zig/search-holes	zig	rust	7	7	0	0	0.010288	0.009960	0.014773
+zig/search-holes	zig	v8	7	7	0	0	0.348768	0.173159	0.453803
+zig/search-holes	rust	v8	7	0	0	7	33.792571	17.386299	35.258029
+zig/search-identity	zig	rust	7	7	0	0	0.040465	0.030931	0.045468
+zig/search-identity	zig	v8	7	7	0	0	0.036689	0.035982	0.041635
+zig/search-identity	rust	v8	7	3	0	4	1.028916	0.791371	1.182534
+zig/search-number	zig	rust	7	7	0	0	0.135606	0.125825	0.194046
+zig/search-number	zig	v8	7	7	0	0	0.176865	0.140037	0.257588
+zig/search-number	rust	v8	7	0	0	7	1.306166	1.112947	1.328188
+zig/search-short	zig	rust	7	7	0	0	0.097402	0.092694	0.101960
+zig/search-short	zig	v8	7	0	0	7	9.140051	8.967306	9.777958
+zig/search-short	rust	v8	7	0	0	7	93.076714	91.270819	103.319566
+zig/search-sparse-forward	zig	rust	7	7	0	0	0.042766	0.037766	0.048231
+zig/search-sparse-forward	zig	v8	7	0	0	7	2.656382	2.412471	2.988565
+zig/search-sparse-forward	rust	v8	7	0	0	7	61.963443	57.118963	67.548051
+zig/search-sparse-getter	zig	rust	7	7	0	0	0.157794	0.128817	0.164426
+zig/search-sparse-getter	zig	v8	7	7	0	0	0.004369	0.003047	0.005171
+zig/search-sparse-getter	rust	v8	7	7	0	0	0.027608	0.019313	0.032346
+zig/search-sparse-nan	zig	rust	7	7	0	0	0.067955	0.054685	0.101417
+zig/search-sparse-nan	zig	v8	7	0	0	7	3.672769	2.779905	5.106804
+zig/search-sparse-nan	rust	v8	7	0	0	7	56.789934	30.808903	58.394317
+zig/search-sparse-reverse	zig	rust	7	7	0	0	0.038968	0.037485	0.039332
+zig/search-sparse-reverse	zig	v8	7	7	0	0	0.000253	0.000241	0.000257
+zig/search-sparse-reverse	rust	v8	7	7	0	0	0.006517	0.006129	0.006749
+zig/search-sparse-tail	zig	rust	7	7	0	0	0.056363	0.040719	0.058434
+zig/search-sparse-tail	zig	v8	7	0	0	7	11.901109	8.786476	15.862040
+zig/search-sparse-tail	rust	v8	7	0	0	7	208.507664	205.852745	355.250851
+zig/search-string	zig	rust	7	7	0	0	0.281647	0.238483	0.379537
+zig/search-string	zig	v8	7	7	0	0	0.209064	0.174044	0.290902
+zig/search-string	rust	v8	7	7	0	0	0.746465	0.721927	0.824234

@@ -1,0 +1,88 @@
+--- a/tools/check_js.zig
++++ b/tools/check_js.zig
+@@ -166,11 +166,58 @@
+         }
+     } else if (which == .modules) {
+         if (std.mem.eql(u8, flag, "--ignore-unhandled-promises")) return true;
+-        if (std.mem.eql(u8, flag, "--js-defer-import-eval") or std.mem.eql(u8, flag, "--js-source-phase-imports")) return !rust;
++        if (std.mem.eql(u8, flag, "--js-defer-import-eval") or std.mem.eql(u8, flag, "--js-source-phase-imports")) return true;
+     }
+     return error.UnsupportedTestFlag;
+ }
+ 
++// Rust releases added the two module options independently. Probe once
++// before running any tests. Only an explicit unknown option diagnostic
++// permits relying on the older shell's defaults.
++const ModuleFlags = struct {
++    source: bool = true,
++    deferred: bool = true,
++
++    const source_flag = "--js-source-phase-imports";
++    const deferred_flag = "--js-defer-import-eval";
++
++    fn supports(a: Allocator, io: Io, exe: Name, flag: Name) !bool {
++        const result = try std.process.run(a, io, .{
++            .argv = &.{ exe, "--d8", flag, "-e", "print('enabled')" },
++            .timeout = (Io.Timeout{ .duration = .{ .clock = .awake, .raw = .fromSeconds(10) } }).toDeadline(io),
++        });
++        defer a.free(result.stdout);
++        defer a.free(result.stderr);
++        if (result.term.success() and std.mem.eql(u8, std.mem.trim(u8, result.stdout, " \t\r\n"), "enabled")) return true;
++        if (result.term == .exited and result.term.exited == 1 and unknown(result.stderr, flag)) return false;
++        std.debug.print("Module option probe {s} {f} {s}\n", .{ flag, result.term, result.stderr[0..@min(400, result.stderr.len)] });
++        return error.ModuleOptionProbeFailed;
++    }
++    fn unknown(message: Name, flag: Name) bool {
++        const first = std.mem.sliceTo(message, '\n');
++        const prefix = "Unknown option ";
++        return std.mem.startsWith(u8, first, prefix) and std.mem.eql(u8, std.mem.trimEnd(u8, first[prefix.len..], "\r"), flag);
++    }
++    fn probe(a: Allocator, io: Io, exe: Name) !ModuleFlags {
++        return .{ .source = try supports(a, io, exe, source_flag), .deferred = try supports(a, io, exe, deferred_flag) };
++    }
++    fn enabled(flags: ModuleFlags, name: Name) bool {
++        if (std.mem.eql(u8, name, source_flag)) return flags.source;
++        if (std.mem.eql(u8, name, deferred_flag)) return flags.deferred;
++        return true;
++    }
++};
++
++test "module flags are probed independently on a Rust shell" {
++    const flags = ModuleFlags{ .deferred = false };
++    try std.testing.expect(flags.enabled(ModuleFlags.source_flag));
++    try std.testing.expect(!flags.enabled(ModuleFlags.deferred_flag));
++    try std.testing.expect(flags.enabled("--allow-natives-syntax"));
++    try std.testing.expect(ModuleFlags.unknown("Unknown option --js-defer-import-eval\nusage", ModuleFlags.deferred_flag));
++    try std.testing.expect(!ModuleFlags.unknown("Unknown option --js-defer-import-eval\nusage", ModuleFlags.source_flag));
++    try std.testing.expect(!ModuleFlags.unknown("Error: Unknown option --js-defer-import-eval", ModuleFlags.deferred_flag));
++}
++
+ // One upstream file supplies both polarities of the same switch. d8
+ // rejects that command line before the test starts. Keep the last value
+ // without discarding the separate chaos threshold or touching JavaScript.
+@@ -211,7 +258,7 @@
+         try std.testing.expectError(error.UnsupportedTestFlag, passFlag(which, "--unknown", true, false));
+     }
+     try std.testing.expectError(error.UnsupportedTestFlag, passFlag(.runtime, "--turbofan", true, false));
+-    try std.testing.expect(!try passFlag(.modules, "--js-source-phase-imports", false, true));
++    try std.testing.expect(try passFlag(.modules, "--js-source-phase-imports", false, true));
+     try std.testing.expect(try passFlag(.modules, "--js-source-phase-imports", false, false));
+     try std.testing.expect(try passFlag(.weakrefs, "--expose-gc", false, false));
+     try std.testing.expect(try passFlag(.weakrefs, "--no-gc-global", true, false));
+@@ -236,6 +283,7 @@
+     const rust = args.len == 2 and std.mem.startsWith(u8, args[1], "--rust=");
+     const shell = args.len == 2 and std.mem.eql(u8, args[1], "--d8");
+     const engine = try Io.Dir.cwd().realPathFileAlloc(io, if (args.len == 1 or shell) exe else if (rust) args[1][7..] else args[1], a);
++    const module_flags = if (rust and which == .modules) try ModuleFlags.probe(a, io, engine) else ModuleFlags{};
+     const manifest = switch (which) {
+         .language => "tests/mjsunit-16.2.68.txt",
+         .extra => "tests/mjsunit-extra-16.2.68.txt",
+@@ -283,7 +331,7 @@
+                 if (!std.mem.startsWith(u8, line, prefix)) continue;
+                 var flags = std.mem.tokenizeAny(u8, line[prefix.len..], " \t");
+                 while (flags.next()) |flag| {
+-                    if (try passFlag(which, flag, args.len == 2 and !rust and !shell, rust)) try appendSuiteFlag(&argv, tmp, which, flag);
++                    if (try passFlag(which, flag, args.len == 2 and !rust and !shell, rust) and module_flags.enabled(flag)) try appendSuiteFlag(&argv, tmp, which, flag);
+                 }
+             }
+         }

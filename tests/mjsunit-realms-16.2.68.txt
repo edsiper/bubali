@@ -1,0 +1,8 @@
+test/mjsunit/harmony/shadowrealm-callsite-throw.js
+test/mjsunit/harmony/shadowrealm-evaluate.js
+test/mjsunit/harmony/shadowrealm-importvalue.js
+test/mjsunit/harmony/shadowrealm-type-error-copy.js
+test/mjsunit/harmony/shadowrealm-type-error-prepare-stack-trace.js
+test/mjsunit/harmony/shadowrealm-wrapped-function-bind.js
+test/mjsunit/harmony/shadowrealm-wrapped-function-props-stack.js
+test/mjsunit/harmony/shadowrealm-wrapped-function.js

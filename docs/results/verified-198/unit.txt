@@ -1,0 +1,18 @@
+Build Summary: 14/14 steps succeeded; 468/468 tests passed
+test success
++- run test 449 pass (449 total) 2m MaxRSS:3G
+|  +- compile test debug native success 5s MaxRSS:363M
++- test-bench success
+|  +- run test 10 pass (10 total) 9ms MaxRSS:5M
+|  |  +- compile test debug native success 1s MaxRSS:144M
+|  +- run test 2 pass (2 total) 6ms MaxRSS:4M
+|  |  +- compile test debug native success 1s MaxRSS:135M
+|  +- run test 2 pass (2 total) 6ms MaxRSS:5M
+|     +- compile test debug native success 1s MaxRSS:140M
++- run test 3 pass (3 total) 5ms MaxRSS:4M
+|  +- compile test debug native success 1s MaxRSS:134M
++- run test 2 pass (2 total) 6ms MaxRSS:4M
+   +- compile test debug native success 1s MaxRSS:128M
+
+All 449 tests passed.
+29.69 sec 171544 KiB

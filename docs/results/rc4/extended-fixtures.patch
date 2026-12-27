@@ -1,0 +1,111 @@
+--- a/tools/check_js.zig
++++ b/tools/check_js.zig
+@@ -447,11 +447,34 @@
+     return if (pass == total) 0 else 1;
+ }
+ 
++fn fixtureFlags(name: Name, variant: usize) []const Name {
++    if (std.mem.eql(u8, name, "tiering-hints")) return switch (variant) {
++        1 => &.{ "--efficiency-mode", "--no-battery-saver-mode" },
++        2 => &.{ "--no-efficiency-mode", "--battery-saver-mode" },
++        else => &.{},
++    };
++    if (std.mem.eql(u8, name, "stack-host")) return switch (variant) {
++        1 => &.{"--experimental-stack-trace-frames"},
++        2 => &.{"--builtins-in-stack-traces"},
++        else => &.{},
++    };
++    return &.{};
++}
++
++test "fixture switches are isolated to the selected shell case and variant" {
++    try std.testing.expectEqual(0, fixtureFlags("dates", 1).len);
++    try std.testing.expectEqual(0, fixtureFlags("tiering-hints", 0).len);
++    try std.testing.expectEqualStrings("--no-battery-saver-mode", fixtureFlags("tiering-hints", 1)[1]);
++    try std.testing.expectEqualStrings("--builtins-in-stack-traces", fixtureFlags("stack-host", 2)[0]);
++}
++
+ /// Reproduce the d8 cases in the Rust project's tests/differential.rs.
+ /// Keep both the observed source path and the time zone identical.
+-fn rustCorpus(init: std.process.Init, exe: Name, args: []const Name) !u8 {
+-    if (args.len < 2 or args.len > 3) {
+-        std.debug.print("Usage: zig build rust-fixtures -- RUST_PROJECT D8 [--d8|--rust=BUMP]\n", .{});
++fn rustCorpus(init: std.process.Init, exe: Name, inputs: []const Name) !u8 {
++    const extended = inputs.len != 0 and std.mem.eql(u8, inputs[inputs.len - 1], "--extended");
++    const args = inputs[0 .. inputs.len - @intFromBool(extended)];
++    if (args.len < 2 or args.len > 3 or (extended and args.len != 3)) {
++        std.debug.print("Usage: zig build rust-fixtures -- RUST_PROJECT D8 [--d8|--rust=BUMP] [--extended]\n", .{});
+         return 2;
+     }
+     const a = init.arena.allocator();
+@@ -465,11 +488,17 @@
+         try Io.Dir.cwd().realPathFileAlloc(io, args[1], a),
+         try Io.Dir.cwd().realPathFileAlloc(io, if (rust) args[2][7..] else exe, a),
+     };
+-    const cases = [_]Name{
++    const common = [_]Name{
+         "json",          "math",   "intl",        "linear-regexp", "base64",  "d8-compat", "d8-repl", "number-storage",
+         "continuations", "stack",  "async-stack", "operators",     "numbers", "binary",    "jobs",    "async-generators",
+         "reflection",    "regexp", "dates",
+     };
++    const extra = [_]Name{
++        "generator-scopes", "console",         "diagnostics",    "surface",       "sort",          "stack-proxy",
++        "async-hooks",      "promise-species", "wasm-streaming", "fast-api",      "tiering-hints", "element-storage",
++        "field-storage",    "coverage",        "stack-host",     "stack-offsets", "object-loops",  "bigint",
++    };
++    const cases: []const Name = if (extended) &(common ++ extra) else &common;
+     const zones = [_]Name{ "UTC", "America/Costa_Rica", "America/New_York", "Europe/London", "Asia/Tokyo" };
+     var pass: usize = 0;
+     var total: usize = 0;
+@@ -477,8 +506,12 @@
+     for (cases) |name| {
+         const script = try std.fmt.allocPrint(a, "tests/js/{s}.js", .{name});
+         try dir.access(io, script, .{});
+-        const count: usize = if (std.mem.eql(u8, name, "dates")) zones.len else 1;
+-        next: for (zones[0..count]) |zone| {
++        const date = std.mem.eql(u8, name, "dates");
++        const count: usize = if (date) zones.len else if (std.mem.eql(u8, name, "tiering-hints") or std.mem.eql(u8, name, "stack-host")) 3 else 1;
++        next: for (0..count) |variant| {
++            const zone = if (date) zones[variant] else "UTC";
++            const flags = fixtureFlags(name, variant);
++            const label = if (flags.len == 0) zone else try std.mem.join(a, " ", &.{ zone, try std.mem.join(a, " ", flags) });
+             total += 1;
+             var arena = std.heap.ArenaAllocator.init(std.heap.smp_allocator);
+             defer arena.deinit();
+@@ -490,15 +523,24 @@
+                 var argv: std.ArrayList(Name) = .empty;
+                 try argv.append(gpa, shell);
+                 if (d8_mode and i == 1) try argv.append(gpa, "--d8");
+-                if (std.mem.eql(u8, name, "d8-repl") or std.mem.eql(u8, name, "number-storage") or std.mem.eql(u8, name, "reflection")) {
+-                    try argv.append(gpa, "--allow-natives-syntax");
++                for ([_]Name{ "d8-repl", "number-storage", "reflection", "element-storage", "field-storage", "generator-scopes", "coverage", "tiering-hints" }) |native| {
++                    if (std.mem.eql(u8, name, native)) try argv.append(gpa, "--allow-natives-syntax");
++                }
++                if (std.mem.eql(u8, name, "surface")) {
++                    if (i == 0) try argv.append(gpa, "--harmony-shadow-realm");
++                    if (i == 0 or !rust) try argv.append(gpa, "--expose-gc");
++                    try argv.append(gpa, "--js-immutable-arraybuffer");
+                 }
++                if (std.mem.eql(u8, name, "fast-api")) try argv.appendSlice(gpa, &.{ "--expose-fast-api", "--turbo-fast-api-calls", "--no-turbolev", "--allow-natives-syntax" });
++                if (std.mem.eql(u8, name, "async-hooks")) try argv.append(gpa, "--expose-async-hooks");
++                if (std.mem.eql(u8, name, "wasm-streaming")) try argv.append(gpa, "--wasm-test-streaming");
++                try argv.appendSlice(gpa, flags);
+                 if (std.mem.eql(u8, name, "linear-regexp")) {
+                     try argv.appendSlice(gpa, &.{ "--enable-experimental-regexp-engine", "--experimental-regexp-engine-capture-group-opt" });
+                 }
+                 try argv.append(gpa, script);
+                 const output = runEnv(gpa, io, argv.items, .{ .dir = dir }, &env) catch |err| {
+-                    std.debug.print("FAIL {s} [{s}] {s} {t}\n", .{ script, zone, if (i == 0) "reference" else "candidate", err });
++                    std.debug.print("FAIL {s} [{s}] {s} {t}\n", .{ script, label, if (i == 0) "reference" else "candidate", err });
+                     continue :next;
+                 };
+                 if (i == 0) {
+@@ -507,7 +549,7 @@
+                     reference_lines += std.mem.countScalar(u8, output, '\n');
+                 } else if (compare(expected, output)) {
+                     pass += 1;
+-                } else std.debug.print("FAIL {s} [{s}] output\n", .{ script, zone });
++                } else std.debug.print("FAIL {s} [{s}] output\n", .{ script, label });
+             }
+         }
+     }

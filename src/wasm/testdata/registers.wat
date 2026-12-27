@@ -1,0 +1,31 @@
+(module
+  ;; High register pressure, wraparound, negative and 64-bit immediates.
+  (func (export "ints") (param $n i32) (param $a i64) (param $b i64)
+      (param $c i64) (param $d i64) (param $e i64) (param $f i64) (param $g i64)
+      (result i64 i64 i64 i64 i64 i64 i64)
+    (loop $loop
+      (local.set $a (i64.add (local.get $a) (i64.const -127)))
+      (local.set $b (i64.sub (i64.const 9) (local.get $b)))
+      (local.set $c (i64.xor (i64.mul (local.get $c) (i64.const -433)) (local.get $a)))
+      (local.set $d (i64.or (i64.and (local.get $d) (i64.const 4294967295)) (local.get $e)))
+      (local.set $e (i64.rotl (i64.add (local.get $e) (local.get $b)) (i64.const 91)))
+      (local.set $f (i64.sub (i64.shr_s (local.get $f) (i64.const 1)) (local.get $g)))
+      (local.set $g (i64.mul (i64.shr_u (local.get $g) (i64.const 3)) (local.get $d)))
+      (br_if $loop (local.tee $n (i32.sub (local.get $n) (i32.const 1)))))
+    (local.get $a) (local.get $b) (local.get $c) (local.get $d)
+    (local.get $e) (local.get $f) (local.get $g))
+  ;; Overlapping input and output ranges with an invariant immediate.
+  (func (export "fp") (param $n i32) (param $a f64) (param $b f64) (param $c f64)
+      (param $d f64) (param $e f64) (param $f f64) (param $g f64)
+      (result f64 f64 f64 f64 f64 f64 f64)
+    (loop $loop
+      (local.set $a (f64.add (local.get $a) (local.get $b)))
+      (local.set $b (f64.mul (local.get $b) (f64.const -0.5)))
+      (local.set $c (f64.div (local.get $d) (local.get $c)))
+      (local.set $d (f64.mul (local.get $d) (local.get $f)))
+      (local.set $e (f64.sub (local.get $a) (local.get $e)))
+      (local.set $f (f64.abs (local.get $f)))
+      (local.set $g (f64.add (local.get $g) (f64.div (local.get $a) (local.get $g))))
+      (br_if $loop (local.tee $n (i32.sub (local.get $n) (i32.const 1)))))
+    (local.get $a) (local.get $b) (local.get $c) (local.get $d)
+    (local.get $e) (local.get $f) (local.get $g)))

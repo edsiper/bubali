@@ -1,0 +1,20 @@
+2026-12-20 22:13:48
+optimized
+shards=8 skipped_files=0 files=54110 interpreter_entries=0 fallbacks=0 pass=103968 optimized_entries=119316422 harness=0 runtime=0 parse=0 fail=0 variants=103968 deopts=45524 fuel_exhausted=0 native_entries=121536221 osr=38101
+failed_shards=0
+2026-12-20 22:17:16
+auto
+shards=8 skipped_files=0 files=54110 interpreter_entries=0 fallbacks=0 pass=103968 optimized_entries=119076112 harness=0 runtime=0 parse=0 fail=0 variants=103968 deopts=3358 fuel_exhausted=0 native_entries=125339566 osr=14580
+failed_shards=0
+2026-12-20 22:20:02
+baseline
+shards=8 skipped_files=0 files=54110 interpreter_entries=0 fallbacks=0 pass=103968 optimized_entries=0 harness=0 runtime=0 parse=0 fail=0 variants=103968 deopts=0 fuel_exhausted=0 native_entries=151282164 osr=0
+failed_shards=0
+2026-12-20 22:22:33
+off
+shards=8 skipped_files=0 files=54110 interpreter_entries=158181712 fallbacks=0 pass=103968 optimized_entries=0 harness=0 runtime=0 parse=0 fail=0 variants=103968 deopts=0 fuel_exhausted=0 native_entries=0 osr=0
+failed_shards=0
+2026-12-20 22:25:07
+stress
+shards=8 skipped_files=0 files=54110 interpreter_entries=0 fallbacks=0 pass=103968 optimized_entries=106454837 harness=0 runtime=0 parse=0 fail=0 variants=103968 deopts=45524 fuel_exhausted=0 native_entries=108674636 osr=38092
+failed_shards=0

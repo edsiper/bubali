@@ -1,0 +1,79 @@
+suite	engine	case	result
+mjs	zig	es6/block-sloppy-function.js	ChildFailed
+mjs	zig	es6/iterator-prototype.js	ChildFailed
+mjs	zig	es6/proxies-with-unscopables.js	ChildFailed
+mjs	zig	es6/unicode-regexp-ignore-case-noi18n.js	ChildFailed
+mjs	rust	big-object-literal.js	ChildFailed
+mjs	rust	es6/unicode-regexp-ignore-case-noi18n.js	ChildFailed
+mjs	d8	es6/unicode-regexp-ignore-case-noi18n.js	ChildFailed
+more	zig	test/mjsunit/harmony/base64-streaming-chunk-boundaries.js	ChildFailed
+more	zig	test/mjsunit/harmony/function-tostring.js	ChildFailed
+more	zig	test/mjsunit/harmony/public-static-class-fields.js	ChildFailed
+more	zig	test/mjsunit/wasm/js-api.js	ChildFailed
+more	zig	test/mjsunit/wasm/stringrefs-invalid.js	ChildFailed
+more	rust	test/mjsunit/wasm/async-compile.js	ChildFailed
+more	rust	test/mjsunit/wasm/atomic-alignment-checks.js	ChildFailed
+more	rust	test/mjsunit/wasm/bigint.js	ChildFailed
+more	rust	test/mjsunit/wasm/branch-stack-rewrite-error-location.js	ChildFailed
+more	rust	test/mjsunit/wasm/ffi-error.js	ChildFailed
+more	rust	test/mjsunit/wasm/function-names.js	ChildFailed
+more	rust	test/mjsunit/wasm/js-wrapper-typechecks.js	ChildFailed
+more	rust	test/mjsunit/wasm/jspi-notraps.js	ChildFailed
+more	rust	test/mjsunit/wasm/max-params.js	ChildFailed
+more	rust	test/mjsunit/wasm/mixed-eh-invalid.js	ChildFailed
+more	rust	test/mjsunit/wasm/multi-memory.js	ChildFailed
+more	rust	test/mjsunit/wasm/multi-memory64.js	ChildFailed
+more	rust	test/mjsunit/wasm/reference-globals.js	ChildFailed
+more	rust	test/mjsunit/wasm/reference-table-js-interop.js	ChildFailed
+more	rust	test/mjsunit/wasm/reference-tables.js	ChildFailed
+more	rust	test/mjsunit/wasm/start-function.js	ChildFailed
+more	rust	test/mjsunit/wasm/stringrefs-invalid.js	ChildFailed
+more	rust	test/mjsunit/wasm/table.js	ChildFailed
+more	rust	test/mjsunit/wasm/table64-copy.js	ChildFailed
+more	rust	test/mjsunit/wasm/table64-import.js	ChildFailed
+more	rust	test/mjsunit/wasm/table64-js-api.js	ChildFailed
+more	rust	test/mjsunit/wasm/table64-limits.js	ChildFailed
+more	rust	test/mjsunit/wasm/type-casts-tests.js	ChildFailed
+more	rust	test/mjsunit/wasm/unicode.js	ChildFailed
+intl	zig	date-format/timezone.js	ChildFailed
+intl	zig	regress-10526.js	ChildFailed
+intl	zig	regress-10527.js	ChildFailed
+intl	zig	regress-1074578.js	ChildFailed
+intl	zig	regress-1177623.js	ChildFailed
+intl	zig	regress-1427932.js	ChildFailed
+intl	zig	regress-412149700.js	ChildFailed
+intl	rust	overrides/caching.js	ChildFailed
+compat	rust	es6 proper tail calls (tail call optimisation) > direct recursion RangeError: Maximum call stack size exceeded	
+compat	rust	es6 proper tail calls (tail call optimisation) > mutual recursion RangeError: Maximum call stack size exceeded	
+compat	d8	es6 proper tail calls (tail call optimisation) > direct recursion RangeError: Maximum call stack size exceeded	
+compat	d8	es6 proper tail calls (tail call optimisation) > mutual recursion RangeError: Maximum call stack size exceeded	
+compat	d8	es6 well-known symbols > Symbol.isConcatSpreadable, spreadable object with poisoned getter	
+compat	d8	es6 Proxy, internal 'get' calls > RegExp.prototype.flags	
+diff	rust	tests/bigint.js	default ChildFailed
+diff	rust	tests/format.js	default
+diff	rust	tests/locale-order.js	default ChildFailed
+diff	rust	tests/words.js	default
+rustfix	zig	tests/js/json.js [UTC]	output
+rustfix	zig	tests/js/math.js [UTC]	output
+rustfix	zig	tests/js/intl.js [UTC]	output
+rustfix	zig	tests/js/linear-regexp.js [UTC]	candidate ChildFailed
+rustfix	zig	tests/js/base64.js [UTC]	output
+rustfix	zig	tests/js/d8-compat.js [UTC]	output
+rustfix	zig	tests/js/d8-repl.js [UTC]	candidate ChildFailed
+rustfix	zig	tests/js/number-storage.js [UTC]	candidate ChildFailed
+rustfix	zig	tests/js/continuations.js [UTC]	candidate ChildFailed
+rustfix	zig	tests/js/stack.js [UTC]	candidate ChildFailed
+rustfix	zig	tests/js/async-stack.js [UTC]	output
+rustfix	zig	tests/js/reflection.js [UTC]	output
+rustfix	zig	tests/js/dates.js [UTC]	output
+rustfix	zig	tests/js/dates.js [America/Costa_Rica]	output
+rustfix	zig	tests/js/dates.js [America/New_York]	output
+rustfix	zig	tests/js/dates.js [Europe/London]	output
+rustfix	zig	tests/js/dates.js [Asia/Tokyo]	output
+wapi	zig	exception/constructor.tentative.any.js	5/6
+wapi	rust	constructor/instantiate.any.js	56/57
+wapi	rust	exception/constructor.tentative.any.js	5/6
+wapi	rust	gc/exported-object.tentative.any.js	14/19
+wapi	rust	global/value-get-set.any.js	67/68
+wapi	d8	exception/constructor.tentative.any.js	5/6
+wapi	d8	global/value-get-set.any.js	67/68

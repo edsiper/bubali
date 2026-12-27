@@ -1,0 +1,5 @@
+160f42e8a8b23699010d5aac79262d8ee27c7e27af525523b930633f762e6b56  zig-out/hot198/bin/bubali
+2b8f27cb269dc8d2866291fde6f94ad5c364eb52cd004fba9ded3d8b378fa51a  zig-out/snapshots/bubali-test262-hot198
+d0317b340e71fbd82accf05a52fa1ce2460d820fc15cd75934c6a8c977d354fb  zig-out/snapshots/hot198-arm
+760549cc255280de14118e6de7ccb628642877c26ca363ff9bbc781640de65dd  zig-out/snapshots/bubali-198.tar.gz
+bd589db9db77f41431b219d6abb900c027dd535aa7c9e14b3c7b769c0c50cc79  tests/wasm-embedding.js

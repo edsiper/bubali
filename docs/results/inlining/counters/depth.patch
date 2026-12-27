@@ -1,0 +1,28 @@
+--- a/src/vm.zig
++++ b/src/vm.zig
+@@ -72,3 +72,6 @@
+ pub const Stats = struct {
++    pub threadlocal var native_wrappers: u64 = 0;
++    pub threadlocal var exit_depth: [@import("jit_resume.zig").max_depth]u64 = @splat(0);
++
+     baseline_compilations: u64 = 0,
+     optimized_compilations: u64 = 0,
+--- a/src/jit_resume.zig
++++ b/src/jit_resume.zig
+@@ -482,3 +482,4 @@
+             vm.stats.reconstructed_frames += 1;
++            if (terminal_native) rt.Stats.native_wrappers += 1;
+             defer {
+                 vm.call_depth -= 1;
+@@ -586,3 +587,4 @@
+     vm.stats.inline_bailouts += 1;
++    rt.Stats.exit_depth[depth - 1] += 1;
+     const recovery = Recovery{ .root = root, .sources = point.sources, .spills = spills };
+     // The feedback record can grow the source arena. Wait until recovery
+--- a/src/main.zig
++++ b/src/main.zig
+@@ -234,2 +234,4 @@
+         });
++        std.debug.print(" native_wrappers={d}", .{@TypeOf(s).native_wrappers});
++        for (@TypeOf(s).exit_depth, 1..) |exits, level| std.debug.print(" exit_depth_{d}={d}", .{ level, exits });
+         std.debug.print(" inline_bailouts={d} reconstructed_frames={d}", .{ s.inline_bailouts, s.reconstructed_frames });

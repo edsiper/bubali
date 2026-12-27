@@ -1,0 +1,61 @@
+workload	engine	trials	ns/op	MAD%	RSS_KiB	process_CPU_us
+zig/search-holes	zig	7	434.87	0.22	5420	1035062
+zig/search-holes	rust	7	27573.66	0.48	15732	1043163
+zig/search-holes	v8	7	1232.70	0.13	29596	1002558
+zig/search-identity	zig	7	294.59	0.58	5968	1024520
+zig/search-identity	rust	7	213102.18	0.67	17308	1038655
+zig/search-identity	v8	7	8018.19	0.04	27184	983218
+zig/search-number	zig	7	298.83	0.83	5420	1025025
+zig/search-number	rust	7	23400.35	0.10	15640	1041418
+zig/search-number	v8	7	1649.21	0.10	29388	1290382
+zig/search-short	zig	7	43.22	0.44	5212	1028426
+zig/search-short	rust	7	432.13	0.24	15444	1037190
+zig/search-short	v8	7	4.85	2.37	26844	1005154
+zig/search-string	zig	7	3087.50	0.10	5584	1031717
+zig/search-string	rust	7	25964.74	4.31	15840	1041956
+zig/search-string	v8	7	14834.82	0.05	27284	1025206
+
+group	engine	cases	lowest_median	geomean_time_over_zig
+zig/	zig	5	4	1.0000
+zig/	rust	5	0	49.6604
+zig/	v8	5	1	2.9660
+micro	zig	5	4	1.0000
+micro	rust	5	0	49.6604
+micro	v8	5	1	2.9660
+micro-without-sums	zig	5	4	1.0000
+micro-without-sums	rust	5	0	49.6604
+micro-without-sums	v8	5	1	2.9660
+micro-without-sums-or-calls	zig	5	4	1.0000
+micro-without-sums-or-calls	rust	5	0	49.6604
+micro-without-sums-or-calls	v8	5	1	2.9660
+
+group	first	second	shared	total	first_faster	ties	second_faster	geomean_time_first_over_second	RSS_cases	geomean_RSS_first_over_second
+zig/	zig	rust	5	5	5	0	0	0.0201	5	0.3451
+zig/	zig	v8	5	5	4	0	1	0.3372	5	0.1967
+zig/	rust	v8	5	5	0	0	5	16.7430	5	0.5700
+micro	zig	rust	5	5	5	0	0	0.0201	5	0.3451
+micro	zig	v8	5	5	4	0	1	0.3372	5	0.1967
+micro	rust	v8	5	5	0	0	5	16.7430	5	0.5700
+micro-without-sums	zig	rust	5	5	5	0	0	0.0201	5	0.3451
+micro-without-sums	zig	v8	5	5	4	0	1	0.3372	5	0.1967
+micro-without-sums	rust	v8	5	5	0	0	5	16.7430	5	0.5700
+micro-without-sums-or-calls	zig	rust	5	5	5	0	0	0.0201	5	0.3451
+micro-without-sums-or-calls	zig	v8	5	5	4	0	1	0.3372	5	0.1967
+micro-without-sums-or-calls	rust	v8	5	5	0	0	5	16.7430	5	0.5700
+
+workload	first	second	matched	first_faster	ties	second_faster	median_time_first_over_second	min_time_first_over_second	max_time_first_over_second
+zig/search-holes	zig	rust	7	7	0	0	0.015786	0.015202	0.015960
+zig/search-holes	zig	v8	7	7	0	0	0.352774	0.351213	0.354591
+zig/search-holes	rust	v8	7	0	0	7	22.349346	22.103970	23.325478
+zig/search-identity	zig	rust	7	7	0	0	0.001379	0.001369	0.001412
+zig/search-identity	zig	v8	7	7	0	0	0.036839	0.036391	0.042740
+zig/search-identity	rust	v8	7	0	0	7	26.707748	26.354976	30.755792
+zig/search-number	zig	rust	7	7	0	0	0.012658	0.012304	0.014370
+zig/search-number	zig	v8	7	7	0	0	0.180610	0.177526	0.183335
+zig/search-number	rust	v8	7	0	0	7	14.187296	12.354092	14.679246
+zig/search-short	zig	rust	7	7	0	0	0.099766	0.096451	0.100857
+zig/search-short	zig	v8	7	0	0	7	8.941919	8.609837	9.173678
+zig/search-short	rust	v8	7	0	0	7	89.405789	86.502373	95.112305
+zig/search-string	zig	rust	7	7	0	0	0.118836	0.110289	0.124908
+zig/search-string	zig	v8	7	7	0	0	0.208098	0.205422	0.208349
+zig/search-string	rust	v8	7	0	0	7	1.751132	1.668016	1.862577

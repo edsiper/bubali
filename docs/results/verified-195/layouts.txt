@@ -1,0 +1,21 @@
+[hot195-model-zig]
+FAIL test/mjsunit/integrity-level-map-update.js ChildFailed
+FAIL test/mjsunit/json-parse-try-build-fast-object.js ChildFailed
+FAIL test/mjsunit/track-fields.js ChildFailed
+mjsunit-layouts 52/55 passed, 3 failed
+
+[hot195arm-model-zig]
+FAIL test/mjsunit/array-indexof-dictionary-elements.js Timeout
+FAIL test/mjsunit/integrity-level-map-update.js ChildFailed
+FAIL test/mjsunit/json-parse-try-build-fast-object.js ChildFailed
+FAIL test/mjsunit/track-fields.js ChildFailed
+mjsunit-layouts 51/55 passed, 4 failed
+
+[hot195-model-rust]
+mjsunit-layouts 55/55 passed, 0 failed
+
+[hot195-model-d8]
+mjsunit-layouts 55/55 passed, 0 failed
+
+[array-indexof-dictionary-elements.js under QEMU, separate run]
+125.14 sec 39816 KiB

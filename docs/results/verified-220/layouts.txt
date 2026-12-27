@@ -1,0 +1,12 @@
+[hot220-model-zig]
+mjsunit-layouts 55/55 passed, 0 failed
+
+[hot220arm-model-zig]
+mjsunit-layouts 55/55 passed, 0 failed
+
+[hot220-model-rust]
+mjsunit-layouts 55/55 passed, 0 failed
+
+[hot220-model-d8]
+mjsunit-layouts 55/55 passed, 0 failed
+

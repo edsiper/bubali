@@ -1,0 +1,17 @@
+Build Summary: 14/14 steps succeeded; 934/934 tests passed
+test success
++- run test 934 pass (934 total) 4s MaxRSS:30M
+|  +- compile test safe native success 2m MaxRSS:2G
++- test-bench success
+|  +- run test cached
+|  |  +- compile test safe native cached 21ms MaxRSS:37M
+|  +- run test cached
+|  |  +- compile test safe native cached 27ms MaxRSS:37M
+|  +- run test cached
+|     +- compile test safe native cached 18ms MaxRSS:37M
++- run test cached
+|  +- compile test safe native cached 17ms MaxRSS:37M
++- run test cached
+   +- compile test safe native cached 14ms MaxRSS:37M
+
+elapsed 171.0 peak RSS 2338 MiB, available initially 4217 minimum 1688

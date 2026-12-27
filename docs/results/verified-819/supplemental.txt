@@ -1,0 +1,47 @@
+mjsunit-asynchronous 15/15 passed, 0 failed
+mjsunit-atomics 9/9 passed, 0 failed
+mjsunit-buffers 7/7 passed, 0 failed
+mjsunit-builtins 30/30 passed, 0 failed
+mjsunit-compiler 268/268 passed, 0 failed
+mjsunit-es 54/54 passed, 0 failed
+mjsunit-extra 301/301 passed, 0 failed
+mjsunit-layouts 55/55 passed, 0 failed
+mjsunit-lowering 140/140 passed, 0 failed
+FAIL test/mjsunit/wasm/esm/module-import-source-dynamic-not-found.mjs ChildFailed
+mjsunit-modules 164/165 passed, 1 failed
+mjsunit-optimizer 35/35 passed, 0 failed
+mjsunit-protectors 121/121 passed, 0 failed
+mjsunit-realms 8/8 passed, 0 failed
+mjsunit-runtime 95/95 passed, 0 failed
+FAIL test/mjsunit/turboshaft/extras-cped.js ChildFailed
+mjsunit-status 296/297 passed, 1 failed
+mjsunit-tier 237/237 passed, 0 failed
+mjsunit-values 23/23 passed, 0 failed
+mjsunit-weakrefs 64/64 passed, 0 failed
+FAIL es6/unicode-regexp-ignore-case-noi18n.js ChildFailed
+mjsunit 633/634 passed, 1 failed
+mjsunit suites 2555/2558 passed
+native compat-table 1058 / 1058
+native Rust JS fixtures 44/45 passed across 37 files, 35416 reference lines
+arm compat-table 1058 / 1058
+arm Rust JS fixtures 44/45 passed across 37 files, 35416 reference lines
+intl-d8 V8 Intl 318/319 passed, 1 failed
+FAIL overrides/caching.js ChildFailed
+intl V8 Intl 311/319 passed, 8 failed
+FAIL date-format/timezone.js ChildFailed
+FAIL overrides/caching.js ChildFailed
+FAIL regress-10526.js ChildFailed
+FAIL regress-10527.js ChildFailed
+FAIL regress-1074578.js ChildFailed
+FAIL regress-1177623.js ChildFailed
+FAIL regress-1427932.js ChildFailed
+FAIL regress-412149700.js ChildFailed
+wasmapi WebAssembly JS API 1192/1200 passed, 8 failed, 0 harness errors, 48 files
+exception/constructor.tentative.any.js FAIL length assert_equals: WebAssembly.Exception length should be 1 expected 1 but got 2
+limits.any.js FAIL Validate memories over limit assert_false: expected false got true
+limits.any.js FAIL Compile memories over limit assert_throws_js: function "() => new WebAssembly.Module(buffer_with_limit_plus_1)" did not throw
+limits.any.js FAIL Async compile memories over limit assert_unreached: Should have rejected: undefined Reached unreachable code
+limits.any.js FAIL Validate initial table size beyond its dynamic limit assert_true: expected true got false
+limits.any.js FAIL Compile initial table size beyond its dynamic limit WebAssembly.Module(): initial table size (10000001 elements) is larger than implementation limit (10000000 elements) @+13
+limits.any.js FAIL Async compile initial table size beyond its dynamic limit. promise_test: Unhandled rejection with value: object "CompileError: WebAssembly.compile(): initial table size (10000001 elements) is larger than implementation limit (10000000 elements) @+13"
+limits.any.js FAIL Instantiate initial table size over limit WebAssembly.Module(): initial table size (10000001 elements) is larger than implementation limit (10000000 elements) @+13

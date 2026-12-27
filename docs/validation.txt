@@ -1,0 +1,121 @@
+2026-12-20 03:08:29
+optimized
+shards=8 skipped_files=0 files=54110 interpreter_entries=0 fallbacks=0 pass=103968 optimized_entries=123601695 harness=0 runtime=0 parse=0 fail=0 variants=103968 deopts=43022 fuel_exhausted=0 native_entries=125818978 osr=14411
+failed_shards=0
+2026-12-20 03:10:03
+auto
+shards=8 skipped_files=0 files=54110 interpreter_entries=0 fallbacks=0 pass=103968 optimized_entries=121024741 harness=0 runtime=0 parse=0 fail=0 variants=103968 deopts=1534 fuel_exhausted=0 native_entries=125184640 osr=9948
+failed_shards=0
+2026-12-20 03:11:43
+baseline
+shards=8 skipped_files=0 files=54110 interpreter_entries=0 fallbacks=0 pass=103968 optimized_entries=0 harness=0 runtime=0 parse=0 fail=0 variants=103968 deopts=0 fuel_exhausted=0 native_entries=156560022 osr=0
+failed_shards=0
+2026-12-20 03:13:16
+off
+shards=8 skipped_files=0 files=54110 interpreter_entries=156004257 fallbacks=0 pass=103968 optimized_entries=0 harness=0 runtime=0 parse=0 fail=0 variants=103968 deopts=0 fuel_exhausted=0 native_entries=0 osr=0
+failed_shards=0
+2026-12-20 03:15:43
+stress
+shards=8 skipped_files=0 files=54110 interpreter_entries=0 fallbacks=0 pass=103968 optimized_entries=106610624 harness=0 runtime=0 parse=0 fail=0 variants=103968 deopts=43022 fuel_exhausted=0 native_entries=108827907 osr=14411
+failed_shards=0
+2026-12-20 03:19:44
+auto
+shards=8 skipped_files=0 files=54110 interpreter_entries=0 fallbacks=0 pass=103968 optimized_entries=120340418 harness=0 runtime=0 parse=0 fail=0 variants=103968 deopts=1534 fuel_exhausted=0 native_entries=124500585 osr=9948
+failed_shards=0
+2026-12-20 03:21:07
+optimized
+shards=8 skipped_files=0 files=54110 interpreter_entries=0 fallbacks=0 pass=103968 optimized_entries=123794824 harness=0 runtime=0 parse=0 fail=0 variants=103968 deopts=43022 fuel_exhausted=0 native_entries=126012107 osr=14411
+failed_shards=0
+
+rc1-root.zig.log
+All 171 tests passed.
+
+rc1-bench_report.zig.log
+All 3 tests passed.
+
+rc1-external262.zig.log
+All 2 tests passed.
+
+rc1-diff.log
+Differential checks 192/192 passed across 48 files, 170059 reference lines
+
+rc1-compat.log
+es5 73 / 73
+es6 700 / 700
+es2016plus 256 / 256
+esintl 29 / 29
+compat-table 1058 / 1058
+
+rc1-compat-native.log
+es5 73 / 73
+es6 700 / 700
+es2016plus 256 / 256
+esintl 29 / 29
+compat-table 1058 / 1058
+
+rc1-parser-ref.log
+TC39 Parser Tests matched=5350 total=5363 differences=13
+AST matched=1946 pairs=1983 differences=37 acorn_also_differs=37 d8_also_accepts=13
+
+rc1-mjs.log
+FAIL es6/block-sloppy-function.js ChildFailed
+FAIL es6/iterator-prototype.js ChildFailed
+FAIL es6/proxies-with-unscopables.js ChildFailed
+FAIL es6/unicode-regexp-ignore-case-noi18n.js ChildFailed
+mjsunit 630/634 passed, 4 failed
+
+rc1-more.log
+FAIL test/mjsunit/harmony/base64-streaming-chunk-boundaries.js ChildFailed
+FAIL test/mjsunit/harmony/function-tostring.js ChildFailed
+FAIL test/mjsunit/harmony/public-static-class-fields.js ChildFailed
+FAIL test/mjsunit/wasm/js-api.js ChildFailed
+FAIL test/mjsunit/wasm/stringrefs-invalid.js ChildFailed
+mjsunit 296/301 passed, 5 failed
+
+rc1-intl.log
+FAIL date-format/timezone.js ChildFailed
+FAIL regress-10526.js ChildFailed
+FAIL regress-10527.js ChildFailed
+FAIL regress-1074578.js ChildFailed
+FAIL regress-1177623.js ChildFailed
+FAIL regress-1427932.js ChildFailed
+FAIL regress-412149700.js ChildFailed
+V8 Intl 312/319 passed, 7 failed
+
+rc1-seg.log
+Grapheme 766/766
+Word 1944/1944
+Sentence 512/512
+Line 19338/19338
+
+rc1-coll.log
+NON_IGNORABLE 208070/208070
+SHIFTED 229860/229860
+
+rc1-wasmv2.log
+4581 modules, 48334 actions, 4923 compiled, 291061 native and 8734 interpreter entries
+WebAssembly 52915/52915 passed, 0 failed, 148 files, 1091 text-only modules excluded
+
+rc1-wasmv3.log
+5903 modules, 58067 actions, 6297 compiled, 11983133 native and 8991 interpreter entries
+WebAssembly 63970/63970 passed, 0 failed, 258 files, 1229 text-only modules excluded
+
+rc1-wasmarmv2.log
+4581 modules, 48334 actions, 4922 compiled, 290967 native and 18654 interpreter entries
+WebAssembly 52915/52915 passed, 0 failed, 148 files, 1091 text-only modules excluded
+
+rc1-wasmarmv3.log
+5903 modules, 58067 actions, 6296 compiled, 11983039 native and 18911 interpreter entries
+WebAssembly 63970/63970 passed, 0 failed, 258 files, 1229 text-only modules excluded
+
+rc1-wapi.log
+exception/constructor.tentative.any.js FAIL length assert_equals: WebAssembly.Exception length should be 1 expected 1 but got 2
+limits.any.js FAIL Validate memories over limit assert_false: expected false got true
+limits.any.js FAIL Compile memories over limit assert_throws_js: function "() => new WebAssembly.Module(buffer_with_limit_plus_1)" did not throw
+limits.any.js FAIL Async compile memories over limit assert_unreached: Should have rejected: undefined Reached unreachable code
+limits.any.js FAIL Validate initial table size beyond its dynamic limit assert_true: expected true got false
+limits.any.js FAIL Compile initial table size beyond its dynamic limit WebAssembly.Module(): initial table size (10000001 elements) is larger than implementation limit (10000000 elements) @+
+limits.any.js FAIL Async compile initial table size beyond its dynamic limit. promise_test: Unhandled rejection with value: object "CompileError: WebAssembly.compile(): initial table size (1
+limits.any.js FAIL Instantiate initial table size over limit WebAssembly.Module(): initial table size (10000001 elements) is larger than implementation limit (10000000 elements) @+13
+
+WebAssembly JS API 1192/1200 passed, 8 failed, 0 harness errors, 48 files

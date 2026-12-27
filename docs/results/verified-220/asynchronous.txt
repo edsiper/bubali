@@ -1,0 +1,12 @@
+[hot220-asynchronous-zig]
+mjsunit-asynchronous 15/15 passed, 0 failed
+
+[hot220arm-asynchronous-zig]
+mjsunit-asynchronous 15/15 passed, 0 failed
+
+[hot220-asynchronous-rust]
+mjsunit-asynchronous 15/15 passed, 0 failed
+
+[hot220-asynchronous-d8]
+mjsunit-asynchronous 15/15 passed, 0 failed
+

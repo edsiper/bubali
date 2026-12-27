@@ -1,0 +1,8 @@
+off shards=8 skipped_files=0 files=54110 interpreter_entries=135932256 fallbacks=0 pass=103968 optimized_entries=0 harness=0 runtime=0 parse=0 fail=0 variants=103968 deopts=0 fuel_exhausted=0 native_entries=0 osr=0
+baseline shards=8 skipped_files=0 files=54110 interpreter_entries=0 fallbacks=0 pass=103968 optimized_entries=0 harness=0 runtime=0 parse=0 fail=0 variants=103968 deopts=0 fuel_exhausted=0 native_entries=135934121 osr=0
+auto shards=8 skipped_files=0 files=54110 interpreter_entries=0 fallbacks=0 pass=103968 optimized_entries=99635623 harness=0 runtime=0 parse=0 fail=0 variants=103968 deopts=3299 fuel_exhausted=0 native_entries=105896458 osr=14580
+optimized shards=8 skipped_files=0 files=54110 interpreter_entries=0 fallbacks=0 pass=103968 optimized_entries=103211355 harness=0 runtime=0 parse=0 fail=0 variants=103968 deopts=45524 fuel_exhausted=0 native_entries=105431154 osr=38093
+stress shards=8 skipped_files=0 files=54110 interpreter_entries=0 fallbacks=0 pass=103968 optimized_entries=103209144 harness=0 runtime=0 parse=0 fail=0 variants=103968 deopts=45524 fuel_exhausted=0 native_entries=105428943 osr=38096
+rust shards=6 files=54110 skipped_files=0 variants=103968 pass=103968 fail=0 parse=0 runtime=0 crash=0 timeout=0
+v8 shards=6 files=54110 skipped_files=0 variants=103968 pass=102459 fail=1509 parse=1 runtime=1508 crash=0 timeout=0
+proposals shards=7 files=54110 skipped_files=0 variants=103968 pass=103432 fail=536 parse=0 runtime=536 crash=0 timeout=0

@@ -1,0 +1,11 @@
+[hot236-atomics-zig]
+mjsunit-atomics 9/9 passed, 0 failed
+
+[hot236arm-atomics-zig]
+mjsunit-atomics 9/9 passed, 0 failed
+
+[hot236-atomics-rust]
+mjsunit-atomics 9/9 passed, 0 failed
+
+[hot236-atomics-d8]
+mjsunit-atomics 9/9 passed, 0 failed

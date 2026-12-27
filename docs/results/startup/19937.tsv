@@ -1,0 +1,27 @@
+workload	engine	trials	ns/op	MAD%	RSS_KiB	process_CPU_us
+startup/print	zig	101	1218457.00	5.37	4028	1128
+startup/print	rust	101	3533871.00	6.42	14144	3429
+startup/print	v8	101	8884173.00	3.83	16988	5677
+startup/print	zig-previous	101	1367523.00	6.84	4164	1270
+
+group	engine	cases	lowest_median	geomean_time_over_zig
+startup/	zig	1	1	1.0000
+startup/	rust	1	0	2.9003
+startup/	v8	1	0	7.2913
+startup/	zig-previous	1	0	1.1223
+
+group	first	second	shared	total	first_faster	ties	second_faster	geomean_time_first_over_second	RSS_cases	geomean_RSS_first_over_second
+startup/	zig	rust	1	1	1	0	0	0.3448	1	0.2848
+startup/	zig	v8	1	1	1	0	0	0.1371	1	0.2371
+startup/	zig	zig-previous	1	1	1	0	0	0.8910	1	0.9673
+startup/	rust	v8	1	1	1	0	0	0.3978	1	0.8326
+startup/	rust	zig-previous	1	1	0	0	1	2.5841	1	3.3967
+startup/	v8	zig-previous	1	1	0	0	1	6.4965	1	4.0797
+
+workload	first	second	matched	first_faster	ties	second_faster	median_time_first_over_second	min_time_first_over_second	max_time_first_over_second
+startup/print	zig	rust	101	101	0	0	0.347863	0.211731	0.411175
+startup/print	zig	v8	101	101	0	0	0.138040	0.099726	0.190511
+startup/print	zig	zig-previous	101	90	0	11	0.908957	0.614882	1.192210
+startup/print	rust	v8	101	101	0	0	0.398136	0.271779	0.515050
+startup/print	rust	zig-previous	101	0	0	101	2.604123	1.950430	4.050426
+startup/print	v8	zig-previous	101	0	0	101	6.468041	4.853157	9.837861

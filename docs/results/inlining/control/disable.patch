@@ -1,0 +1,37 @@
+--- a/src/jit.zig
++++ b/src/jit.zig
+@@ -314,6 +314,7 @@
+     const enable_ssa = hooks.counters != null and hooks.engine != null and
+         hooks.known_call != null and hooks.global != null and hooks.element_hits_offset != null and
+         !hooks.engine.?.options.profile and hooks.engine.?.options.dialect.coverage == .off;
++    const enable_graph = false;
+     var inline_sites: u32 = 0;
+     var inline_data: ?*@import("jit_resume.zig").Storage = null;
+     errdefer if (inline_data) |storage| storage.destroy(a);
+@@ -653,7 +654,7 @@
+                     inline_sites += 1;
+                 } else if (tier == .optimized and enable_inline and hooks.builtin_stub != null and ins.builtinCall().revision != 0) {
+                     if (ins.builtinCall().intrinsic == .to_bigint) global_call_sites = true;
+-                    if (enable_ssa and hooks.field_slots != null and hooks.property_hits_offset != null and
++                    if (enable_graph and enable_ssa and hooks.field_slots != null and hooks.property_hits_offset != null and
+                         ins.builtinCall().intrinsic == .function_call and ins.extra_targets != 0)
+                     {
+                         var success: std.ArrayList(u32) = .empty;
+@@ -700,7 +701,7 @@
+                         }
+                     }
+                     const forwarded = if (hooks.engine != null) @import("jit_math_forward.zig").candidate(ins) else null;
+-                    if (forwarded != null and (!enable_ssa or ins.tail or forwarded.?.protocol() == null)) {
++                    if (forwarded != null and (!enable_graph or !enable_ssa or ins.tail or forwarded.?.protocol() == null)) {
+                         try as.guardedBuiltin(@import("jit_math_forward.zig").run, pc);
+                         inline_sites += 2;
+                         @memset(known, false);
+@@ -754,7 +755,7 @@
+                             const nested = ins.op == .construct and
+                                 (construction.composed(candidate, if (delegate) extra[0] else null) or construction.resumable(candidate));
+                             const partial = if (decision) |*tree| !backedge and tree.partial(candidate.callTarget().?) else false;
+-                            if ((decision == null or backedge or partial) and (ins.op == .call or nested) and enable_ssa) {
++                            if ((decision == null or backedge or partial) and (ins.op == .call or nested) and enable_graph and enable_ssa) {
+                                 _ = inline_arena.reset(.retain_capacity);
+                                 // A missed outer target falls through to the
+                                 // next candidate before executing any effects.

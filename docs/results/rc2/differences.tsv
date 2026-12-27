@@ -1,0 +1,56 @@
+suite	engine	case	result
+mjs	zig	es6/unicode-regexp-ignore-case-noi18n.js	ChildFailed
+mjs	rust	big-object-literal.js	ChildFailed
+mjs	rust	es6/unicode-regexp-ignore-case-noi18n.js	ChildFailed
+mjs	d8	es6/unicode-regexp-ignore-case-noi18n.js	ChildFailed
+more	rust	test/mjsunit/wasm/async-compile.js	ChildFailed
+more	rust	test/mjsunit/wasm/atomic-alignment-checks.js	ChildFailed
+more	rust	test/mjsunit/wasm/bigint.js	ChildFailed
+more	rust	test/mjsunit/wasm/branch-stack-rewrite-error-location.js	ChildFailed
+more	rust	test/mjsunit/wasm/ffi-error.js	ChildFailed
+more	rust	test/mjsunit/wasm/function-names.js	ChildFailed
+more	rust	test/mjsunit/wasm/js-wrapper-typechecks.js	ChildFailed
+more	rust	test/mjsunit/wasm/jspi-notraps.js	ChildFailed
+more	rust	test/mjsunit/wasm/max-params.js	ChildFailed
+more	rust	test/mjsunit/wasm/mixed-eh-invalid.js	ChildFailed
+more	rust	test/mjsunit/wasm/multi-memory.js	ChildFailed
+more	rust	test/mjsunit/wasm/multi-memory64.js	ChildFailed
+more	rust	test/mjsunit/wasm/reference-globals.js	ChildFailed
+more	rust	test/mjsunit/wasm/reference-table-js-interop.js	ChildFailed
+more	rust	test/mjsunit/wasm/reference-tables.js	ChildFailed
+more	rust	test/mjsunit/wasm/start-function.js	ChildFailed
+more	rust	test/mjsunit/wasm/stringrefs-invalid.js	ChildFailed
+more	rust	test/mjsunit/wasm/table.js	ChildFailed
+more	rust	test/mjsunit/wasm/table64-copy.js	ChildFailed
+more	rust	test/mjsunit/wasm/table64-import.js	ChildFailed
+more	rust	test/mjsunit/wasm/table64-js-api.js	ChildFailed
+more	rust	test/mjsunit/wasm/table64-limits.js	ChildFailed
+more	rust	test/mjsunit/wasm/type-casts-tests.js	ChildFailed
+more	rust	test/mjsunit/wasm/unicode.js	ChildFailed
+compiler	rust	compiler/conditional-chain.js	ChildFailed
+runtime	rust	test/mjsunit/harmony/bigint/exp.js	ChildFailed
+runtime	rust	test/mjsunit/wasm/stackwalk.js	ChildFailed
+intl	zig	overrides/caching.js	ChildFailed
+intl	rust	overrides/caching.js	ChildFailed
+compat	zig	es6 proper tail calls (tail call optimisation) > direct recursion RangeError: Maximum call stack size exceeded	
+compat	zig	es6 proper tail calls (tail call optimisation) > mutual recursion RangeError: Maximum call stack size exceeded	
+compat	rust	es6 proper tail calls (tail call optimisation) > direct recursion RangeError: Maximum call stack size exceeded	
+compat	rust	es6 proper tail calls (tail call optimisation) > mutual recursion RangeError: Maximum call stack size exceeded	
+compat	d8	es6 proper tail calls (tail call optimisation) > direct recursion RangeError: Maximum call stack size exceeded	
+compat	d8	es6 proper tail calls (tail call optimisation) > mutual recursion RangeError: Maximum call stack size exceeded	
+compat	d8	es6 well-known symbols > Symbol.isConcatSpreadable, spreadable object with poisoned getter	
+compat	d8	es6 Proxy, internal 'get' calls > RegExp.prototype.flags	
+diff	rust	tests/bigint.js	default ChildFailed
+diff	rust	tests/collator-compare.js	default
+diff	rust	tests/deep-calls.js	default ChildFailed
+diff	rust	tests/format.js	default
+diff	rust	tests/locale-order.js	default ChildFailed
+diff	rust	tests/prototype-walk.js	default ChildFailed
+diff	rust	tests/proxy-revocation.js	default
+diff	rust	tests/words.js	default
+rustfix	zig	tests/js/math.js [UTC]	output
+wapi	zig	exception/constructor.tentative.any.js	5/6
+wapi	rust	exception/constructor.tentative.any.js	5/6
+wapi	rust	global/value-get-set.any.js	67/68
+wapi	d8	exception/constructor.tentative.any.js	5/6
+wapi	d8	global/value-get-set.any.js	67/68
