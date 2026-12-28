@@ -130,14 +130,13 @@ bubali-sandbox --report script.js
 
 ### What it protects, and what it does not
 
-Tests on Linux x86-64 check that a script, or an attacker who takes over its process, cannot open files, use the network, start or signal other programs, or outlast its limits. Some things remain your part:
+Tests on Linux, on x86-64 and ARM64, check that a script, or an attacker who takes over its process, cannot open files, use the network, start or signal other programs, or outlast its limits. Some things remain your part:
 
 - **Keep Linux updated.** The kernel enforces the isolation. If your users are hostile to each other, run the sandbox in a virtual machine.
 - **Keep secrets out.** Do not pass a script anything it must not learn. Hardware side channels such as Spectre are not fully closed.
 - **Check the results.** Output comes from the script, so treat it as input from a stranger. `bubali-sandbox` escapes control codes in error output, and in normal output on a terminal. Normal output to a file or pipe has the exact bytes.
 - **Limit how many run at once.** The limits are per script. From Zig, `bubali.sandbox.Pool` does this for you. Each script gets a new process, so never combine two people's scripts in one.
 - **Check your container.** The sandbox needs Landlock and seccomp, which most current distributions enable. Without them it exits with status 3 and runs nothing.
-- **On ARM64**, the sandbox builds, and its isolation tests have not run on an ARM64 kernel yet.
 
 [Security](../SECURITY.md) has the full list of guarantees and boundaries, and shows how to call the sandbox from Zig with your own host functions.
 

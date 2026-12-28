@@ -16,7 +16,7 @@ The `bubali` command and an engine embedded in your program run a script inside 
 
 ## What the sandbox guarantees
 
-On Linux x86-64, each of these has a test that tries to break it:
+On Linux, on x86-64 and ARM64, each of these has a test that tries to break it:
 
 - The process cannot open files, create sockets, start programs, or signal or trace other processes. Any such attempt ends it. This holds for native code running in the process, not only for JavaScript.
 - The script is not sent unless the system call filter, Landlock and the resource limits are all in place.
@@ -125,7 +125,7 @@ One native step between two checks can still be long. The largest we know of are
 | `zig build fuzz-sandbox -- --seconds=60` | Random calls of built-ins, mutated programs, and generated programs compared with and without the JIT. It fails on a crash, a forbidden call, a broken message or a different result. A finding prints its seed. |
 | `zig build test` | Permissions, fuel, memory, shared limits and random message streams. |
 
-These run on Linux x86-64. On ARM64 the engine tests pass under QEMU. QEMU has no Landlock, and the runner accordingly refuses to start scripts there, so the guarantees above are not yet verified on ARM64. The [CI workflow](.github/workflows/tests.yml) runs the same checks on a native ARM64 machine.
+The [CI workflow](.github/workflows/tests.yml) runs all of these on native x86-64 and ARM64 machines. The sandbox tests need a real kernel: QEMU user-mode emulation has no Landlock, and the runner refuses to start scripts there.
 
 The evidence is these tests. An independent audit has not taken place. The [roadmap](docs/sandbox-roadmap.md) lists what we have done, what comes next and what an engine cannot close alone.
 

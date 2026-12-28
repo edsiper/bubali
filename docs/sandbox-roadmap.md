@@ -30,12 +30,12 @@ Items are in order of what they would block. A gap in containment comes before a
 | 6. Evidence | No search for unknown failures. | `zig build fuzz-sandbox` runs random calls of built-ins, mutated programs, and generated programs that must give the same result with and without the JIT. Part of the runs collect garbage constantly. | CI, on every change and nightly |
 | 6. Evidence | A stricter filter could break ordinary scripts unnoticed. | All programs in `tests/` run inside the sandbox. | `zig build test-sandbox` |
 | 6. Evidence | Messages from the process were tested by hand-picked cases. | 20,000 random message streams per test run. | `zig build test` |
+| 6. Evidence | The isolation had only been tested on x86-64. | The same tests and fuzzer pass on a native ARM64 kernel. | CI, on every change |
 
 ## Next
 
-1. **ARM64 isolation.** The code builds and the engine's tests pass under QEMU, which has no Landlock. The CI job for a native ARM64 runner is ready and has to pass before we list ARM64 isolation as tested.
-2. **Independent review** of the runner, its filter and the message parser.
-3. **Fuzzing with coverage feedback.** The current fuzzer generates inputs without knowing which code they reach.
+1. **Independent review** of the runner, its filter and the message parser.
+2. **Fuzzing with coverage feedback.** The current fuzzer generates inputs without knowing which code they reach.
 
 These would improve the engine and are not needed for containment: interrupt checks inside optimized code, so that fuel and the JIT work together at full speed; pausing a script and resuming it later; and confining heap pointers to a reserved range, as a further obstacle inside the process.
 

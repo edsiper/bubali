@@ -14,7 +14,7 @@ Bubali is at version 0.0.1 and builds from source. There are no binary releases 
 | Platform | Engine and JIT | Sandbox |
 | --- | --- | --- |
 | Linux x86-64 | Tested | Tested |
-| Linux ARM64 | Tested under QEMU | Builds; isolation not yet verified |
+| Linux ARM64 | Tested | Tested |
 
 The [CI workflow](.github/workflows/tests.yml) runs both on native x86-64 and ARM64 machines. Other systems are not tested.
 
