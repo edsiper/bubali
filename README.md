@@ -32,6 +32,8 @@ zig build -Doptimize=fast
 
 Run `./zig-out/bin/bubali` in a terminal for an interactive session. The [user guide](docs/guide.md) covers installation, scripts, modules, the sandbox and common errors.
 
+The default automatic mode gathers early feedback in the interpreter for scripts of at least 64 KiB, shell worker scripts, code created by `eval` or `Function`, and new entries while the engine holds at least 128 programs. Hot functions and loops can still compile to native code. Use `--baseline-first` to start in the baseline JIT on supported CPUs. See [execution tiers](docs/engine.md#the-jit).
+
 ## Untrusted scripts
 
 `bubali-sandbox` starts a process for each script. The Linux kernel denies that process files, the network and other programs before it receives the script. The host ends it at the time limit, and the kernel enforces memory and processor limits. The JIT stays on.
@@ -62,7 +64,13 @@ const value = try vm.eval("[2, 3, 5].reduce((a, b) => a + b)", "sum.js");
 - **Execution:** a JIT with baseline and optimizing tiers on x86-64 and ARM64, or an interpreter with `--jit=off`.
 - **Command line:** timers, workers, `console`, limits on work and memory, and snapshots of a running realm.
 
-Bubali has no Node.js library and no browser DOM. It is not a drop-in replacement for V8, and V8 is faster on large programs. The [comparison](docs/results/bubali-v8-20261227/README.md) has the figures.
+Bubali provides its own embedding API and shell. It has no Node.js library or browser DOM.
+
+## Performance
+
+On [15 JavaScript workloads](docs/results/bubali-v8-20261229/README.md), Bubali used **1.43× the CPU time**, **2.20× the elapsed time** and **35.6% of the peak resident memory** of standalone V8 (d8 16.2.68). Peak memory was lower on all 15. Bubali used less CPU on Navier–Stokes and Splay and finished sooner on Navier–Stokes.
+
+Each engine ran the same fixed work in 11 fresh processes per application, with default JIT settings on an AMD Ryzen 9 9955HX under Linux. The figures are geometric means of ratios of per-application medians. The [report](docs/results/bubali-v8-20261229/README.md) separates startup, short runs and warmed execution.
 
 ## Documentation
 

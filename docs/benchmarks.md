@@ -1,6 +1,8 @@
 # Comparing JavaScript engines
 
-The [Bubali and V8 comparison](results/bubali-v8-20261227/README.md) measures elapsed time, CPU time, peak resident memory and speed after warmup. The [offline chart](results/bubali-v8-20261227/index.html) includes the effect of enabling a 256 MiB live heap limit and a separate run on one CPU.
+The [current comparison with V8](results/bubali-v8-20261229/README.md) uses 15 JavaScript applications. It reports total process CPU time, elapsed time and peak resident memory for equal amounts of work, with separate results for startup and warmed execution.
+
+The [earlier comparison](results/bubali-v8-20261227/README.md) measures elapsed time, CPU time, peak resident memory and speed after warmup. The [offline chart](results/bubali-v8-20261227/index.html) includes the effect of enabling a 256 MiB live heap limit and a separate run on one CPU.
 
 The [inlining comparison](inlining-results.md) measures Zig Builds 220 and 819 against d8 16.2.68 across three seeds. The [per-program tables](results/inlining/programs.md) give process medians, paired speedups and intervals for the 59 main programs, the 35 focused JIT cases and cold startup. Open the [offline chart](results/inlining/index.html) to explore the warmed subset or use the [reproduction guide](results/inlining/README.md#reproduction) to verify the measurements.
 
@@ -34,6 +36,13 @@ zig build report -- results.jsonl > results.tsv
 The fourth comparison used `taskset -c 2` for the two single-CPU runs and left all 16 logical CPUs available for the third. Choose an available logical CPU for `taskset`. Pinning limits all of an engine's threads to the same CPU. This measures latency and throughput under a single-CPU budget. Omit `taskset` to allow concurrent JIT and GC threads to use other CPUs. Use the same policy on every process in a run.
 
 The [fixture tool](../tools/bench_data.zig) fetches optional inputs from a [versioned manifest](../tools/benchmarks.txt), verifies SHA-256 for each download and each extracted member, and rechecks existing files on subsequent runs. No package installation is required. To narrow a run, use `--filter=libraries/`, `--filter=wasm/` or a particular case such as `--filter=rust/objects`. Add `--interpreter`, `--rust-interpreter` and `--v8-jitless` to measure the same JavaScript inputs with the respective JITs off. The d8 jitless setting is incompatible with the WebAssembly group. The source labels `zig/` and `rust/` identify who supplied the workload. Every engine runs both sets.
+
+To compare interpreters on their own, pass `--interpreter-only` in a
+separate JS run. This keeps the same workload and trial grouping. It
+selects `--jit=off` for both Zig builds, `--jitless` for d8 and
+`--no-jit` for Rust. Only the supplied engines run. Each engine name
+gets an `-off` suffix. As in a normal run, d8 supplies the reference
+result when present. Keep this group separate from default-mode results.
 
 ## Temporary and retained arrays
 

@@ -1,8 +1,8 @@
 # Measurements and past verification
 
-These reports describe specific builds from the engine's development. They predate the first public commit. Build numbers refer to that period, and "Bump Rust" is a separate engine that served as a reference. The results apply to the named builds, inputs and machines, and none of them covers the sandbox or the later work on limits.
+The [current comparison with V8](bubali-v8-20261229/README.md) measures 15 applications against both standalone d8 and Bubali at `36d7b8170b6d`. It includes the harness, results and offline checks.
 
-Start with the [comparison of Bubali and V8](bubali-v8-20261227/README.md). It measures time, memory and warmup on the same programs.
+The [earlier comparison of Bubali and V8](bubali-v8-20261227/README.md) measures time, memory and warmup on the same programs. The numbered builds below predate the first public commit and the later work on limits and sandboxing. "Bump Rust" is a separate engine that served as a reference.
 
 The [inlining results](../inlining-results.md) compare Build 819 with Build 220 and standalone V8. Across 33 matched trials, all 15 warmed libraries and Octane cases improved, with a geometric mean speedup of 1.6036× over Build 220. The [interactive chart](inlining/index.html) and [per-program tables](inlining/programs.md) cover those programs, all 59 main workloads, the 35 focused JIT cases and cold startup. See [verification](verified-819/README.md) and the [two-frame recovery example](inlining-cases/README.md#see-one-bailout).
 

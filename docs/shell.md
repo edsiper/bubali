@@ -18,7 +18,8 @@ bubali --dump-bytecode --no-jit examples/inline.js
 
 The shell supplies `print`, `console`, timers, `performance`, `Realm`, `Worker`, `structuredClone`, `read` and selected d8 helpers. There is no Node.js standard library and no browser DOM.
 
-- A worker has its own thread, engine and heap. Send structured values with `postMessage`, and receive them with `onmessage` or the blocking `getMessage`.
+- A worker has its own thread, engine and heap. Send structured values with `postMessage`, and receive them with `onmessage` or the blocking `getMessage`. The shell joins finished threads as workers are created, read or processed by the event loop. Pending replies stay available until read. Once the queue is drained the shell releases its reference to the worker. An alias can still read its handler, call `terminateAndWait()` again or get `undefined` from `getMessage()`. Cleanup leaves the total worker count charged.
+  With no heap byte limit the shell can lend each running worker a 1 MiB startup buffer for its private allocations. It keeps at most one spare per parent shell for subsequent workers. Larger allocations fall back to the usual allocator. Messages and shared buffers have independent storage.
 - Scripts can read files relative to the working directory. `writeFile` exists only with `--allow-write`.
 - `gc()` exists only with `--expose-gc`.
 
@@ -41,7 +42,7 @@ All are unlimited by default. Workers share the fuel and memory of the engine th
 | `--jit=optimized` | Request optimizing compilation immediately. Speculation can still fail and resume in baseline code. |
 | `--jit=off` or `--no-jit` | Run register bytecode in the interpreter. |
 
-The default heat threshold is 32 calls or loop backedges. Automatic tiering can defer the first loop transfer in a function with more than 4,096 instructions to avoid compiling a large body for a short loop. Set `--jit-threshold=N` to choose a fixed threshold. `--jit-stats` sends counters to stderr. In particular, `native_entries` counts entries into generated code, `osr` counts transfers of active loops and `deopts` counts side exits to baseline code. `register_loop_entries` tracks execution of loops compiled with values held in native registers. See [the engine guide](engine.md) for guards, memory ownership and embedding.
+The default heat threshold is 32 calls or loop backedges. Automatic tiering can collect initial feedback in the interpreter for scripts of at least 64 KiB, shell worker scripts, code created by `eval` or `Function`, and new entries while the engine holds at least 128 programs. Use `--baseline-first` to require a native start on supported targets. On that path, functions longer than 256 bytecode instructions use a higher initial threshold of 64, 96 or 128 depending on [body size](engine.md). Automatic tiering can defer the first loop transfer in a function with more than 4,096 instructions to avoid compiling a large body for a short loop. Set `--jit-threshold=N` to choose a fixed threshold. `--jit-stats` sends counters to stderr. In particular, `native_entries` counts entries into generated code, `osr` counts transfers of active loops and `deopts` counts side exits to baseline code. `register_loop_entries` tracks execution of loops compiled with values held in native registers. See [the engine guide](engine.md) for guards, memory ownership and embedding.
 
 ## Snapshots
 
@@ -68,3 +69,14 @@ In `--d8` mode, JavaScript modules can also come from `data:text/javascript,` UR
 Immutable ArrayBuffer methods are available by default in the regular shell. With `--d8` add `--js-immutable-arraybuffer` to enable them.
 
 In `--d8` mode, timers enter the shell task queue immediately. They ignore delay values and extra arguments. The default shell honors millisecond delays and passes extra arguments to callbacks.
+
+The [timer queue](../src/shell_timers.zig) keeps callbacks in a deque while
+deadlines and IDs arrive in order. Earlier deadlines and reused interval IDs
+can enter a priority queue. The shell compares both fronts before firing a
+timer. Cancellation looks up consecutive IDs directly and searches gaps by
+binary search. It scans the priority queue for out-of-order timers.
+
+The collector traces pending callbacks and their arguments in the queues.
+Once a task starts, the shell roots it through the callback and any error
+handler. It transfers a repeating timer back to the queue before draining
+microtasks, so a microtask can safely cancel it.
