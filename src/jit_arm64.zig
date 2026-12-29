@@ -3310,6 +3310,37 @@ pub const Assembler = struct {
         }
     }
 
+    fn exactRegisters(self: *Assembler, save: u16, store_regs: bool) !void {
+        if (store_regs) try self.ssaStack(112, true);
+        var mask = save;
+        while (mask != 0) : (mask &= mask - 1) {
+            const slot = @ctz(mask);
+            try self.memory(if (store_regs) .strd else .ldrd, fp(slot), 31, @as(u32, slot) * 8);
+        }
+        for ([_]u32{ 12, 13, 15, 16 }, 0..) |reg, i|
+            try self.memory(if (store_regs) .str else .ldr, reg, 31, @intCast(80 + 8 * i));
+        if (!store_regs) try self.ssaStack(112, false);
+    }
+
+    pub fn exactSum(self: *Assembler, e: @import("jit_exact.zig").Plan, stats: u32) !void {
+        try self.word(0x91008180); // add x0,x12,#32
+        try self.cmp(0, 13);
+        const small = try self.branch(.hi);
+        try self.exactRegisters(e.save, true);
+        try self.word(0xaa0d03e0); // mov x0,x13
+        try self.word(0xaa0c03e1); // mov x1,x12
+        try self.word(0xaa0f03e2); // mov x2,x15
+        try self.word(if (e.dot) 0xaa1003e3 else 0xaa0f03e3); // mov x3,x16 or x15
+        try self.word(0x1e604000 | rn(fp(e.sum))); // fmov d0,sum
+        try self.invoke(e.address());
+        try self.exactRegisters(e.save, false);
+        try self.word(0x9e670020 | fp(e.sum)); // fmov sum,x1
+        try self.word(0xaa0c03e5); // mov x5,x12
+        try self.word(0xaa0003ec); // mov x12,x0
+        try self.vectorProgress(e.counter, false, stats, 0);
+        self.here(small);
+    }
+
     pub fn pairBegin(self: *Assembler, skip: *std.ArrayList(u32)) !void {
         try self.word(0x91000580); // add x0,x12,#1
         try self.cmp(0, 13);
@@ -3368,7 +3399,10 @@ pub const Assembler = struct {
         }
         try self.orderedPair(d, scalar_path);
     }
-    pub fn pairSet(self: *Assembler, base: u8, kind: bc.Indexed, src: u8, checked: bool, scalar_path: *std.ArrayList(u32)) !void {
+    pub fn checkBroadcast(self: *Assembler, slot: u8, path: *std.ArrayList(u32)) !void {
+        try self.orderedPair(fp(slot), path);
+    }
+    pub fn pairSet(self: *Assembler, base: u8, kind: bc.Indexed, src: u8, checked: bool, ordered: bool, scalar_path: *std.ArrayList(u32)) !void {
         const d = fp(src);
         try self.pairAddress(base, kind);
         if (kind == .uint32 or kind == .int32) {
@@ -3390,7 +3424,7 @@ pub const Assembler = struct {
                 try scalar_path.append(self.allocator, try self.branch(.eq));
             }
         }
-        try self.orderedPair(d, scalar_path);
+        if (!ordered) try self.orderedPair(d, scalar_path);
         if (kind == .float32) {
             try self.word(0x0e61681f | rn(d));
             return self.memory(.strd, 31, 1, 0);
@@ -3418,6 +3452,21 @@ pub const Assembler = struct {
         return self.branch(.ne);
     }
 
+    fn applyWord(self: *Assembler, reg: u32, immediate_reg: u32, op: bc.Op) !void {
+        const inst: u32 = switch (op) {
+            .add => 0x0b000000,
+            .sub => 0x4b000000,
+            .band => 0x0a000000,
+            .bor => 0x2a000000,
+            .bxor => 0x4a000000,
+            .shl => 0x1ac02000,
+            .shr => 0x1ac02800,
+            .ushr => 0x1ac02400,
+            else => unreachable,
+        };
+        try self.word(inst | rm(immediate_reg) | rn(reg) | reg);
+    }
+
     pub fn reduceWords(self: *Assembler, p: @import("jit_word_reduction.zig"), kind: bc.Indexed, stats: u32) !void {
         // Validate the seed before reusing W1 as a 32-bit accumulator.
         try self.cmp(12, 13);
@@ -3429,22 +3478,72 @@ pub const Assembler = struct {
         try self.fcmp(total, 0);
         const fraction = try self.branch(.ne);
         try self.word(0xaa0c03e5); // mov x5,x12
-        if (p.scale != 1) try self.loadImm(3, p.scale);
-        const head = self.position();
-        const load_word: u32 = switch (kind) {
-            .int8 => 0x38ec7800,
-            .uint8, .ascii => 0x386c7800,
-            .int16 => 0x78ec7800,
-            .uint16 => 0x786c7800,
-            .int32, .uint32 => 0xb86c7800,
-            else => unreachable,
+        const registers = [_]u32{ 3, 0, 6, 7 };
+        const Words = @import("jit_word_reduction.zig");
+        comptime std.debug.assert(registers.len == Words.max_constants);
+        var constants: [Words.max_steps]u32 = undefined;
+        var n_constants: u8 = 0;
+        for (p.steps[0..p.len], 0..) |s, i| if (s.immediate()) |bits| {
+            constants[i] = registers[n_constants];
+            n_constants += 1;
+            try self.loadImm(constants[i], bits);
         };
-        try self.word(load_word | rn(15) | 2); // w2 = input[x12]
-        if (!p.scale_after and p.op == .add and p.scale != 1) {
-            try self.word(0x1b030821); // madd w1,w1,w3,w2
+        const head = self.position();
+        var retry: ?u32 = null;
+        if (kind == .dense) {
+            try self.word(0xfc6c79e0); // ldr d0,[x15,x12,lsl #3]
+            if (p.exact_item) {
+                // Round-trip through i32 before an ordinary add or sub.
+                // Both zeros produce the same word. FCMP rejects NaN tags.
+                try self.word(0x1e780002); // fcvtzs w2,d0
+                try self.word(0x1e620041); // scvtf d1,w2
+                try self.fcmp(0, 1);
+                retry = try self.branch(.ne);
+            } else {
+                // Filter out tags, holes and magnitudes >= 2^63 before
+                // the saturating conversion. The low word gives ToUint32.
+                try self.word(0x9e660004); // fmov x4,d0
+                try self.word(0xd374f884); // ubfx x4,x4,#52,#11
+                try self.cmpImm(4, 1086);
+                retry = try self.branch(.hs);
+                try self.word(0x9e780002); // fcvtzs x2,d0
+            }
         } else {
-            if (!p.scale_after and p.scale != 1) try self.word(0x1b037c21); // mul w1,w1,w3
-            try self.word(switch (p.op) {
+            const load_word: u32 = switch (kind) {
+                .int8 => 0x38ec7800,
+                .uint8, .ascii => 0x386c7800,
+                .int16 => 0x78ec7800,
+                .uint16 => 0x786c7800,
+                .int32, .uint32 => 0xb86c7800,
+                else => unreachable,
+            };
+            try self.word(load_word | rn(15) | 2); // w2 = input[x12]
+        }
+        if (p.items > 1) try self.word(0x2a0203e4); // mov w4,w2
+        var reload = false;
+        var scale: ?u32 = null;
+        for (p.steps[0..p.len], 0..) |s, i| {
+            if (s.constant != null) {
+                if (s.immediate() == null) continue;
+                if (s.op == .mul) {
+                    if (i + 1 < p.len and p.steps[i + 1].op == .add and p.steps[i + 1].constant == null and (i + 2 != p.len or p.wide == null)) {
+                        scale = constants[i];
+                    } else try self.word(0x1b007c21 | rm(constants[i])); // mul w1,w1,wM
+                } else try self.applyWord(1, constants[i], s.op);
+                continue;
+            }
+            if (reload) try self.word(0x2a0403e2); // mov w2,w4
+            reload = s.immediate() != null;
+            if (reload) try self.applyWord(2, constants[i], s.filter.?.op);
+            if (i + 1 == p.len and p.wide != null) {
+                const w = p.wide.?;
+                try self.word(if (w.state_unsigned) 0x2a0103e1 else 0x93407c21); // mov w1,w1 or sxtw x1,w1
+                const ext: u32 = if (w.input_unsigned) 0x4000 else 0xc000;
+                try self.word((if (s.op == .add) @as(u32, 0x8b220021) else 0xcb220021) | ext);
+            } else if (scale) |m| {
+                try self.word(0x1b000821 | rm(m)); // madd w1,w1,wM,w2
+                scale = null;
+            } else try self.word(switch (s.op) {
                 .add => 0x0b020021,
                 .sub => 0x4b020021,
                 .band => 0x0a020021,
@@ -3453,13 +3552,19 @@ pub const Assembler = struct {
                 .mul => 0x1b027c21,
                 else => unreachable,
             });
-            if (p.scale_after and p.scale != 1) try self.word(0x1b037c21);
         }
         try self.word(0x9100058c); // add x12,x12,#1
         try self.cmp(12, 13);
         self.patch(try self.branch(.lo), head);
-        try self.word(convert | rn(1) | total);
+        try self.word((if (p.wide == null) convert else 0x9e620000) | rn(1) | total);
         try self.vectorProgress(p.counter, false, stats, 0);
+        if (retry) |at| {
+            const done = try self.decisionJump();
+            self.here(at);
+            // No scalar results have been committed. Restore the index.
+            try self.word(0xaa0503ec); // mov x12,x5
+            self.here(done);
+        }
         self.here(empty);
         self.here(fraction);
     }
@@ -4672,24 +4777,137 @@ pub const Assembler = struct {
     }
     const state_ir = @import("jit_state.zig");
 
+    // x0 is the private state. A local-only loop receives the frame's
+    // register base in x1 until it starts counting completed iterations.
+    pub fn stateReject(self: *Assembler) !void {
+        try self.word(0x12800000); // mov w0,#-1
+        try self.word(0xd65f03c0);
+    }
+    pub fn stateConstant(self: *Assembler, slot: u8, n: i32) !void {
+        try self.loadImm(2, @bitCast(@as(i64, n)));
+        try self.stateSave(slot);
+    }
+    pub fn stateInitialized(self: *Assembler, reg: Index, reject: u32) !void {
+        try self.memory(.ldr, 2, 1, reg * 8);
+        try self.loadImm(3, V.empty.bits);
+        try self.cmp(2, 3);
+        self.patch(try self.branch(.eq), reject);
+    }
+    pub fn stateInput(self: *Assembler, slot: u8, reg: Index, reject: u32) !void {
+        // A bit-exact signed i32 round trip also rules out negative zero.
+        try self.memory(.ldr, 3, 1, reg * 8);
+        try self.word(0x9e670060); // fmov d0,x3
+        try self.word(0x1e780002); // fcvtzs w2,d0
+        try self.word(0x1e620041); // scvtf d1,w2
+        try self.word(0x9e660024); // fmov x4,d1
+        try self.cmp(3, 4);
+        self.patch(try self.branch(.ne), reject);
+        try self.word(0x93407c42); // sxtw x2,w2
+        try self.stateSave(slot);
+    }
+    pub fn stateView(self: *Assembler, slot: u8, reg: Index, kind: bc.Indexed, reject: u32) !void {
+        try self.memory(.ldrh, 3, 1, reg * 8 + 6);
+        try self.cmpImm(3, @backingInt(@import("value.zig").Tag.object));
+        self.patch(try self.branch(.ne), reject);
+        try self.memory(.ldr, 3, 1, reg * 8);
+        try self.word(0x9240bc63); // and x3,x3,#0xffffffffffff
+        try self.objectFlag(4, 3, "direct_kind");
+        try self.cmpImm(4, @backingInt(kind));
+        self.patch(try self.branch(.ne), reject);
+        try self.memory(.ldr, 3, 3, Object.payloadOffset(.view));
+        try self.memory(.ldr, 4, 3, @offsetOf(heap.View, "direct_buffer"));
+        inline for (.{ "detached", "immutable" }) |field| {
+            try self.memory(.ldrb, 5, 4, @offsetOf(heap.Buffer, field));
+            try self.cmpImm(5, 0);
+            self.patch(try self.branch(.ne), reject);
+        }
+        try self.memory(.ldr, 2, 4, @offsetOf(heap.Buffer, "bytes") + sliceOffset([]u8, "ptr"));
+        try self.memory(.ldr, 5, 3, @offsetOf(heap.View, "offset"));
+        try self.word(0x8b050042); // add x2,x2,x5
+        try self.stateSave(slot);
+        try self.memory(.ldr, 2, 3, @offsetOf(heap.View, "direct_len"));
+        try self.memory(.str, 2, 0, state_ir.lengthOffset(slot));
+    }
+    pub fn stateReady(self: *Assembler) !void {
+        try self.word(0x2a1f03e1); // mov w1,wzr
+    }
+
     // x8 through x15 are caller-saved. The leaf makes no calls.
     pub const state_registers = 8;
     fn stateRead(self: *Assembler, reg: u32, slot: u8) !void {
+        if (slot == state_ir.accumulator) {
+            std.debug.assert(reg == 2);
+            return;
+        }
         if (slot >= state_ir.register_base)
             return self.word(0xaa0003e0 | rm(8 + (slot - state_ir.register_base)) | reg);
         try self.memory(.ldr, reg, 0, state_ir.offset(slot));
     }
     fn stateSave(self: *Assembler, slot: u8) !void {
+        if (slot == state_ir.accumulator) return;
         if (slot >= state_ir.register_base)
             return self.word(0xaa0203e0 | @as(u32, 8 + (slot - state_ir.register_base)));
         try self.memory(.str, 2, 0, state_ir.offset(slot));
     }
     pub fn stateMove(self: *Assembler, dst: u8, src: u8) !void {
+        if (src == state_ir.accumulator) return self.stateSave(dst);
+        if (dst == state_ir.accumulator) return self.stateRead(2, src);
+        const base = state_ir.register_base;
+        if (dst >= base) {
+            if (src != dst) try self.stateRead(8 + (dst - base), src);
+            return;
+        }
+        if (src >= base) return self.memory(.str, 8 + (src - base), 0, state_ir.offset(dst));
         try self.stateRead(2, src);
         try self.stateSave(dst);
     }
-    pub fn stateBinary(self: *Assembler, op: Op, dest: u8, x: u8, y: u8) !void {
+    fn stateCondition(op: Op) Cond {
+        return switch (op) {
+            .lt => .lt,
+            .le => .le,
+            .gt => .gt,
+            .ge => .ge,
+            .eq, .strict_eq => .eq,
+            .ne, .strict_ne => .ne,
+            else => unreachable,
+        };
+    }
+    pub fn stateCompare(self: *Assembler, op: Op, x: u8, y: u8, immediate: ?i32, on_true: bool) !u32 {
         try self.stateRead(2, x);
+        if (std.math.cast(u12, immediate orelse -1)) |n| {
+            try self.cmpImm(2, n);
+        } else {
+            try self.stateRead(3, y);
+            try self.cmp(2, 3);
+        }
+        const cond = stateCondition(op);
+        return self.branch(if (on_true) cond else cond.invert());
+    }
+    pub fn stateBinary(self: *Assembler, op: Op, dest: u8, x: u8, y: u8, immediate: ?i32) !void {
+        try self.stateRead(2, x);
+        if (immediate) |n| switch (op) {
+            .add, .sub => if (@abs(n) < 4096) {
+                const base: u32 = if ((n < 0) == (op == .sub)) 0x91000042 else 0xd1000042;
+                try self.word(base | (@abs(n) << 10));
+                return self.stateSave(dest);
+            },
+            .shl, .shr, .ushr => {
+                const amount = @as(u32, @bitCast(n)) & 31;
+                // UBFM and SBFM encode fixed shifts of the low 32 bits.
+                try self.word(switch (op) {
+                    .shl => 0x53000042 | (((32 - amount) & 31) << 16) | ((31 - amount) << 10),
+                    .shr => 0x13007c42 | (amount << 16),
+                    else => 0x53007c42 | (amount << 16),
+                });
+                if (op != .ushr) try self.word(0x93407c42); // sxtw x2,w2
+                return self.stateSave(dest);
+            },
+            .bor, .bxor => if (n == 0) {
+                try self.word(0x93407c42); // sxtw x2,w2
+                return self.stateSave(dest);
+            },
+            else => {},
+        };
         try self.stateRead(3, y);
         switch (op) {
             .add => try self.word(0x8b030042),
@@ -4707,15 +4925,7 @@ pub const Assembler = struct {
                 if (op != .ushr) try self.word(0x93407c42); // sxtw x2,w2
             },
             else => {
-                const cond: Cond = switch (op) {
-                    .lt => .lt,
-                    .le => .le,
-                    .gt => .gt,
-                    .ge => .ge,
-                    .eq, .strict_eq => .eq,
-                    .ne, .strict_ne => .ne,
-                    else => unreachable,
-                };
+                const cond = stateCondition(op);
                 try self.cmp(2, 3);
                 try self.word(0x1a9f07e2 | (@backingInt(cond.invert()) << 12)); // cset w2,cond
             },
@@ -4763,13 +4973,20 @@ pub const Assembler = struct {
         try self.cmpImm(2, 0);
         return self.branch(if (on_true) .ne else .eq);
     }
-    pub fn stateFinish(self: *Assembler, id: u8, on_true: bool, head: u32) !void {
+    pub fn stateDone(self: *Assembler) !void {
+        try self.word(0x11000420); // add w0,w1,#1
+        try self.word(0xd65f03c0);
+    }
+    pub fn stateTrip(self: *Assembler) !void {
         try self.word(0x11000421); // add w1,w1,#1
-        const done = try self.stateBranch(id, on_true);
+    }
+    pub fn stateContinue(self: *Assembler, done: u32, head: u32, outputs: anytype) !void {
         try self.cmpImm(1, state_ir.budget);
         self.patch(try self.branch(.lo), head);
+        try outputs.publish(self);
         try self.stateExit();
         self.here(done);
+        try outputs.publish(self);
         try self.word(0x2a0103e0); // mov w0,w1
         try self.word(0xd65f03c0);
     }
@@ -4778,6 +4995,44 @@ pub const Assembler = struct {
         try self.word(0xd65f03c0);
     }
 
+    const Rows = @import("jit_rows.zig");
+    const RowState = Rows.State;
+    // x0 holds the state, x1..4 the indices, x5..10 the array bases,
+    // x11 the stride and x12 the limit. d0..3 carry the four sums.
+    pub fn rowsStart(self: *Assembler, n: u8, comptime lanes: usize) !void {
+        std.debug.assert(lanes <= 4);
+        try self.memory(.ldr, 11, 0, @offsetOf(RowState, "stride"));
+        try self.memory(.ldr, 12, 0, @offsetOf(RowState, "width"));
+        try self.loadImm(1, 0);
+        for (0..n) |i| {
+            const k: u32 = @intCast(i);
+            try self.memory(.ldr, 5 + k, 0, @offsetOf(RowState, "ptrs") + k * 8);
+        }
+        for (0..lanes) |i| {
+            const k: u32 = @intCast(i);
+            if (i > 0) try self.word(0x8b000000 | rm(11) | rn(k) | (k + 1));
+            try self.memory(.ldrd, k, 0, @offsetOf(RowState, "sums") + k * 8);
+        }
+    }
+    pub fn rowStage(self: *Assembler, lane: u8, op: Op, rhs: u8, reverse: bool) !void {
+        if (rhs < Rows.max_arrays) {
+            try self.word(0xfc607800 | rm(lane + 1) | rn(5 + rhs) | 4);
+        } else try self.memory(.ldrd, 4, 0, @offsetOf(RowState, "factors") + @as(u32, rhs - Rows.max_arrays) * 8);
+        try self.floatOp(op, lane, if (reverse) 4 else lane, if (reverse) lane else 4);
+    }
+    pub fn rowWrite(self: *Assembler, lane: u8, dest: u8) !void {
+        const idx = lane + 1;
+        try self.word(0xfc207800 | rm(idx) | rn(5 + dest) | lane);
+        try self.word(0x91000400 | rn(idx) | idx);
+    }
+    pub fn rowsRepeat(self: *Assembler, head: u32) !void {
+        try self.cmp(1, 12);
+        self.patch(try self.branch(.lo), head);
+    }
+    pub fn rowsReturn(self: *Assembler, comptime lanes: usize) !void {
+        try self.memory(.strd, lanes - 1, 0, @offsetOf(RowState, "sums") + 8 * (lanes - 1));
+        try self.word(0xd65f03c0);
+    }
     pub fn leafStart(self: *Assembler) !void {
         try self.word(0xd503245f);
     }

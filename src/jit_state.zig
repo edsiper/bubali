@@ -6,6 +6,7 @@ const std = @import("std");
 const bc = @import("bytecode.zig");
 const rt = @import("vm.zig");
 const mem = @import("heap.zig");
+const shapes = @import("shapes.zig");
 const V = bc.Value;
 const Index = bc.Index;
 const Op = bc.Op;
@@ -16,6 +17,10 @@ const max_roots = 40;
 const max_slots = 192;
 /// Temporary slots above the in-memory state encode caller-saved CPU registers.
 pub const register_base = max_slots;
+/// Results passed straight to the next instruction use the leaf's scratch
+/// register or a comparison emitted together with its consuming branch.
+pub const accumulator = 253;
+const comparison_slot = 254;
 const max_ops = 192;
 pub const Hook = *const fn (*anyopaque, *const Program) callconv(.c) bc.Status;
 
@@ -33,7 +38,9 @@ pub fn lengthOffset(id: Id) u32 {
 const Source = union(enum) {
     local: Index,
     binding: Index,
-    field: struct { object: Id, name: []const u8 },
+    // A compact layout fixes the position of each ordinary data field.
+    // Only cache the index. Each entry must use the live object's slots.
+    field: struct { object: Id, name: []const u8, shape: u32 = shapes.dictionary, index: u8 = 0 },
     constant: i32,
 };
 const Use = union(enum) {
@@ -52,7 +59,9 @@ const Root = struct {
     overwritten: bool = false,
 };
 
-const Entry = *const fn (*State, u32) callconv(.c) i32;
+// A local-only leaf decodes its inputs from the frame. Generic leaves
+// receive prepared slots and a null register base.
+const Entry = *const fn (*State, ?[*]const V) callconv(.c) i32;
 pub const Program = struct {
     roots: [max_roots]Root = undefined,
     count: Id = 0,
@@ -96,75 +105,63 @@ pub const Program = struct {
     }
 };
 
-// Short scans often return to their caller after just a few iterations.
-// When every source is a local or constant, group the entry checks by kind
-// and publish directly to known registers. Fields and captured variables
-// still need the general alias and binding checks below.
+// Local-only loops have a fixed mapping from frame registers to roots.
+// Emit their guards and loads with the loop, keeping only the list of
+// committed outputs. Fields and bindings still need prepare's alias checks.
 const Direct = struct {
-    const Local = struct { slot: Id, reg: u8 };
-    const View = struct { at: Local, kind: bc.Indexed };
-    const Constant = struct { slot: Id, value: i32 };
-    inputs: [20]Local = undefined,
-    outputs: [8]Local = undefined,
-    views: [6]View = undefined,
-    constants: [8]Constant = undefined,
-    input_count: u8 = 0,
-    output_count: u8 = 0,
-    view_count: u8 = 0,
-    constant_count: u8 = 0,
+    const Output = struct { slot: Id, reg: u8 };
+    outputs: [8]Output = undefined,
+    count: u8 = 0,
 
     fn compile(p: *const Program) ?Direct {
         var layout = Direct{};
-        for (p.roots[0..p.count], 0..) |r, i| {
-            const slot: Id = @intCast(i);
-            switch (r.source) {
-                .local => |reg| {
-                    const loc = Local{ .reg = @intCast(reg), .slot = slot };
-                    switch (r.use) {
-                        .number => {
-                            if (!r.overwritten) {
-                                if (layout.input_count == layout.inputs.len) return null;
-                                layout.inputs[layout.input_count] = loc;
-                                layout.input_count += 1;
-                            }
-                            if (r.write) {
-                                if (layout.output_count == layout.outputs.len) return null;
-                                layout.outputs[layout.output_count] = loc;
-                                layout.output_count += 1;
-                            }
-                        },
-                        .view => |kind| {
-                            if (layout.view_count == layout.views.len) return null;
-                            layout.views[layout.view_count] = .{ .at = loc, .kind = kind };
-                            layout.view_count += 1;
-                        },
-                        else => return null,
+        var inputs: usize = 0;
+        var views: usize = 0;
+        var constants: usize = 0;
+        for (p.roots[0..p.count], 0..) |r, i| switch (r.source) {
+            .local => |reg| switch (r.use) {
+                .number => {
+                    if (!r.overwritten) inputs += 1;
+                    if (r.write) {
+                        if (layout.count == layout.outputs.len) return null;
+                        layout.outputs[layout.count] = .{ .reg = @intCast(reg), .slot = @intCast(i) };
+                        layout.count += 1;
                     }
                 },
-                .constant => |value| {
-                    if (layout.constant_count == layout.constants.len) return null;
-                    layout.constants[layout.constant_count] = .{ .slot = slot, .value = value };
-                    layout.constant_count += 1;
-                },
+                .view => views += 1,
                 else => return null,
-            }
-        }
+            },
+            .constant => constants += 1,
+            else => return null,
+        };
+        // Bound the extra code at entry for large or infrequent loops.
+        if (inputs > 20 or views > 6 or constants > 8) return null;
         return layout;
     }
 
-    inline fn invoke(d: *const Direct, regs: [*]V, entry: Entry, state: *State) i32 {
-        for (d.inputs[0..d.input_count]) |input|
-            state.slots[input.slot] = integer(regs[input.reg]) orelse return -1;
-        // A write-only register can carry an arbitrary value on entry,
-        // but it cannot be an uninitialized lexical binding.
-        for (d.outputs[0..d.output_count]) |output| if (regs[output.reg].is(V.empty)) return -1;
-        for (d.views[0..d.view_count]) |view| {
-            if (!setupView(state, view.at.slot, regs[view.at.reg], view.kind)) return -1;
+    fn emit(p: *const Program, as: anytype, reject: u32) !void {
+        for (p.roots[0..p.count], 0..) |r, i| {
+            const slot: Id = @intCast(i);
+            switch (r.source) {
+                .constant => |n| try as.stateConstant(slot, n),
+                .local => |reg| switch (r.use) {
+                    // A write-only local can hold any initialized value.
+                    .number => if (r.overwritten)
+                        try as.stateInitialized(reg, reject)
+                    else
+                        try as.stateInput(slot, reg, reject),
+                    .view => |kind| try as.stateView(slot, reg, kind, reject),
+                    else => unreachable,
+                },
+                else => unreachable,
+            }
         }
-        for (d.constants[0..d.constant_count]) |c| state.slots[c.slot] = c.value;
-        const result = entry(state, 0);
+    }
+
+    inline fn invoke(d: *const Direct, regs: [*]V, entry: Entry, state: *State) i32 {
+        const result = entry(state, regs);
         if (result != -1 and result != 0) {
-            for (d.outputs[0..d.output_count]) |output| regs[output.reg] = V.int(state.slots[output.slot]);
+            for (d.outputs[0..d.count]) |output| regs[output.reg] = V.int(state.slots[output.slot]);
         }
         return result;
     }
@@ -194,6 +191,29 @@ const Inst = union(enum) {
     guard: struct { value: Id, on_true: bool },
     branch: struct { value: Id, on_true: bool, target: Id = invalid },
     finish: struct { value: Id, on_true: bool },
+    done,
+
+    fn compares(ins: Inst) bool {
+        return ins == .binary and switch (ins.binary.op) {
+            .lt, .le, .gt, .ge, .eq, .ne, .strict_eq, .strict_ne => true,
+            else => false,
+        };
+    }
+
+    // Only the first input can be left in the accumulator. The emitters
+    // load a second operand independently, even if it has the same ID.
+    fn consumes(ins: Inst, id: Id, comparison: bool) ?Id {
+        switch (ins) {
+            .binary => |b| if (b.x == id and b.y != id) return accumulator,
+            inline .read, .bound => |r| if (r.index == id) return accumulator,
+            .fits => |v| if (v == id) return accumulator,
+            .move => |m| if (m.src == id) return accumulator,
+            .write => |w| if (w.index == id and w.value != id) return accumulator,
+            inline .guard, .branch, .finish => |b| if (comparison and b.value == id) return comparison_slot,
+            .done => {},
+        }
+        return null;
+    }
 };
 
 pub const Plan = struct {
@@ -208,6 +228,7 @@ pub const Plan = struct {
     memory: bool = false,
     changed: bool = false,
     bypassed: bool = false,
+    second_test: bool = false,
 
     fn emitOp(p: *Plan, ins: Inst) bool {
         if (p.len == max_ops) return false;
@@ -244,6 +265,13 @@ pub const Plan = struct {
 
     fn binary(p: *Plan, op: Op, x: Id, y: Id) ?Id {
         if (!p.number(x) or !p.number(y)) return null;
+        // A signed word has already undergone the conversion in x | 0.
+        // Keep it for wider intermediates and unsigned loads, including
+        // the zero shift in x >>> 0.
+        if (p.width[x] <= 32 and p.immediate(y) == 0) switch (op) {
+            .bor, .bxor, .shl, .shr => return x,
+            else => {},
+        };
         const bits: u8 = switch (op) {
             .add, .sub => @max(p.width[x], p.width[y]) + 1,
             .ushr => 33,
@@ -259,7 +287,16 @@ pub const Plan = struct {
         if (ins.d != bc.none or !p.program.require(base, .object)) return null;
         const key = code.constants[ins.e - 1];
         if (!key.isString() or key.bytes().len == 0 or key.bytes()[0] == 0) return null;
-        return p.program.intern(.{ .field = .{ .object = base, .name = key.bytes() } });
+        const id = p.program.intern(.{ .field = .{ .object = base, .name = key.bytes() } }) orelse return null;
+        if (ins.cache()) |cache| {
+            const entry = cache.entries[0];
+            if (entry.shape > shapes.array and entry.key == key.bits) {
+                const hint = &p.program.roots[id].source.field;
+                hint.shape = entry.shape;
+                hint.index = @intCast(entry.offset / @sizeOf(V));
+            }
+        }
+        return id;
     }
 
     fn view(p: *Plan, id: Id, kind: bc.Indexed) bool {
@@ -272,10 +309,27 @@ pub const Plan = struct {
         return true;
     }
 
+    // Views are fixed during the leaf and registers hold immutable values
+    // until commit. Stop at every control edge so that a conditional read
+    // cannot supply the value or bounds proof on a path that skipped it.
+    fn priorRead(p: *const Plan, base: Id, index: Id) ?Id {
+        var i = p.len;
+        while (i > 0) {
+            i -= 1;
+            switch (p.operations[i]) {
+                .read => |r| if (r.view == base and r.index == index) return r.dest,
+                .binary, .bound => {},
+                else => break,
+            }
+        }
+        return null;
+    }
+
     fn load(p: *Plan, code: *const bc.Code, s: *Flow, ins: bc.Inst, base: Id, key: Id) ?Id {
         if (ins.e != 0) return s.read(p.field(code, ins, base) orelse return null);
         // Views may overlap. No read can move past a pending store.
         if (s.count != 0 or ins.d != bc.none or !p.view(base, ins.indexed) or !p.number(key)) return null;
+        if (p.priorRead(base, key)) |id| return id;
         const dest = p.temp(if (ins.indexed == .uint32) 33 else 32) orelse return null;
         if (!p.emitOp(.{ .read = .{ .view = base, .index = key, .dest = dest } })) return null;
         return dest;
@@ -287,7 +341,7 @@ pub const Plan = struct {
         if (ins.e != 0) return p.assign(s, p.field(code, ins, obj) orelse return false, value);
         const index = s.regs[ins.b];
         if (s.count == s.stores.len or ins.d != bc.none or !p.view(obj, ins.indexed) or !p.number(index) or !p.number(value)) return false;
-        if (!p.emitOp(.{ .bound = .{ .view = obj, .index = index } })) return false;
+        if (p.priorRead(obj, index) == null and !p.emitOp(.{ .bound = .{ .view = obj, .index = index } })) return false;
         s.stores[s.count] = .{ .view = obj, .index = index, .value = value };
         s.count += 1;
         p.changed = true;
@@ -333,10 +387,24 @@ pub const Plan = struct {
         return null;
     }
 
+    // A final comparison can use the CPU flags directly if neither
+    // operand is a root that this iteration is about to overwrite.
+    fn takeComparison(p: *Plan, s: *const Flow, id: Id) ?Inst {
+        if (p.len == 0) return null;
+        const last = p.operations[p.len - 1];
+        if (!last.compares() or last.binary.dest != id) return null;
+        const b = last.binary;
+        if (b.x < max_roots and s.current[b.x] != invalid) return null;
+        if (b.y < max_roots and s.current[b.y] != invalid) return null;
+        p.len -= 1;
+        return last;
+    }
+
     fn commit(p: *Plan, s: *Flow, test_id: Id, on_true: bool) bool {
         // Snapshot the result of the comparison and every input involved
         // in a parallel assignment. No guard can fail after the first store.
-        const test_slot = p.copyInput(test_id) orelse return false;
+        const test_slot = if (test_id == invalid) invalid else p.copyInput(test_id) orelse return false;
+        const deferred = p.takeComparison(s, test_slot);
         for (s.current[0..p.program.count]) |*current| {
             if (current.* == invalid) continue;
             if (p.width[current.*] > 32 and !p.emitOp(.{ .fits = current.* })) return false;
@@ -346,6 +414,8 @@ pub const Plan = struct {
         for (s.current[0..p.program.count], 0..) |id, i| {
             if (id != invalid and !p.emitOp(.{ .move = .{ .dest = @intCast(i), .src = id } })) return false;
         }
+        if (test_slot == invalid) return p.emitOp(.done);
+        if (deferred) |op| if (!p.emitOp(op)) return false;
         return p.emitOp(.{ .finish = .{ .value = test_slot, .on_true = on_true } });
     }
 
@@ -356,11 +426,65 @@ pub const Plan = struct {
         return dest;
     }
 
+    fn comparison(p: *Plan, code: *const bc.Code, regs: *const [max_regs]Id, pc: Index) ?Id {
+        // Represent a Boolean as an integer only when it is consumed
+        // by the next branch and the temporary dies there.
+        const ins = code.insts[pc];
+        const next = code.insts[pc + 1];
+        if ((next.op != .if_true and next.op != .if_false) or next.a != ins.a or next.c != 1) return null;
+        return p.binary(ins.op, regs[ins.b], regs[ins.c]);
+    }
+
+    /// A short-circuit expression can have two ways to reach the same
+    /// continue. Only the second path executes its loads and bounds checks.
+    /// It may read locals and views but cannot write or supply a temporary
+    /// to the common suffix. A miss still resumes at the iteration header.
+    fn continuePair(p: *Plan, code: *const bc.Code, s: *Flow, start: Index, test_id: Id) bool {
+        const first = code.insts[start];
+        const at = p.len;
+        if (!p.emitOp(.{ .branch = .{ .value = test_id, .on_true = first.op == .if_true } })) return false;
+        var regs: [max_regs]Id = @splat(invalid);
+        const limit = @min(start + 24, first.b);
+        var pc = start + 1;
+        while (pc < limit) : (pc += 1) {
+            const ins = code.insts[pc];
+            if (ins.a < 3 or ins.a >= code.regs or p.locals.isSet(ins.a)) return false;
+            s.regs[ins.a] = invalid;
+            if (ins.op == .if_true or ins.op == .if_false) {
+                if (ins.c != 1 or !p.number(regs[ins.a])) return false;
+                // The final comparison usually falls through to the jump.
+                const on_true = if (ins.b == first.b)
+                    ins.op == .if_false
+                else if (pc + 1 == first.b)
+                    ins.op == .if_true
+                else
+                    return false;
+                if (!p.emitOp(.{ .guard = .{ .value = regs[ins.a], .on_true = on_true } })) return false;
+                p.operations[at].branch.target = p.len;
+                return true;
+            }
+            regs[ins.a] = switch (ins.op) {
+                .read_local => s.read(p.program.intern(.{ .local = ins.b }) orelse return false),
+                .lt, .le, .gt, .ge, .eq, .ne, .strict_eq, .strict_ne => p.comparison(code, &regs, pc) orelse return false,
+                else => p.expression(code, s, &regs, ins) orelse return false,
+            };
+        }
+        return false;
+    }
+
     fn walk(p: *Plan, code: *const bc.Code, s: *Flow, start: Index, split: bool) bool {
         var pc = start;
         const tail = p.program.tail;
         while (pc < tail) : (pc += 1) {
             const ins = code.insts[pc];
+            // The first arm of an if/else jumps over the second. Follow
+            // its forward edge to the shared suffix, which each arm emits
+            // with its own pending writes. The target is a PC.
+            if (split and ins.op == .jump) {
+                if (ins.a <= pc or ins.a >= tail) return false;
+                pc = ins.a - 1;
+                continue;
+            }
             if (ins.a >= code.regs) return false;
             switch (ins.op) {
                 .if_true, .if_false => {
@@ -377,7 +501,9 @@ pub const Plan = struct {
                             var next = ins.b;
                             if (code.insts[next].op == .jump) next = code.insts[next].a;
                             if (next < ins.b or next >= tail or next - pc < 12) return false;
-                            if (!p.emitOp(.{ .guard = .{ .value = test_id, .on_true = ins.op == .if_false } })) return false;
+                            if (p.second_test) {
+                                if (!p.continuePair(code, s, pc, test_id)) return false;
+                            } else if (!p.emitOp(.{ .guard = .{ .value = test_id, .on_true = ins.op == .if_false } })) return false;
                             p.bypassed = true;
                             pc = next - 1;
                             continue;
@@ -389,7 +515,8 @@ pub const Plan = struct {
                         const at = p.len;
                         if (!p.emitOp(.{ .branch = .{ .value = test_id, .on_true = ins.op == .if_false } })) return false;
                         var early = s.*;
-                        if (!p.commit(&early, test_id, ins.op == .if_true)) return false;
+                        // Falling through this branch already proved the exit.
+                        if (!p.commit(&early, invalid, false)) return false;
                         p.operations[at].branch.target = p.len;
                         continue;
                     }
@@ -423,13 +550,7 @@ pub const Plan = struct {
             s.regs[ins.a] = switch (ins.op) {
                 .read_local => s.read(p.program.intern(.{ .local = ins.b }) orelse return false),
                 .read_up, .read_global => p.program.intern(.{ .binding = pc }) orelse return false,
-                .lt, .le, .gt, .ge, .eq, .ne, .strict_eq, .strict_ne => blk: {
-                    // Boolean results are represented by integers only for
-                    // dead test temporaries consumed by the next branch.
-                    const next_ins = code.insts[pc + 1];
-                    if ((next_ins.op != .if_true and next_ins.op != .if_false) or next_ins.a != ins.a or next_ins.c != 1) return false;
-                    break :blk p.binary(ins.op, s.regs[ins.b], s.regs[ins.c]) orelse return false;
-                },
+                .lt, .le, .gt, .ge, .eq, .ne, .strict_eq, .strict_ne => p.comparison(code, &s.regs, pc) orelse return false,
                 .call => p.expand(code, s, ins) orelse return false,
                 else => p.expression(code, s, &s.regs, ins) orelse return false,
             };
@@ -458,16 +579,54 @@ pub const Plan = struct {
         }
         if (tail - head < 20) return null;
         const locals = p.locals;
-        p = .{ .program = .{ .tail = tail, .shortcut = true }, .locals = locals };
-        var s = Flow{};
-        if (!p.walk(code, &s, head, false) or !p.bypassed or !p.changed) return null;
-        return p;
+        for ([_]bool{ true, false }) |second_test| {
+            p = .{ .program = .{ .tail = tail, .shortcut = true }, .locals = locals, .second_test = second_test };
+            var s = Flow{};
+            if (p.walk(code, &s, head, false) and p.bypassed and p.changed) return p;
+        }
+        return null;
+    }
+
+    // A dependent indexed load benefits most from keeping its cursor
+    // in a register. Count view bases too when assigning spare registers.
+    fn useCounts(p: *const Plan) [max_slots]u8 {
+        var uses: [max_slots]u8 = @splat(0);
+        for (p.operations[0..p.len]) |op| switch (op) {
+            .binary => |b| {
+                uses[b.x] +|= 1;
+                uses[b.y] +|= 1;
+            },
+            .read => |r| {
+                uses[r.index] +|= 2;
+                uses[r.view] +|= 1;
+            },
+            .move => |m| uses[m.src] +|= 1,
+            .write => |w| {
+                uses[w.index] +|= 1;
+                uses[w.value] +|= 1;
+                uses[w.view] +|= 1;
+            },
+            else => {},
+        };
+        return uses;
+    }
+
+    fn carriedRoot(p: *const Plan, uses: *const [max_slots]u8) Id {
+        var best: Id = invalid;
+        var score: u8 = 1;
+        for (p.program.roots[0..p.program.count], 0..) |r, i| {
+            if (!r.write or r.overwritten or r.use != .number or uses[i] <= score) continue;
+            best = @intCast(i);
+            score = uses[i];
+        }
+        return best;
     }
 
     // Intermediates have a single definition. All branches go forward
     // until a finish, where only the published roots survive the backedge.
     // Linear intervals therefore cover both arms of a split conservatively.
     fn allocate(p: *const Plan, comptime count: usize) [max_slots]Id {
+        comptime std.debug.assert(register_base + count <= accumulator);
         var last: [max_slots]Id = @splat(0);
         var map: [max_slots]Id = undefined;
         for (&map, 0..) |*id, i| id.* = @intCast(i);
@@ -486,12 +645,19 @@ pub const Plan = struct {
                     last[w.index] = at;
                     last[w.value] = at;
                 },
-                .guard => |b| last[b.value] = at,
-                .branch => |b| last[b.value] = at,
-                .finish => |b| last[b.value] = at,
+                inline .guard, .branch, .finish => |b| last[b.value] = at,
+                .done => {},
             }
         }
+        const uses = p.useCounts();
+        const carried = p.carriedRoot(&uses);
         var busy: [count]Id = @splat(0);
+        var claimed: [count]bool = @splat(false);
+        if (carried != invalid) {
+            claimed[count - 1] = true;
+            busy[count - 1] = invalid;
+            map[carried] = register_base + count - 1;
+        }
         for (p.operations[0..p.len], 0..) |op, i| {
             const id = switch (op) {
                 .binary => |b| b.dest,
@@ -499,52 +665,123 @@ pub const Plan = struct {
                 .move => |m| m.dest,
                 else => continue,
             };
-            // Keep root slots in memory for publication on any side exit.
+            // A root must have a fixed location across the entire loop.
             if (id < max_roots) continue;
+            if (last[id] == i + 1 and i + 1 < p.len) {
+                if (p.operations[i + 1].consumes(id, op.compares())) |slot| {
+                    map[id] = slot;
+                    continue;
+                }
+            }
             for (&busy, 0..) |*end, reg| {
                 // Every operation reads all its inputs before its result.
                 if (end.* > i) continue;
                 end.* = last[id];
+                claimed[reg] = true;
                 map[id] = @intCast(register_base + reg);
                 break;
             }
         }
+        // Claim only registers unused by all temporaries on both arms.
+        // An overwritten local may have no input value on a direct entry.
+        for (claimed, 0..) |used, reg| {
+            if (used) continue;
+            var best: Id = invalid;
+            var score: u8 = 0;
+            for (p.program.roots[0..p.program.count], 0..) |r, i| {
+                if (map[i] >= register_base or r.overwritten or (r.use != .number and r.use != .view)) continue;
+                const weight = uses[i] +| @as(u8, @intFromBool(r.write));
+                if (weight <= score) continue;
+                best = @intCast(i);
+                score = weight;
+            }
+            if (best == invalid) break;
+            map[best] = @intCast(register_base + reg);
+        }
         return map;
+    }
+
+    // No side exit can occur in the middle of a parallel commit. A failed
+    // guard sees the previous iteration, and a completed trip sees the new
+    // values. Only writable roots in CPU registers need to be copied out.
+    const Outputs = struct {
+        roots: []const Root,
+        slots: *const [max_slots]Id,
+
+        pub fn publish(out: Outputs, as: anytype) !void {
+            for (out.roots, 0..) |r, i| {
+                if (r.write and out.slots[i] >= register_base)
+                    try as.stateMove(@intCast(i), out.slots[i]);
+            }
+        }
+    };
+
+    fn immediate(p: *const Plan, id: Id) ?i32 {
+        if (id >= p.program.count) return null;
+        const source = p.program.roots[id].source;
+        return if (source == .constant) source.constant else null;
+    }
+
+    fn branchAt(p: *const Plan, as: anytype, slots: *const [max_slots]Id, at: usize, id: Id, on_true: bool) !u32 {
+        if (slots[id] != comparison_slot) return as.stateBranch(slots[id], on_true);
+        const b = p.operations[at - 1].binary;
+        std.debug.assert(b.dest == id);
+        return as.stateCompare(b.op, slots[b.x], slots[b.y], p.immediate(b.y), on_true);
     }
 
     pub fn emit(p: *const Plan, program: *Program, as: anytype, hook: Hook) !void {
         program.* = p.program;
         program.direct = Direct.compile(program);
         const skip = try as.loopStub(program, hook, program.tail + 1);
+        const reject = as.position();
+        if (program.direct != null) try as.stateReject();
         program.start = as.position();
         try as.leafStart();
-        const head = as.position();
+        if (program.direct != null) try Direct.emit(program, as, reject);
+        // Entry checks may jump straight to the rejection return. Open
+        // the register save area only after the last such check.
+        try as.stateReady();
         const slots = p.allocate(@TypeOf(as.*).state_registers);
+        const outputs = Outputs{ .roots = program.roots[0..program.count], .slots = &slots };
+        for (slots[0..program.count], 0..) |slot, i| {
+            if (slot >= register_base) try as.stateMove(slot, @intCast(i));
+        }
+        const head = as.position();
         var exits: std.ArrayList(u32) = .empty;
         var otherwise: Id = invalid;
         var jump: u32 = undefined;
         for (p.operations[0..p.len], 0..) |op, i| {
             if (otherwise == i) as.recursivePatch(jump, as.position());
             switch (op) {
-                .binary => |b| try as.stateBinary(b.op, slots[b.dest], slots[b.x], slots[b.y]),
+                .binary => |b| if (slots[b.dest] != comparison_slot)
+                    try as.stateBinary(b.op, slots[b.dest], slots[b.x], slots[b.y], p.immediate(b.y)),
                 .read => |a| {
                     const kind = program.roots[a.view].use.view;
                     try exits.append(as.allocator, try as.stateBound(a.view, slots[a.index]));
-                    try as.stateLoad(a.view, slots[a.dest], kind);
+                    try as.stateLoad(slots[a.view], slots[a.dest], kind);
                 },
                 .bound => |a| try exits.append(as.allocator, try as.stateBound(a.view, slots[a.index])),
                 .fits => |id| try exits.append(as.allocator, try as.stateFits(slots[id])),
                 .move => |m| try as.stateMove(slots[m.dest], slots[m.src]),
-                .write => |w| try as.stateStore(w.view, slots[w.index], slots[w.value], program.roots[w.view].use.view),
-                .guard => |b| try exits.append(as.allocator, try as.stateBranch(slots[b.value], b.on_true)),
+                .write => |w| try as.stateStore(slots[w.view], slots[w.index], slots[w.value], program.roots[w.view].use.view),
+                .guard => |b| try exits.append(as.allocator, try p.branchAt(as, &slots, i, b.value, b.on_true)),
                 .branch => |b| {
-                    jump = try as.stateBranch(slots[b.value], b.on_true);
+                    jump = try p.branchAt(as, &slots, i, b.value, b.on_true);
                     otherwise = b.target;
                 },
-                .finish => |b| try as.stateFinish(slots[b.value], b.on_true, head),
+                .finish => |b| {
+                    try as.stateTrip();
+                    const done = try p.branchAt(as, &slots, i, b.value, b.on_true);
+                    try as.stateContinue(done, head, outputs);
+                },
+                .done => {
+                    try outputs.publish(as);
+                    try as.stateDone();
+                },
             }
         }
         for (exits.items) |at| as.recursivePatch(at, as.position());
+        try outputs.publish(as);
         try as.stateExit();
         as.recursivePatch(skip, as.position());
     }
@@ -585,7 +822,10 @@ fn prepare(f: *rt.Frame, p: *const Program, state: *State, targets: *[max_roots]
             .binding => |pc| @import("execution.zig").invariantBinding(f, f.code.insts[pc]) orelse return false,
             .field => |field| blk: {
                 const obj = bases[field.object];
-                const slot = obj.props.valuePtr(field.name, root.write) orelse return false;
+                const slot = if (field.shape != shapes.dictionary and obj.shape == field.shape)
+                    &obj.props.storage.slots[field.index]
+                else
+                    obj.props.valuePtr(field.name, root.write) orelse return false;
                 if (root.write) targets[i] = slot;
                 break :blk slot.*;
             },
@@ -631,7 +871,7 @@ pub fn run(ptr: *anyopaque, p: *const Program) callconv(.c) bc.Status {
     const n = if (p.direct) |*direct| direct.invoke(f.registers, p.entry, &state) else blk: {
         var targets: [max_roots]?*V = @splat(null);
         if (!prepare(f, p, &state, &targets)) return .deopt;
-        const result = p.entry(&state, 0);
+        const result = p.entry(&state, null);
         if (result != -1 and result != 0) {
             for (targets[0..p.count], 0..) |dest, i| {
                 if (dest) |slot| slot.* = V.int(state.slots[i]);

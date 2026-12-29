@@ -1,20 +1,78 @@
-//! Reduce an integer view or UTF-16 string into a 32-bit accumulator.
-//! A carried result must have an explicit word conversion every iteration.
-//! Math.imul performs its own narrowing. Plain multiplication also needs
-//! a proof that its product and the following sum are exact in binary64.
+//! Reduce a dense array, integer view or string through a chain of word
+//! operations. Preserve a final full-width sum when the next iteration
+//! starts by narrowing it. Plain multiplication requires an exact product
+//! and exact subsequent additions in binary64.
+const std = @import("std");
 const bc = @import("bytecode.zig");
 const loop = @import("jit_loop.zig");
 const Math = @import("math_ops.zig").Operation;
 const invalid = 255;
 const Plan = @This();
+pub const max_steps = 8;
+pub const max_constants = 4;
 
 counter: u8,
 total: u8,
 kind: bc.Indexed,
-op: bc.Op,
 unsigned: bool,
-scale: u32 = 1,
-scale_after: bool = false,
+exact_item: bool = false,
+items: u8 = 0,
+len: u8 = 0,
+steps: [max_steps]Step = undefined,
+wide: ?Wide = null,
+
+const Wide = struct { state_unsigned: bool, input_unsigned: bool };
+
+// Steps execute in expression order. An immediate modifies the accumulator
+// itself. The other form combines it with one optionally converted element.
+pub const Step = struct {
+    op: bc.Op,
+    constant: ?u32 = null,
+    plain_product: bool = false,
+    filter: ?Transform = null,
+
+    fn narrows(s: Step) bool {
+        return s.op != .add and s.op != .sub and !s.plain_product;
+    }
+
+    // Identity operations still determine signedness and exactness.
+    // Only the machine instruction and its constant can be skipped.
+    pub fn immediate(s: Step) ?u32 {
+        if (s.constant) |bits| {
+            if (s.op == .mul) return if (bits == 1) null else bits;
+            if (s.op == .add or s.op == .sub) return if (bits == 0) null else bits;
+            const m = Transform{ .op = s.op, .bits = bits };
+            return if (m.identity()) null else bits;
+        }
+        if (s.filter) |m| return if (m.identity()) null else m.bits;
+        return null;
+    }
+};
+
+pub const Transform = struct {
+    op: bc.Op,
+    bits: u32,
+
+    // At this point the input is already in a 32-bit register.
+    fn identity(t: Transform) bool {
+        return switch (t.op) {
+            .shl, .shr, .ushr => t.bits & 31 == 0,
+            .bor, .bxor => t.bits == 0,
+            .band => t.bits == 0xffffffff,
+            else => unreachable,
+        };
+    }
+};
+
+fn operation(src: *const loop.Plan, node: loop.Node) ?Transform {
+    switch (node.op) {
+        .shl, .shr, .ushr, .bor, .bxor, .band => {},
+        else => return null,
+    }
+    if (node.left == invalid or node.right == invalid) return null;
+    const bits = integral(src.nodes[node.right], 4294967295) orelse return null;
+    return .{ .op = node.op, .bits = bits };
+}
 
 fn imul(n: loop.Node) bool {
     return n.op == .call and n.reg == @backingInt(Math.imul);
@@ -35,14 +93,14 @@ fn coefficient(src: *const loop.Plan, id: u8, limit: f64) ?u32 {
 
 pub fn analyze(src: *const loop.Plan) ?Plan {
     if (src.exit_test != invalid or !src.counted or src.num_regions != 1 or src.num_fields != 0 or
-        src.iterator_index != 0 or src.spilled or src.has_members or src.comparison == invalid or
+        src.spilled or src.has_members or src.comparison == invalid or
         src.output != null or src.countdown != bc.none) return null;
     const index = src.nodes[src.comparison].left;
     const step = src.nodes[index].next;
     const region = src.regions[0];
     if (region.write or region.dynamic or region.index != index or region.flags.counter != 0 or region.precheck != .none) return null;
     switch (region.kind) {
-        .uint8, .int8, .uint16, .int16, .uint32, .int32 => if (region.kinds != 0 and region.kinds != region.kind.mask()) return null,
+        .dense, .uint8, .int8, .uint16, .int16, .uint32, .int32 => if (region.kinds != 0 and region.kinds != region.kind.mask()) return null,
         .char_unit, .char_point => {},
         else => return null,
     }
@@ -53,71 +111,103 @@ pub fn analyze(src: *const loop.Plan) ?Plan {
     }
 
     var total: u8 = invalid;
-    var item: u8 = invalid;
+    var count: u8 = 0;
     for (src.nodes[0..src.len], 0..) |n, i| {
         if (n.projected) return null;
         if (n.op == .get) {
-            if (n.left != index or item != invalid) return null;
-            item = @intCast(i);
+            // Multiple reads may be shared only after proving these are
+            // plain dense slots. In particular, typed views can be shared.
+            if (n.left != index or n.reg != 0 or (count > 0 and region.kind != .dense)) return null;
+            count += 1;
         }
         if (n.next == invalid or i == index) continue;
         if (total != invalid or n.op != .read_local or n.slot == invalid) return null;
         total = @intCast(i);
     }
-    if (total == invalid or item == invalid) return null;
+    if (total == invalid or count == 0) return null;
     const update = src.nodes[total].next;
-    const end = src.nodes[update];
-    if (end.left == invalid or end.right == invalid) return null;
-    var p = Plan{
-        .counter = src.nodes[index].slot,
-        .total = src.nodes[total].slot,
-        .kind = region.kind,
-        .op = undefined,
-        .unsigned = end.op == .ushr,
-    };
-    var fold = update;
-    const narrow = switch (end.op) {
-        .ushr, .shr, .shl, .bor, .bxor => (integral(src.nodes[end.right], 0) orelse 1) == 0,
-        else => false,
-    };
-    if (narrow) fold = end.left;
-    var scale: u8 = invalid;
-    var factor: u8 = invalid;
-    const last = src.nodes[fold];
-    if (imul(last) and last.left != item and last.right != item) {
-        scale = fold;
-        p.scale_after = true;
-        const reverse = coefficient(src, last.left, 4294967295) != null;
-        factor = if (reverse) last.left else last.right;
-        p.scale = coefficient(src, factor, 4294967295) orelse return null;
-        fold = if (reverse) last.right else last.left;
+    var p = Plan{ .counter = src.nodes[index].slot, .total = src.nodes[total].slot, .kind = region.kind, .unsigned = src.nodes[update].op == .ushr };
+    var used = std.StaticBitSet(loop.max_nodes).empty;
+    used.set(src.comparison);
+    used.set(step);
+
+    // Follow the single use of the carried state backwards, rejecting
+    // branches or extra inputs. Every element load uses the same address.
+    var id = update;
+    while (id != total) {
+        if (p.len == p.steps.len or used.isSet(id)) return null;
+        used.set(id);
+        const n = src.nodes[id];
+        if (n.left == invalid or n.right == invalid) return null;
+        const dest = &p.steps[p.len];
+        p.len += 1;
+        if (operation(src, n)) |m| {
+            dest.* = .{ .op = m.op, .constant = m.bits };
+            id = n.left;
+            continue;
+        }
+        if (n.op == .add or n.op == .sub) {
+            const swapped = n.op == .add and coefficient(src, n.left, 4294967295) != null;
+            const immediate = if (swapped) n.left else n.right;
+            if (coefficient(src, immediate, 4294967295)) |bits| {
+                dest.* = .{ .op = n.op, .constant = bits };
+                used.set(immediate);
+                id = if (swapped) n.right else n.left;
+                continue;
+            }
+        }
+        const multiply = imul(n);
+        if (n.op == .mul or multiply) {
+            const limit: f64 = if (multiply) 4294967295 else 1048576;
+            const reverse = coefficient(src, n.left, limit) != null;
+            const factor = if (reverse) n.left else n.right;
+            if (coefficient(src, factor, limit)) |bits| {
+                dest.* = .{ .op = .mul, .constant = bits, .plain_product = !multiply };
+                used.set(factor);
+                id = if (reverse) n.right else n.left;
+                continue;
+            }
+            if (!multiply) return null;
+        } else switch (n.op) {
+            .add, .sub, .bxor, .band, .bor => {},
+            else => return null,
+        }
+        dest.* = .{ .op = if (multiply) .mul else n.op };
+        const left = src.nodes[n.left];
+        const reverse = left.op == .get or (operation(src, left) != null and src.nodes[left.left].op == .get);
+        if (reverse and n.op == .sub) return null;
+        const input = if (reverse) n.left else n.right;
+        used.set(input);
+        const term = src.nodes[input];
+        if (term.op != .get) {
+            dest.filter = operation(src, term) orelse return null;
+            if (src.nodes[term.left].op != .get) return null;
+            used.set(term.left);
+        } else if (region.kind == .dense and (n.op == .add or n.op == .sub)) p.exact_item = true;
+        p.items += 1;
+        id = if (reverse) n.right else n.left;
     }
-    const combine = src.nodes[fold];
-    if (combine.left == invalid or combine.right == invalid) return null;
-    p.op = switch (combine.op) {
-        .band, .bor, .bxor => combine.op,
-        .add, .sub => if (narrow or p.scale_after) combine.op else return null,
-        .call => if (imul(combine)) .mul else return null,
-        else => return null,
-    };
-    const reverse = combine.left == item;
-    if (reverse and p.op == .sub) return null;
-    if (!reverse and combine.right != item) return null;
-    const state = if (reverse) combine.right else combine.left;
-    if (state != total) {
-        if (p.scale_after) return null;
-        scale = state;
-        const mul = src.nodes[state];
-        if (!imul(mul) and mul.op != .mul) return null;
-        factor = if (mul.left == total) mul.right else if (mul.right == total) mul.left else return null;
-        // The input fits in 32 bits. Even for unsigned values the
-        // product plus one element stays below 2^53 at this bound.
-        p.scale = coefficient(src, factor, if (imul(mul)) 4294967295 else 1048576) orelse return null;
+    if (p.items == 0) return null;
+    const steps = p.steps[0..p.len];
+    std.mem.reverse(Step, steps);
+    var constants: u8 = 0;
+    for (steps, 0..) |s, i| {
+        if (s.immediate() != null) constants += 1;
+        // A product of one word by at most 2^20 is below 2^52.
+        // Even eight further word additions stay exact. A second
+        // multiplication requires another explicit word conversion.
+        if (s.plain_product and i != 0 and !steps[i - 1].narrows()) return null;
     }
-    // No unaccounted operation may throw, read another element or
-    // produce another live value when the scalar body is bypassed.
+    if (constants > max_constants) return null;
+    const last = steps[p.len - 1];
+    if (!last.narrows()) {
+        // A final sum can need more than 32 bits. Preserve it in full
+        // when the next iteration starts with a word conversion.
+        if (last.constant != null or p.len < 2 or !steps[0].narrows() or !steps[p.len - 2].narrows() or last.plain_product) return null;
+        p.wide = .{ .state_unsigned = steps[p.len - 2].op == .ushr, .input_unsigned = if (last.filter) |m| m.op == .ushr else p.kind == .uint32 };
+    }
     for (src.nodes[0..src.len], 0..) |n, i| {
-        if (i == src.comparison or i == step or i == update or i == item or i == fold or i == scale or i == factor) continue;
+        if (used.isSet(i)) continue;
         switch (n.op) {
             .read_local, .constant, .array, .index_key => {},
             .to_key => if (n.last != 0) return null,

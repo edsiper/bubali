@@ -18,6 +18,8 @@ const data_view = @import("jit_data_view.zig");
 const fusion = @import("jit_fusion.zig");
 const checked = @import("jit_state.zig");
 const span = @import("jit_span.zig");
+const rows = @import("jit_rows.zig");
+const StringMap = @import("jit_string_map.zig");
 const cumulative = @import("jit_cumulative.zig");
 const construction = @import("jit_construct.zig");
 
@@ -331,9 +333,27 @@ pub fn compile(a: Allocator, code: *const bc.Code, tier: bc.Tier, hooks: *const 
     if (tier == .optimized and hooks.limited_offset != null and hooks.entries_offset != null) {
         for (code.insts, 0..) |ins, i| {
             if (ins.op == .loop) {
-                if (hooks.span_loop != null and conditions.count() != 0) if (span.Program.analyze(code, @intCast(i), &conditions)) |program| {
+                if (hooks.span_loop != null and !hooks.tier_controls and hooks.engine != null) {
+                    if (StringMap.analyze(code, ins.a, @intCast(i))) |map| {
+                        const storage = try @import("jit_resume.zig").Storage.ensure(a, &inline_data);
+                        const plan = try storage.arena.allocator().create(StringMap);
+                        plan.* = map;
+                        try span_plans.put(temp, ins.a, .{ .tail = @intCast(i), .op = .{ .string_map = plan } });
+                        continue;
+                    }
+                    if (rows.Plan.analyze(code, ins.a, @intCast(i))) |row| {
+                        const storage = try @import("jit_resume.zig").Storage.ensure(a, &inline_data);
+                        const r = try storage.arena.allocator().create(rows.Program);
+                        r.* = .{ .plan = row };
+                        try span_plans.put(temp, ins.a, .{ .tail = @intCast(i), .op = .{ .rows = r } });
+                        continue;
+                    }
+                }
+                if (hooks.span_loop != null) if (span.Program.analyze(code, @intCast(i), &conditions)) |program| {
                     try span_plans.put(temp, ins.a, program);
-                    continue;
+                    // A mixed addition site can receive an all-numeric
+                    // reduction on the next call. Keep its register loop.
+                    if (program.op != .join or program.op.join.callback) continue;
                 };
                 if (hooks.capture_loop != null) if (captures.Plan.analyze(code, @intCast(i))) |plan| {
                     const ptr = try temp.create(captures.Plan);
@@ -449,6 +469,11 @@ pub fn compile(a: Allocator, code: *const bc.Code, tier: bc.Tier, hooks: *const 
         @import("jit_parameters.zig").analyze(code, joins)
     else
         null;
+    const Expression = @import("jit_expression.zig");
+    var expression_live: ?[]const u64 = null;
+    const use_expressions = tier == .optimized and enable_ssa and hooks.captures_offset != null and
+        !hooks.tier_controls and !hooks.engine.?.metered() and hooks.engine.?.options.parent_interrupt == null and
+        hooks.engine.?.realm.profiler.recording == null and Expression.eligible(code);
     var word_end: Index = 0;
     var skip_end: Index = 0;
     var skip_offset: u32 = 0;
@@ -517,6 +542,15 @@ pub fn compile(a: Allocator, code: *const bc.Code, tier: bc.Tier, hooks: *const 
         if (span_plans.get(pc)) |program| {
             spans[span_count] = program;
             const skip = try as.loopStub(&spans[span_count], hooks.span_loop.?, program.tail + 1);
+            if (program.op == .rows) {
+                const row = program.op.rows;
+                row.header = offsets[i];
+                try row.emit(&as);
+                // Retry the scalar header directly on a backedge. A
+                // miss (such as a late hole in a long array) must not
+                // rescan the rectangle on every remaining row.
+                offsets[i] = as.position();
+            }
             as.recursivePatch(skip, as.position());
             span_count += 1;
         }
@@ -572,6 +606,17 @@ pub fn compile(a: Allocator, code: *const bc.Code, tier: bc.Tier, hooks: *const 
             try as.guardedBuiltin(@import("jit_cold.zig").collect, pc);
             @memset(known, false);
             continue;
+        }
+        if (use_expressions and pc >= word_end and input == null and ins.feedback != .generic and
+            (ins.op == .read_local or ins.op == .read_up))
+        {
+            if (try Expression.emit(&as, code, pc, offsets, joins, locals, &expression_live)) |end| {
+                specialized += 1;
+                skip_end = end;
+                skip_offset = offsets[i];
+                @memset(known, false);
+                continue;
+            }
         }
         const previous: ?bc.Inst = if (tier == .optimized and i > 0 and !joins[i]) code.insts[i - 1] else null;
         if (enable_ssa and tier == .optimized and ins.op == .regexp) {
@@ -1195,6 +1240,12 @@ pub fn compile(a: Allocator, code: *const bc.Code, tier: bc.Tier, hooks: *const 
     errdefer a.free(writers);
     const memory = try publish(as.bytes.items);
     std.debug.assert(big_written == bigint_count);
+    for (spans[0..span_count]) |*s| if (s.op == .rows) {
+        // The local jumps are now resolved. Entries from other
+        // tiers should still start at the checked header.
+        offsets[code.insts[s.tail].a] = s.op.rows.header;
+        s.op.rows.link(memory.ptr);
+    };
     for (reductions[0..series_written]) |*p| p.link(memory.ptr);
     if (inline_data) |storage| for (storage.series.items) |p| p.link(memory.ptr);
     for (bigints[0..big_written]) |*p| p.link(memory.ptr);

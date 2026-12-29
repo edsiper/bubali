@@ -1,4 +1,4 @@
-//! Combine a counted chain of typed-array comparisons into one scan.
+//! Combine runs of dense strings, integer typed-array comparisons or copies.
 //! Matching integer layouts have unique byte representations. The native
 //! loop can compare a full word or vector and use the first differing byte
 //! to recover the precise exit, including any pre- or post-increments.
@@ -110,16 +110,34 @@ fn increment(code: *const bc.Code, pc: Index, tail: Index) ?Index {
     return h[0].b;
 }
 
+const Copy = @import("jit_copy_loop.zig").Copy;
+const Join = @import("jit_string_loop.zig");
 pub const Program = struct {
     tail: Index,
+    op: union(enum) {
+        copy: Copy,
+        compare: Compare,
+        join: Join,
+        rows: *@import("jit_rows.zig").Program,
+        string_map: *const @import("jit_string_map.zig"),
+    },
+    pub fn analyze(code: *const bc.Code, tail: Index, conditions: *const std.AutoHashMapUnmanaged(Index, *Condition)) ?Program {
+        const head = code.insts[tail].a;
+        if (head >= tail or tail + 1 >= code.insts.len) return null;
+        if (conditions.count() != 0) if (Compare.analyze(code, tail, conditions)) |c| return .{ .tail = tail, .op = .{ .compare = c } };
+        if (Join.analyze(code, head, tail)) |j| return .{ .tail = tail, .op = .{ .join = j } };
+        const copy = Copy.analyze(code, head, tail) orelse return null;
+        return .{ .tail = tail, .op = .{ .copy = copy } };
+    }
+};
+const Compare = struct {
     pair: Pair,
     bound: Bound,
     leading: bool,
     group: u8,
 
-    pub fn analyze(code: *const bc.Code, tail: Index, conditions: *const std.AutoHashMapUnmanaged(Index, *Condition)) ?Program {
+    pub fn analyze(code: *const bc.Code, tail: Index, conditions: *const std.AutoHashMapUnmanaged(Index, *Condition)) ?Compare {
         const head = code.insts[tail].a;
-        if (head >= tail or tail + 1 >= code.insts.len) return null;
         var pc = head;
         const leading = Bound.read(code, head, tail);
         if (leading != null) pc += 4;
@@ -151,7 +169,7 @@ pub const Program = struct {
             break :blk last;
         };
         if (pc != tail or !pair.isCursor(bound.cursor) or pair.isCursor(bound.limit)) return null;
-        return .{ .tail = tail, .pair = pair, .bound = bound, .leading = leading != null, .group = group };
+        return .{ .pair = pair, .bound = bound, .leading = leading != null, .group = group };
     }
 };
 
@@ -193,9 +211,16 @@ fn mismatch(a: []const u8, b: []const u8) usize {
     return i;
 }
 
-pub fn run(ptr: *anyopaque, p: *const Program) callconv(.c) bc.Status {
+pub fn run(ptr: *anyopaque, program: *const Program) callconv(.c) bc.Status {
     const f: *rt.Frame = @ptrCast(@alignCast(ptr));
     if (f.fuel_limited or f.vm.options.profile or f.vm.needsSafepoint()) return .deopt;
+    const p = switch (program.op) {
+        .rows => |r| return r.run(f),
+        .copy => |copy| return copy.run(f),
+        .join => |join| return join.run(f),
+        .string_map => |map| return map.run(f),
+        .compare => |*c| c,
+    };
     const regs = f.registers;
     const left = p.pair.left;
     const right = p.pair.right;

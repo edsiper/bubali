@@ -3330,6 +3330,38 @@ pub const Assembler = struct {
         }
     }
 
+    fn exactRegisters(self: *Assembler, save: u16, store_regs: bool) !void {
+        if (store_regs) {
+            try self.emit(&.{ 0x56, 0x57, 0x41, 0x51, 0x41, 0x52 }); // rsi,rdi,r9,r10
+            try self.ssaStack(80, true);
+        }
+        var mask = save;
+        while (mask != 0) : (mask &= mask - 1) {
+            const slot = @ctz(mask);
+            try self.stackSlot(if (store_regs) 0x11 else 0x10, slot, slot);
+        }
+        if (!store_regs) {
+            try self.ssaStack(80, false);
+            try self.emit(&.{ 0x41, 0x5a, 0x41, 0x59, 0x5f, 0x5e });
+        }
+    }
+
+    pub fn exactSum(self: *Assembler, e: @import("jit_exact.zig").Plan, stats: u32) !void {
+        try self.emit(&.{ 0x48, 0x8d, 0x46, 32, 0x48, 0x39, 0xf8 }); // start+32 > end
+        const small = try self.branch(&.{ 0x0f, 0x87 });
+        try self.exactRegisters(e.save, true);
+        // rdi=end, rsi=start, rdx/rcx=the two bases, xmm0=initial
+        try self.emit(&.{ 0x4c, 0x89, 0xca, 0x4c, 0x89, if (e.dot) 0xd1 else 0xc9 });
+        try self.moveFloat(0, e.sum);
+        try self.immRax(e.address());
+        try self.emit(&.{ 0xff, 0xd0 });
+        try self.exactRegisters(e.save, false);
+        try self.emit(&.{ 0x66, if (e.sum < 8) 0x48 else 0x4c, 0x0f, 0x6e, 0xc2 | ((e.sum & 7) << 3) }); // movq sum,rdx
+        try self.emit(&.{ 0x48, 0x89, 0xf2, 0x48, 0x89, 0xc6 }); // rdx=start, rsi=next
+        try self.vectorProgress(e.counter, false, stats, 0);
+        self.patch(small, self.position());
+    }
+
     pub fn pairBegin(self: *Assembler, skip: *std.ArrayList(u32)) !void {
         try self.emit(&.{ 0x48, 0x8d, 0x46, 1, 0x48, 0x39, 0xf8 }); // index+1 < end
         try skip.append(self.allocator, try self.branch(&.{ 0x0f, 0x83 }));
@@ -3393,7 +3425,10 @@ pub const Assembler = struct {
         }
         try self.orderedPair(dst, scalar_path);
     }
-    pub fn pairSet(self: *Assembler, base: u8, kind: bc.Indexed, src: u8, checked: bool, scalar_path: *std.ArrayList(u32)) !void {
+    pub fn checkBroadcast(self: *Assembler, slot: u8, path: *std.ArrayList(u32)) !void {
+        try self.orderedPair(slot, path);
+    }
+    pub fn pairSet(self: *Assembler, base: u8, kind: bc.Indexed, src: u8, checked: bool, ordered: bool, scalar_path: *std.ArrayList(u32)) !void {
         const sib = try self.regionAddress(kind, base);
         if (kind == .int32 or kind == .uint32) {
             try self.sse(0x66, 0xe6, 15, src); // cvttpd2dq
@@ -3413,7 +3448,7 @@ pub const Assembler = struct {
             try self.emit(&.{ 0x49, 0x39, 0x4c, sib, 8 });
             try scalar_path.append(self.allocator, try self.branch(&.{ 0x0f, 0x84 }));
         }
-        try self.orderedPair(src, scalar_path);
+        if (!ordered) try self.orderedPair(src, scalar_path);
         if (kind == .float32) {
             try self.sse(0x66, 0x5a, 15, src);
             return self.pairMemory(0x66, 0xd6, 15, sib);
@@ -3452,6 +3487,32 @@ pub const Assembler = struct {
         try self.imm(u32, factor);
     }
 
+    fn applyWord(self: *Assembler, reg: u8, m: @import("jit_word_reduction.zig").Transform) !void {
+        switch (m.op) {
+            .add, .sub => {
+                const code: u8 = if (m.op == .add) 0xc0 else 0xe8;
+                const value: i32 = @bitCast(m.bits);
+                if (std.math.cast(i8, value)) |small| {
+                    try self.emit(&.{ 0x83, code | reg, @bitCast(small) });
+                } else {
+                    try self.emit(&.{ 0x81, code | reg });
+                    try self.imm(u32, m.bits);
+                }
+            },
+            .bor, .bxor, .band => {
+                const code: u8 = if (m.op == .bor) 0xc8 else if (m.op == .band) 0xe0 else 0xf0;
+                try self.emit(&.{ 0x81, code | reg });
+                try self.imm(u32, m.bits);
+            },
+            .shl, .shr, .ushr => {
+                const distance: u8 = @intCast(m.bits & 31);
+                const code: u8 = if (m.op == .shl) 0xe0 else if (m.op == .shr) 0xf8 else 0xe8;
+                try self.emit(&.{ 0xc1, code | reg, distance });
+            },
+            else => unreachable,
+        }
+    }
+
     pub fn reduceWords(self: *Assembler, p: @import("jit_word_reduction.zig"), kind: bc.Indexed, stats: u32) !void {
         // RSI/RDI are validated induction bounds. Leave the scalar
         // counter and the sign of an initial zero alone on an empty loop.
@@ -3465,29 +3526,69 @@ pub const Assembler = struct {
         const unordered = try self.branch(&.{ 0x0f, 0x8a });
         try self.emit(&.{ 0x48, 0x89, 0xf2 }); // rdx = first index
         const head = self.position();
+        var retry: ?u32 = null;
         // ECX receives a sign- or zero-extended element from R9.
         switch (kind) {
+            .dense => if (p.exact_item) {
+                // Only one region is live. Use R10 for a bit-exact round
+                // trip through i32. Negative zero can take the scalar loop.
+                try self.emit(&.{ 0xf2, 0x41, 0x0f, 0x2c, 0x0c, 0xf1 }); // cvttsd2si ecx,[r9+rsi*8]
+                try self.sse(0x66, 0xef, 15, 15);
+                try self.emit(&.{ 0xf2, 0x44, 0x0f, 0x2a, 0xf9 }); // cvtsi2sd xmm15,ecx
+                try self.emit(&.{ 0x66, 0x4d, 0x0f, 0x7e, 0xfa }); // movq r10,xmm15
+                try self.emit(&.{ 0x4d, 0x3b, 0x14, 0xf1 }); // cmp r10,[r9+rsi*8]
+                retry = try self.branch(&.{ 0x0f, 0x85 });
+            } else {
+                // CVTTSD2SI returns INT64_MIN on failure (including holes
+                // and tags). Subtracting one overflows only for that value.
+                try self.emit(&.{ 0xf2, 0x49, 0x0f, 0x2c, 0x0c, 0xf1 }); // cvttsd2si rcx,[r9+rsi*8]
+                try self.emit(&.{ 0x48, 0x83, 0xf9, 1 }); // cmp rcx,1
+                retry = try self.branch(&.{ 0x0f, 0x80 });
+            },
             .int8, .uint8, .ascii => try self.emit(&.{ 0x41, 0x0f, if (kind == .int8) 0xbe else 0xb6, 0x0c, 0x31 }),
             .int16, .uint16 => try self.emit(&.{ 0x41, 0x0f, if (kind == .int16) 0xbf else 0xb7, 0x0c, 0x71 }),
             .int32, .uint32 => try self.emit(&.{ 0x41, 0x8b, 0x0c, 0xb1 }),
             else => unreachable,
         }
-        if (!p.scale_after) try self.scaleWord(p.scale);
-        switch (p.op) {
-            .add => try self.emit(&.{ 0x01, 0xc8 }),
-            .sub => try self.emit(&.{ 0x29, 0xc8 }),
-            .band => try self.emit(&.{ 0x21, 0xc8 }),
-            .bor => try self.emit(&.{ 0x09, 0xc8 }),
-            .bxor => try self.emit(&.{ 0x31, 0xc8 }),
-            .mul => try self.emit(&.{ 0x0f, 0xaf, 0xc1 }),
-            else => unreachable,
+        if (p.items > 1) try self.emit(&.{ 0x41, 0x89, 0xca }); // mov r10d,ecx
+        var reload = false;
+        for (p.steps[0..p.len], 0..) |s, i| {
+            if (s.constant) |bits| {
+                if (s.op == .mul) try self.scaleWord(bits) else if (s.immediate() != null) try self.applyWord(0, .{ .op = s.op, .bits = bits });
+                continue;
+            }
+            if (reload) try self.emit(&.{ 0x44, 0x89, 0xd1 }); // mov ecx,r10d
+            reload = s.immediate() != null;
+            if (reload) try self.applyWord(1, s.filter.?);
+            if (i + 1 == p.len and p.wide != null) {
+                const w = p.wide.?;
+                if (w.state_unsigned) try self.emit(&.{ 0x89, 0xc0 }) else try self.emit(&.{ 0x48, 0x63, 0xc0 });
+                if (w.input_unsigned) try self.emit(&.{ 0x89, 0xc9 }) else try self.emit(&.{ 0x48, 0x63, 0xc9 });
+                try self.emit(&.{0x48});
+            }
+            switch (s.op) {
+                .add => try self.emit(&.{ 0x01, 0xc8 }),
+                .sub => try self.emit(&.{ 0x29, 0xc8 }),
+                .band => try self.emit(&.{ 0x21, 0xc8 }),
+                .bor => try self.emit(&.{ 0x09, 0xc8 }),
+                .bxor => try self.emit(&.{ 0x31, 0xc8 }),
+                .mul => try self.emit(&.{ 0x0f, 0xaf, 0xc1 }),
+                else => unreachable,
+            }
         }
-        if (p.scale_after) try self.scaleWord(p.scale);
         try self.emit(&.{ 0x48, 0xff, 0xc6, 0x48, 0x39, 0xfe });
         self.patch(try self.branch(&.{ 0x0f, 0x82 }), head);
-        if (!p.unsigned) try self.emit(&.{ 0x48, 0x63, 0xc0 });
+        if (!p.unsigned and p.wide == null) try self.emit(&.{ 0x48, 0x63, 0xc0 });
         try self.emit(&.{ 0xf2, if (p.total >= 8) 0x4c else 0x48, 0x0f, 0x2a, 0xc0 | ((p.total & 7) << 3) });
         try self.vectorProgress(p.counter, false, stats, 0);
+        if (retry) |at| {
+            const done = try self.decisionJump();
+            self.resolveCall(at);
+            // The read-only scan has left the source and both scalar
+            // loop registers untouched. Retry from the original index.
+            try self.emit(&.{ 0x48, 0x89, 0xd6 }); // mov rsi,rdx
+            self.resolveCall(done);
+        }
         self.resolveCall(empty);
         self.resolveCall(fraction);
         self.resolveCall(unordered);
@@ -5310,13 +5411,93 @@ pub const Assembler = struct {
         return self.branch(&.{0xe9});
     }
     // The state-loop leaf uses rdi for the private state and esi for the
-    // number of committed iterations. Only caller-saved scratch registers
-    // are needed for the checked integer operations and indexed accesses.
+    // number of committed iterations. Entry checks use caller-saved
+    // scratch registers so every rejection can return immediately.
     const state_ir = @import("jit_state.zig");
 
-    // r8 through r11 are available across the whole generated leaf.
-    pub const state_registers = 4;
+    // Local-only state loops receive the JS register base in rsi. No
+    // frame or array writes occur until the entry checks have passed.
+    pub fn stateReject(self: *Assembler) !void {
+        try self.emit(&.{ 0xb8, 0xff, 0xff, 0xff, 0xff, 0xc3 }); // return ~0
+    }
+    pub fn stateConstant(self: *Assembler, slot: u8, n: i32) !void {
+        try self.emit(&.{ 0x48, 0xc7 });
+        try self.memSlot(0, 7, state_ir.offset(slot));
+        try self.imm(i32, n);
+    }
+    pub fn stateInitialized(self: *Assembler, reg: Index, reject: u32) !void {
+        try self.emit(&.{ 0x48, 0xb8 });
+        try self.imm(u64, V.empty.bits);
+        try self.emit(&.{ 0x48, 0x39 });
+        try self.memSlot(0, 6, reg * 8);
+        self.patch(try self.branch(&.{ 0x0f, 0x84 }), reject);
+    }
+    pub fn stateInput(self: *Assembler, slot: u8, reg: Index, reject: u32) !void {
+        // Compare all 64 original bits after a signed i32 round trip.
+        // This rejects tags, NaN, fractions, overflow and negative zero.
+        try self.emit(&.{ 0xf3, 0x0f, 0x7e });
+        try self.memSlot(0, 6, reg * 8);
+        try self.emit(&.{ 0xf2, 0x0f, 0x2c, 0xc0 }); // cvttsd2si eax,xmm0
+        try self.emit(&.{ 0x66, 0x0f, 0xef, 0xc9, 0xf2, 0x0f, 0x2a, 0xc8 }); // pxor xmm1,xmm1 and cvtsi2sd xmm1,eax
+        try self.emit(&.{ 0x66, 0x48, 0x0f, 0x7e, 0xca }); // movq rdx,xmm1
+        try self.emit(&.{ 0x48, 0x39 });
+        try self.memSlot(2, 6, reg * 8);
+        self.patch(try self.branch(&.{ 0x0f, 0x85 }), reject);
+        try self.emit(&.{ 0x48, 0x98 }); // cdqe
+        try self.stateSave(slot);
+    }
+    pub fn stateView(self: *Assembler, slot: u8, reg: Index, kind: bc.Indexed, reject: u32) !void {
+        const View = memory_layout.View;
+        const Buffer = memory_layout.Buffer;
+        try self.emit(&.{ 0x66, 0x81 });
+        try self.memSlot(7, 6, reg * 8 + 6);
+        try self.imm(u16, @backingInt(@import("value.zig").Tag.object));
+        self.patch(try self.branch(&.{ 0x0f, 0x85 }), reject);
+        try self.emit(&.{ 0x48, 0x8b });
+        try self.memSlot(0, 6, reg * 8);
+        // A separately called leaf cannot borrow the caller's tag mask.
+        try self.emit(&.{ 0x48, 0xc1, 0xe0, 16, 0x48, 0xc1, 0xe8, 16 });
+        try self.emit(&.{ 0x0f, 0xb6 });
+        try self.memSlot(2, 0, @offsetOf(Object, "flags"));
+        try self.emit(&.{ 0xc0, 0xea, Object.kind_shift, 0x80, 0xfa, @backingInt(kind) });
+        self.patch(try self.branch(&.{ 0x0f, 0x85 }), reject);
+        try self.emit(&.{ 0x48, 0x8b });
+        try self.memSlot(0, 0, Object.payloadOffset(.view));
+        try self.emit(&.{ 0x48, 0x8b });
+        try self.memSlot(2, 0, @offsetOf(View, "direct_buffer"));
+        inline for (.{ "detached", "immutable" }) |field| {
+            try self.emit(&.{0x80});
+            try self.memSlot(7, 2, @offsetOf(Buffer, field));
+            try self.emit(&.{0});
+            self.patch(try self.branch(&.{ 0x0f, 0x85 }), reject);
+        }
+        try self.emit(&.{ 0x48, 0x8b });
+        try self.memSlot(2, 2, @offsetOf(Buffer, "bytes") + sliceOffset([]u8, "ptr"));
+        try self.emit(&.{ 0x48, 0x03 });
+        try self.memSlot(2, 0, @offsetOf(View, "offset"));
+        try self.emit(&.{ 0x48, 0x89 });
+        try self.memSlot(2, 7, state_ir.offset(slot));
+        try self.emit(&.{ 0x48, 0x8b });
+        try self.memSlot(2, 0, @offsetOf(View, "direct_len"));
+        try self.emit(&.{ 0x48, 0x89 });
+        try self.memSlot(2, 7, state_ir.lengthOffset(slot));
+    }
+    pub fn stateReady(self: *Assembler) !void {
+        try self.emit(&.{ 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57 }); // push r12 through r15
+        try self.emit(&.{ 0x31, 0xf6 }); // esi now counts completed iterations
+    }
+
+    // r8 through r15 share the same encodings. The high four must be
+    // restored on every return, including partial commits and budget exits.
+    pub const state_registers = 8;
+    fn stateRestore(self: *Assembler) !void {
+        try self.emit(&.{ 0x41, 0x5f, 0x41, 0x5e, 0x41, 0x5d, 0x41, 0x5c }); // pop r15 through r12
+    }
     fn stateRead(self: *Assembler, reg: u8, slot: u8) !void {
+        if (slot == state_ir.accumulator) {
+            std.debug.assert(reg == 0);
+            return;
+        }
         if (slot >= state_ir.register_base) {
             const high = slot - state_ir.register_base;
             return self.emit(&.{ 0x4c, 0x89, 0xc0 | high << 3 | reg });
@@ -5325,56 +5506,104 @@ pub const Assembler = struct {
         try self.memSlot(reg, 7, state_ir.offset(slot));
     }
     fn stateSave(self: *Assembler, slot: u8) !void {
+        if (slot == state_ir.accumulator) return;
         if (slot >= state_ir.register_base)
             return self.emit(&.{ 0x49, 0x89, 0xc0 | (slot - state_ir.register_base) });
         try self.emit(&.{ 0x48, 0x89 });
         try self.memSlot(0, 7, state_ir.offset(slot));
     }
     pub fn stateMove(self: *Assembler, dst: u8, src: u8) !void {
+        if (src == state_ir.accumulator) return self.stateSave(dst);
+        if (dst == state_ir.accumulator) return self.stateRead(0, src);
+        const base = state_ir.register_base;
+        if (src >= base) {
+            if (dst >= base) {
+                if (dst != src) try self.emit(&.{ 0x4d, 0x89, 0xc0 | (src - base) << 3 | (dst - base) });
+                return;
+            }
+            try self.emit(&.{ 0x4c, 0x89 });
+            return self.memSlot(src - base, 7, state_ir.offset(dst));
+        }
+        if (dst >= base) {
+            try self.emit(&.{ 0x4c, 0x8b });
+            return self.memSlot(dst - base, 7, state_ir.offset(src));
+        }
         try self.stateRead(0, src);
         try self.stateSave(dst);
     }
-    fn stateOperand(self: *Assembler, opcode: u8, wide: bool, slot: u8) !void {
+    fn stateOperand(self: *Assembler, opcode: u8, wide: bool, slot: u8, immediate: ?i32) !void {
+        if (immediate) |n| {
+            if (wide) try self.emit(&.{0x48});
+            // Group 1 puts the same three operation bits in ModR/M for a
+            // signed byte or in the accumulator opcode for a full word.
+            if (opcode == 0x3b and n == 0) {
+                try self.emit(&.{ 0x85, 0xc0 }); // test rax,rax
+            } else if (std.math.cast(i8, n)) |byte| {
+                try self.emit(&.{ 0x83, 0xc0 | (opcode & 0x38), @bitCast(byte) });
+            } else {
+                try self.emit(&.{opcode + 2});
+                try self.imm(u32, @bitCast(n));
+            }
+            return;
+        }
         if (slot >= state_ir.register_base)
             return self.emit(&.{ if (wide) @as(u8, 0x49) else 0x41, opcode, 0xc0 | (slot - state_ir.register_base) });
         if (wide) try self.emit(&.{0x48});
         try self.emit(&.{opcode});
         try self.memSlot(0, 7, state_ir.offset(slot));
     }
-    pub fn stateBinary(self: *Assembler, op: Op, dest: u8, x: u8, y: u8) !void {
+    fn stateCondition(op: Op) u8 {
+        return switch (op) {
+            .lt => 0x8c,
+            .le => 0x8e,
+            .gt => 0x8f,
+            .ge => 0x8d,
+            .eq, .strict_eq => 0x84,
+            .ne, .strict_ne => 0x85,
+            else => unreachable,
+        };
+    }
+    pub fn stateCompare(self: *Assembler, op: Op, x: u8, y: u8, immediate: ?i32, on_true: bool) !u32 {
+        try self.stateRead(0, x);
+        try self.stateOperand(0x3b, true, y, immediate);
+        const cc = stateCondition(op);
+        return self.branch(&.{ 0x0f, if (on_true) cc else cc ^ 1 });
+    }
+    pub fn stateBinary(self: *Assembler, op: Op, dest: u8, x: u8, y: u8, immediate: ?i32) !void {
         try self.stateRead(0, x);
         switch (op) {
             .shl, .shr, .ushr => {
-                try self.stateRead(1, y);
-                try self.emit(&.{ 0xd3, switch (op) {
+                const mode: u8 = switch (op) {
                     .shl => 0xe0,
                     .shr => 0xf8,
                     else => 0xe8,
-                } });
+                };
+                if (immediate) |n| {
+                    const amount: u5 = @truncate(@as(u32, @bitCast(n)));
+                    if (amount != 0) try self.emit(&.{ 0xc1, mode, amount }) else if (op == .ushr)
+                        try self.emit(&.{ 0x89, 0xc0 }); // mov eax,eax
+                } else {
+                    try self.stateRead(1, y);
+                    try self.emit(&.{ 0xd3, mode });
+                }
                 if (op != .ushr) try self.emit(&.{ 0x48, 0x98 }); // cdqe
             },
             .band, .bor, .bxor => {
-                try self.stateOperand(switch (op) {
+                // For a wide input, OR or XOR with zero needs just the
+                // sign extension of the low word.
+                if (op == .band or immediate != 0) try self.stateOperand(switch (op) {
                     .band => 0x23,
                     .bor => 0x0b,
                     else => 0x33,
-                }, false, y);
-                try self.emit(&.{ 0x48, 0x98 });
+                }, false, y, immediate);
+                if (op != .band or (immediate orelse -1) < 0) try self.emit(&.{ 0x48, 0x98 });
             },
             .add, .sub => {
-                try self.stateOperand(if (op == .add) 0x03 else 0x2b, true, y);
+                try self.stateOperand(if (op == .add) 0x03 else 0x2b, true, y, immediate);
             },
             else => {
-                try self.stateOperand(0x3b, true, y);
-                const cond: u8 = switch (op) {
-                    .lt => 0x9c,
-                    .le => 0x9e,
-                    .gt => 0x9f,
-                    .ge => 0x9d,
-                    .eq, .strict_eq => 0x94,
-                    .ne, .strict_ne => 0x95,
-                    else => unreachable,
-                };
+                try self.stateOperand(0x3b, true, y, immediate);
+                const cond = stateCondition(op) + 0x10;
                 try self.emit(&.{ 0x0f, cond, 0xc0, 0x0f, 0xb6, 0xc0 }); // setcc al; movzx eax,al
             },
         }
@@ -5425,18 +5654,87 @@ pub const Assembler = struct {
         try self.emit(&.{0});
         return self.branch(&.{ 0x0f, if (on_true) @as(u8, 0x85) else 0x84 });
     }
-    pub fn stateFinish(self: *Assembler, id: u8, on_true: bool, head: u32) !void {
+    pub fn stateDone(self: *Assembler) !void {
+        try self.stateRestore();
+        try self.emit(&.{ 0x8d, 0x46, 1, 0xc3 }); // lea eax,[rsi+1], then ret
+    }
+    pub fn stateTrip(self: *Assembler) !void {
         try self.emit(&.{ 0xff, 0xc6 }); // inc esi
-        const done = try self.stateBranch(id, on_true);
+    }
+    pub fn stateContinue(self: *Assembler, done: u32, head: u32, outputs: anytype) !void {
         try self.emit(&.{ 0x81, 0xfe });
         try self.imm(u32, state_ir.budget);
         self.patch(try self.branch(&.{ 0x0f, 0x82 }), head);
+        try outputs.publish(self);
         try self.stateExit();
         self.patch(done, self.position());
+        try outputs.publish(self);
+        try self.stateRestore();
         try self.emit(&.{ 0x89, 0xf0, 0xc3 }); // mov eax,esi; ret
     }
     pub fn stateExit(self: *Assembler) !void {
+        try self.stateRestore();
         try self.emit(&.{ 0x89, 0xf0, 0xf7, 0xd0, 0xc3 }); // mov eax,esi; not eax; ret
+    }
+
+    const Rows = @import("jit_rows.zig");
+    const RowState = Rows.State;
+    // rdi holds the state. Keep column indices in rax, rcx, rdx, rsi
+    // and the four sums in xmm0..3. xmm4 is scratch for reversed ops.
+    const rowIndex = [_]u8{ 0, 1, 2, 6 };
+    // r8..r12 and r14. Use the low three bits in the SIB byte.
+    const rowBase = [Rows.max_arrays]u8{ 0, 1, 2, 3, 4, 6 };
+    pub fn rowsStart(self: *Assembler, n: u8, comptime lanes: usize) !void {
+        std.debug.assert(lanes <= 4);
+        try self.emit(&.{ 0x41, 0x54, 0x41, 0x56 }); // push r12, r14
+        for (0..n) |i| {
+            try self.emit(&.{ 0x4c, 0x8b });
+            try self.memSlot(rowBase[i], 7, @offsetOf(RowState, "ptrs") + @as(u32, @intCast(i * 8)));
+        }
+        try self.emit(&.{ 0x31, 0xc0, 0x48, 0x8b });
+        try self.memSlot(1, 7, @offsetOf(RowState, "stride"));
+        try self.emit(&.{ 0x48, 0x8d, 0x14, 0x09, 0x48, 0x8d, 0x34, 0x0a });
+        for (0..lanes) |i| {
+            try self.emit(&.{ 0xf2, 0x0f, 0x10 });
+            try self.memSlot(@intCast(i), 7, @offsetOf(RowState, "sums") + @as(u32, @intCast(i * 8)));
+        }
+    }
+    fn rowOp(self: *Assembler, reg: u8, idx: u8, src: u8, op: u8) !void {
+        if (src < rowBase.len) {
+            try self.emit(&.{ 0xf2, 0x41, 0x0f, op, 0x04 | (reg << 3), 0xc0 | (idx << 3) | rowBase[src] });
+        } else {
+            try self.emit(&.{ 0xf2, 0x0f, op });
+            try self.memSlot(reg, 7, @offsetOf(RowState, "factors") + @as(u32, @intCast(src - rowBase.len)) * 8);
+        }
+    }
+    pub fn rowStage(self: *Assembler, lane: u8, op: Op, rhs: u8, reverse: bool) !void {
+        const opcode: u8 = switch (op) {
+            .add => 0x58,
+            .sub => 0x5c,
+            .mul => 0x59,
+            .div => 0x5e,
+            else => unreachable,
+        };
+        if (reverse and (op == .sub or op == .div)) {
+            try self.rowOp(4, rowIndex[lane], rhs, 0x10);
+            try self.sse(0xf2, opcode, 4, lane);
+            try self.moveFloat(lane, 4);
+        } else try self.rowOp(lane, rowIndex[lane], rhs, opcode);
+    }
+    pub fn rowWrite(self: *Assembler, lane: u8, dest: u8) !void {
+        const idx = rowIndex[lane];
+        try self.rowOp(lane, idx, dest, 0x11);
+        try self.emit(&.{ 0x48, 0xff, 0xc0 | idx });
+    }
+    pub fn rowsRepeat(self: *Assembler, head: u32) !void {
+        try self.emit(&.{ 0x48, 0x3b });
+        try self.memSlot(0, 7, @offsetOf(RowState, "width"));
+        self.patch(try self.branch(&.{ 0x0f, 0x82 }), head);
+    }
+    pub fn rowsReturn(self: *Assembler, comptime lanes: usize) !void {
+        try self.emit(&.{ 0xf2, 0x0f, 0x11 });
+        try self.memSlot(lanes - 1, 7, @offsetOf(RowState, "sums") + 8 * (lanes - 1));
+        try self.emit(&.{ 0x41, 0x5e, 0x41, 0x5c, 0xc3 });
     }
 
     pub fn leafStart(self: *Assembler) !void {
