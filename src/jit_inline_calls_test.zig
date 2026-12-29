@@ -648,6 +648,43 @@ test "SSA outer tail call accounts for the builtin and resumes a strict target o
     try std.testing.expectEqual(0, vm.call_depth);
 }
 
+test "native call guards check the allocation kind before reading closure fields" {
+    if (!bc.supported) return error.SkipZigTest;
+    const Object = @import("heap.zig").Object;
+    const V = bc.Value;
+    var vm = try rt.Engine.init(std.testing.allocator, .{});
+    defer vm.deinit();
+    const pair = try vm.eval(
+        \\function leaf(n) { return n * 3 }
+        \\function invoke(fn, n) { return fn(n) + 1 }
+        \\const row = {a: 0, b: 0, c: 0, d: 0};
+        \\[leaf, row, invoke]
+    , "callee-kind.js");
+    try vm.retain(pair);
+    defer vm.release(pair);
+    const items = Object.from(pair).itemSlice();
+    // Enter from the host so a caller's loop cannot inline invoke first.
+    for (0..100) |i| _ = try vm.call(items[2], V.undef, &.{ items[0], V.int(i) });
+    const fun = Object.from(items[0]);
+    const row = Object.from(items[1]);
+    try std.testing.expectEqual(.function, fun.header.storage);
+    try std.testing.expect(Object.from(items[2]).functionCode().?.optimized != null);
+    const code = fun.functionCode().?;
+    try std.testing.expectEqual(@intFromPtr(fun) + Object.codeOffset(), @intFromPtr(&fun.data.function.code));
+    try std.testing.expectEqual(@intFromPtr(fun) + Object.capturesOffset(), @intFromPtr(&fun.data.function.context.captures));
+    try std.testing.expectEqual(@intFromPtr(fun) + Object.contextOffset(), @intFromPtr(&fun.data.function.context));
+    // The same payload bytes can be ordinary numeric properties.
+    for (&row.data.ordinary) |*v| v.* = .{ .bits = @intFromPtr(code) };
+    try std.testing.expectEqual(null, row.functionCode());
+    try vm.collect();
+    const value = try vm.eval(
+        \\let result;
+        \\try { result = invoke(row, 7) } catch (err) { result = err.name }
+        \\[result, invoke(leaf, 7)].join()
+    , "changed-callee.js");
+    try std.testing.expectEqualStrings("TypeError,22", value.bytes());
+}
+
 test "SSA cross-script calls retain their callee through collection and release it on feedback reset" {
     if (!bc.supported) return error.SkipZigTest;
     const Object = @import("heap.zig").Object;
@@ -1413,12 +1450,13 @@ test "SSA terminal transfer consumes each evaluated argument once and resumes be
         \\function final(x,s) {
         \\    "use strict";
         \\    if(x<0)throw s.n;
-        \\    return [x,s.n,arguments.length,this===undefined].join(":");
+        \\    return [x,s.n,arguments.length,this===undefined,
+        \\            arguments[2]===undefined,arguments[3],arguments[4]].join(":");
         \\}
         \\function relay(fn,x,s) {
         \\    "use strict";
         \\    s.n=Math.max(0,s.n+1);
-        \\    return fn(x+2,s);
+        \\    return fn(x+2,s,undefined,17,x);
         \\}
         \\function top(fn,x,s){return relay(fn,x,s)}
         \\const s={n:0},log=[];
@@ -1431,7 +1469,7 @@ test "SSA terminal transfer consumes each evaluated argument once and resumes be
         \\log.push(top((a,o)=>o.n+a,8,s),s.n);
         \\log.join()
     , "terminal-transfer-consumes.js");
-    try std.testing.expectEqualStrings("8:551:2:true,true,11,552,100,552,caught,553,TypeError,565,555", result.bytes());
+    try std.testing.expectEqualStrings("8:551:5:true:true:17:6,true,11,552,100,552,caught,553,TypeError,565,555", result.bytes());
     try std.testing.expect(vm.stats.ssa_hits > 470);
     try std.testing.expect(vm.stats.tail_calls > 510);
     try std.testing.expect(vm.stats.inline_bailouts > 0);
@@ -1565,6 +1603,43 @@ test "SSA disjoint inherited paths resume a borrowed method at the read after it
     try std.testing.expect(vm.stats.known_calls < 50);
     try std.testing.expect(vm.stats.inline_bailouts > 0);
     try std.testing.expect(vm.stats.reconstructed_frames >= 4);
+}
+
+test "conditional constructors keep the receiver across a cold branch and a late setter" {
+    if (!bc.supported) return error.SkipZigTest;
+    var vm = try rt.Engine.init(std.testing.allocator, .{});
+    defer vm.deinit();
+    const warm = try vm.eval(
+        \\function Row(options, x) {
+        \\  this.id = x;
+        \\  this.done = false;
+        \\  if (options.extra) this.more = [x, this];
+        \\}
+        \\function create(options, x) {return new Row(options, x)}
+        \\const flags = {extra: false};
+        \\let sum = 0;
+        \\for (let i = 0; i < 400; ++i) sum += create(flags, i).id;
+        \\sum
+    , "conditional-new.js");
+    try std.testing.expectEqual(79800, warm.asNum());
+    try std.testing.expect(vm.stats.ssa_constructors > 300);
+    try vm.collect();
+    const misses = vm.stats.reconstructed_frames;
+    const late = try vm.eval(
+        \\flags.extra = true;
+        \\const first = create(flags, 7);
+        \\let seen, sets = 0;
+        \\Object.defineProperty(Row.prototype, "done", { set(value) {
+        \\  ++sets;
+        \\  seen = this;
+        \\  flags.extra = value;
+        \\}});
+        \\const last = create(flags, 13);
+        \\[first.id, first.more[0], first.more[1] === first, first instanceof Row,
+        \\ last.id, last === seen, sets, Object.hasOwn(last, "more")].join()
+    , "conditional-setter.js");
+    try std.testing.expectEqualStrings("7,7,true,true,13,true,1,false", late.bytes());
+    try std.testing.expect(vm.stats.reconstructed_frames > misses);
 }
 
 test "SSA constructor forwarding charges native depth while reconstructing only JavaScript frames" {
@@ -1713,4 +1788,74 @@ test "SSA strict tail transfers recycle mixed argument buffers and keep the fina
     try std.testing.expect(vm.stats.direct_calls > 160);
     try std.testing.expect(vm.stats.tail_calls == 404);
     try std.testing.expect(vm.register_top == 0 and vm.call_depth == 0);
+}
+
+test "SSA selects a bounded arguments index without losing tagged values" {
+    if (!bc.supported) return error.SkipZigTest;
+    var vm = try rt.Engine.init(std.testing.allocator, .{});
+    defer vm.deinit();
+    const result = try vm.eval(
+        \\"use strict";
+        \\function read(k) { return arguments[k]; }
+        \\function at(i, x) { return read((i & 3) + 1, x, 4, 7, i); }
+        \\let n = 0;
+        \\for (let i = 0; i < 500; ++i) n += at(i, 2);
+        \\const o = {};
+        \\[n, at(4, o) === o, Object.is(at(4, -0), -0)].join()
+    , "arguments-index.js");
+    try std.testing.expectEqualStrings("33000,true,true", result.bytes());
+    try std.testing.expect(vm.stats.ssa_hits > 300);
+    try std.testing.expect(vm.stats.ssa.depth >= 2);
+}
+
+test "SSA arguments reduction retries a late conversion after a committed store" {
+    if (!bc.supported) return error.SkipZigTest;
+    var vm = try rt.Engine.init(std.testing.allocator, .{});
+    defer vm.deinit();
+    const result = try vm.eval(
+        \\"use strict";
+        \\function sum() {
+        \\    let n = 0;
+        \\    for (let i = 0; i < arguments.length; i++) n += arguments[i];
+        \\    return n;
+        \\}
+        \\function invoke(s, x) { s.count++; return sum(1,2,3,4,5,6,7,x); }
+        \\let s = { count: 0 }, effects = 0, n = 0;
+        \\const box = { valueOf() { effects++; return 2; } };
+        \\for (let i = 0; i < 500; i++) n += invoke(s, i === 499 ? box : i);
+        \\[n, s.count, effects].join()
+    , "arguments-recovery.js");
+    try std.testing.expectEqualStrings("138253,500,1", result.bytes());
+    try std.testing.expect(vm.stats.register_loops > 0);
+    try std.testing.expect(vm.stats.ssa_hits > 300);
+    try std.testing.expect(vm.stats.ssa.loads_removed >= 8);
+    try std.testing.expect(vm.stats.reconstructed_frames > 0);
+}
+
+test "strict numeric tail cycles use constant depth and preserve metering" {
+    if (!bc.supported) return error.SkipZigTest;
+    for ([_]u64{ 0, 300000 }) |fuel| {
+        var vm = try rt.Engine.init(std.testing.allocator, .{
+            .threshold = 3,
+            .max_call_depth = 8,
+            .fuel = fuel,
+        });
+        defer vm.deinit();
+        const result = try vm.eval(
+            \\"use strict";
+            \\function up(n,a,b){return n<=0?a+b:down(n-1,b,a+1)}
+            \\function down(n,a,b){if(n<=0)return a-b;return up(n-1,b,a-1)}
+            \\function self(n,x){return n<=0?x:self(n-1,x+n)}
+            \\let r;
+            \\for(let i=0;i<40;i++) r = up(41,4,2) + self(17,0);
+            \\[r,up(1024,4,2)].join()
+        , "tail-cycle.js");
+        try std.testing.expectEqualStrings("110,6", result.bytes());
+        if (fuel == 0) {
+            try std.testing.expect(vm.stats.recursive_hits > 2000);
+        } else {
+            try std.testing.expectEqual(0, vm.stats.recursive_hits);
+            try std.testing.expectError(error.ExecutionLimit, vm.eval("self(-1,2);up(1e9,1,2)", "tail-limit.js"));
+        }
+    }
 }

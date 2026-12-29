@@ -84,3 +84,108 @@ for(let i=0;i<60;++i){
 }
 print(show(mixed.map(v=>v*2-1)));
 
+
+// Each function sees one stable element kind. Move a rounding boundary
+// through every lane after an exact prefix and include an odd tail.
+for (const A of [Array, Float64Array]) {
+    const sum = code(A.name+"-sum","for(let i=s;i<n;i++) k+=x[i]; return k");
+    const product = code(A.name+"-product","for(let i=s;i<n;i++) k+=y[i]*x[i]; return k");
+    const x = build(A,137), y = build(A,137,3);
+    for (let i=0; i<80; i++) {
+        sum(x,y,137,i,3);
+        product(x,y,137,i,3);
+    }
+    for (const bias of [0, -0, 2**52-1, -(2**52), 0.25]) {
+        const values = [];
+        for (let i=65; i<82; i++) {
+            const saved = x.slice(i,i+3);
+            x[i]=1e30; x[i+1]=1; x[i+2]=-1e30;
+            values.push(sum(x,y,137,bias,3), product(x,y,137,bias,3));
+            x[i]=saved[0]; x[i+1]=saved[1]; x[i+2]=saved[2];
+        }
+        print(A.name,show(values));
+    }
+    for (const edge of [NaN,Infinity,-Infinity,2**32-1,2**32,-(2**32),0.1,0.25]) {
+        x[103]=edge;
+        print(sum(x,y,137,1,0),product(x,y,137,1,0));
+    }
+    x.fill(-0); y.fill(1);
+    for (const init of [-0,0]) print(1/sum(x,y,137,init,0),1/product(x,y,137,init,0));
+}
+
+// Regions with separate counters and offsets must fall back before
+// reading a changed representation or crossing a shortened array.
+function shifted(a,b,c,n,j,k) {
+    let result=0;
+    for (let i=0;i<n;i++) {
+        result+=a[j]+b[k+1]+c[j+2];
+        ++j; ++k;
+    }
+    return [result,j,k];
+}
+{
+    const a=build(Array,100), b=build(Array,100,1), c=build(Array,100,2);
+    for (let i=0;i<130;i++) shifted(a,b,c,92,3,2);
+    for (const start of [-0,-1,0.5,96,NaN,Infinity,2**32-1,2**32,"2",null]) {
+        print(show(shifted(a,b,c,7,start,1)),show(shifted(a,b,c,7,2,start)));
+    }
+    const reads=[];
+    delete b[4];
+    Object.setPrototypeOf(b,{get 4(){reads.push(4);return 42}});
+    Object.defineProperty(c,9,{get(){reads.push(9);a.length=15;return 11}});
+    print(show(shifted(a,b,c,25,1,1)),reads.join());
+    for (const T of [Uint8Array,Float64Array,Array]) {
+        const x=build(T,100,4),y=build(T,100,7);
+        for (let i=0;i<70;i++) shifted(x,y,x,90,3,2);
+        print(T.name,show(shifted(x,y,x,96,2,1)));
+    }
+}
+
+// A pair can fail after writing only the first scratch column. Only
+// fully initialized records should be visible to a getter or a catch.
+(function () {
+    function append(a,rows,lo,hi,m) {
+        for (let i=lo;i<hi;i++) rows.push({x:i+2,y:a[i]*m});
+    }
+    function three(n,m) {
+        const rows=[];
+        for (let i=0;i<n;i++) rows.push({a:i,b:i*m,c:i/m});
+        return rows;
+    }
+    function pairs(n,m) {
+        const rows=new Map();
+        for (let i=0;i<n;i++) rows.set(i,{x:i+m,y:m*i});
+        return rows;
+    }
+    function digest(rows) {
+        if (new Set(rows).size!==rows.length) throw Error("duplicate record");
+        let h=0;
+        for (const r of rows) for (const x of Object.values(r)) {
+            const v=Object.is(x,-0)?13:Number.isNaN(x)?17:x===Infinity?19:x===-Infinity?23:x*31;
+            h=(h*37+v)|0;
+        }
+        return h;
+    }
+    const a=Array.from({length:73},(_,i)=>2*i);
+    for (let i=0;i<90;i++) {
+        append(a,[],0,a.length,1);
+        three(a.length,1);
+        pairs(a.length,1);
+    }
+    for (const m of [0,-0,2.5,Infinity,NaN]) {
+        for (const n of [1,2,67,68,73]) {
+            const output=[];
+            append(a,output,1,n,m);
+            print(digest(output),digest(three(n,m)),digest(Array.from(pairs(n,m).values())));
+        }
+    }
+    for (const k of [29,30]) {
+        const input=a.slice(),rows=[];
+        Object.defineProperty(input,k,{get(){
+            print(k,rows.length,rows.at(-1).y);
+            throw "stop";
+        }});
+        try { append(input,rows,0,input.length,2); }
+        catch(e) { print(e,rows.length,digest(rows)); }
+    }
+})();

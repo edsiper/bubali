@@ -2812,3 +2812,114 @@ test "SSA parallel indices in expanded reads recover the completed prefix and ze
     try std.testing.expect(vm.stats.register_loop_entries >= 100);
     try std.testing.expect(vm.stats.inline_hits >= 3500);
 }
+
+test "SSA preheader follows guarded closures to their own captured cells" {
+    if (!bc.supported) return error.SkipZigTest;
+    var vm = try rt.Engine.init(std.testing.allocator, .{});
+    defer vm.deinit();
+    const check = try vm.eval(
+        \\function scale(bias,factor){
+        \\  return function convert(x){return (x+bias)*factor}
+        \\}
+        \\let replace;
+        \\function series(convert){
+        \\  function value(x){return convert(x)+2}
+        \\  replace = f => {convert=f};
+        \\  return function sum(n,base){
+        \\    let total=0;
+        \\    for(let i=0;i<n;++i) total+=value(i+base);
+        \\    return total;
+        \\  }
+        \\}
+        \\const sum=series(scale(-3.75,1.5));
+        \\function batch(n,base){return sum(n,base)}
+        \\for(let i=0;i<500;++i) batch(32,i);
+        \\batch(8,4)
+    , "captures.js");
+    try std.testing.expectEqual(@as(f64, 61), check.asNum());
+    try std.testing.expect(vm.stats.ssa_hits >= 100);
+    try std.testing.expect(vm.stats.ssa.hoisted >= 8);
+
+    const changed = try vm.eval(
+        \\replace(scale(1,2));
+        \\const next=batch(8,4);
+        \\replace(null);
+        \\const empty=batch(0,4);
+        \\let failed=false;
+        \\try{batch(1,4)}catch(e){failed=e instanceof TypeError}
+        \\replace(x=>x);
+        \\[next,empty,failed,batch(4,0)].join()
+    , "replace.js");
+    try std.testing.expectEqualStrings("152,0,true,14", changed.bytes());
+}
+
+test "SSA scan cursors preserve indices and prior effects on a later hole" {
+    if (!bc.supported) return error.SkipZigTest;
+    var vm = try rt.Engine.init(std.testing.allocator, .{});
+    defer vm.deinit();
+    const answer = try vm.eval(
+        \\const a=[],b=[],log=[];
+        \\for(let i=0;i<80;i++){a.push(i);b.push(2*i)}
+        \\function at(q,i){return q.a[i]}
+        \\function size(q){return q.a.length}
+        \\function scan(q,s){
+        \\    let total=0;
+        \\    for(let i=0;i<size(q);i++){
+        \\        s.i=i;s.n++;
+        \\        total+=at(q,i);
+        \\    }
+        \\    return total;
+        \\}
+        \\function run(q,s){return scan(q,s)}
+        \\const q={a},s={i:0,n:0};
+        \\for(let j=0;j<400;j++)run(q,s);
+        \\q.a=b;log.push(run(q,s),s.i,s.n);
+        \\q.a=[];log.push(run(q,s),s.n);
+        \\q.a=a;
+        \\const p=Object.create(Array.prototype);
+        \\Object.defineProperty(p,42,{get(){log.push("get",s.i,s.n);a.length=44;return 100}});
+        \\Object.setPrototypeOf(a,p);
+        \\delete a[42];
+        \\log.push(run(q,s),s.i,s.n);
+        \\q.a=b;
+        \\Object.defineProperty(b,56,{get(){log.push(s.i);throw 99}});
+        \\try{run(q,s)}catch(e){log.push(e,s.n)}
+        \\log.join()
+    , "scan-exit.js");
+    try std.testing.expectEqualStrings("6320,79,32080,0,32080,get,42,32123,1004,43,32124,56,99,32181", answer.bytes());
+    try std.testing.expect(vm.stats.ssa_hits > 350);
+    try std.testing.expect(vm.stats.ssa.bounds_removed != 0);
+    try std.testing.expect(vm.stats.inline_bailouts != 0);
+}
+
+test "SSA fixed reads after a loop keep the live bounds and element checks" {
+    if (!bc.supported) return error.SkipZigTest;
+    var vm = try rt.Engine.init(std.testing.allocator, .{});
+    defer vm.deinit();
+    const warm = try vm.eval(
+        \\function set(o,i){o.q=i+1}
+        \\function fill(obj){
+        \\    for(let i=0;i<obj.a.length;i++)set(obj.a[i],i);
+        \\    return obj.a[27].q;
+        \\}
+        \\function run(obj){return fill(obj)}
+        \\const a=[],o={a};
+        \\for(let i=0;i<120;i++)a.push({q:0});
+        \\for(let j=0;j<300;j++)run(o);
+        \\run(o)
+    , "fixed-load.js");
+    try std.testing.expectEqual(@as(f64, 28), warm.asNum());
+    try std.testing.expect(vm.stats.ssa_hits > 240);
+    const result = try vm.eval(
+        \\const log=[];
+        \\a.length=5;
+        \\a[4].q=0;
+        \\try{run(o)}catch(e){log.push(e.name,a[4].q)}
+        \\const p=Object.create(Array.prototype);
+        \\Object.defineProperty(p,27,{get(){log.push("get",a[4].q);return {q:99}}});
+        \\Object.setPrototypeOf(a,p);
+        \\log.push(run(o));
+        \\log.join()
+    , "fixed-short.js");
+    try std.testing.expectEqualStrings("TypeError,5,get,5,99", result.bytes());
+}

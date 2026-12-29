@@ -55,3 +55,25 @@ try{consume(x,0)}catch(e){print(e,x.next().value)}
 function last(arr){var x=-1;for(var x of arr){} return x;}
 print(last(a),last([]));
 
+
+// A failed numeric conversion closes the iterator after the throwing
+// element. The iterator saved by return can outlive the loop.
+(function () {
+    function fold(array) {
+        let n = 0;
+        for (const x of array) n += x;
+        return n;
+    }
+    const data = [3, 4, 5, 6, 7, 8, 9, 10];
+    for (let i = 0; i < 120; ++i) fold(data);
+    const proto = Object.getPrototypeOf(data.values());
+    let saved;
+    proto.return = function () { saved = this; return {}; };
+    data[4] = {valueOf() { throw 37; }};
+    try { fold(data); } catch (e) { print(e, saved.next().value); }
+    delete proto.return;
+    print(fold(saved), saved.next().done);
+    data[4] = 7;
+    Object.defineProperty(data, 5, {get() { data.length = 6; return 99; }});
+    print(fold(data), data.length);
+})();

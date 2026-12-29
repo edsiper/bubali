@@ -31,3 +31,41 @@ for(const values of [[],[2],[mark,3],[1,2,3,4]]) {
     print(mapped(...values),duplicate(...values),capture(...values)(),defaults(...values),rest(...values));
     print(arrow(...values),object.method(...values),Array.from(suspended(...values)).join());
 }
+
+// Body variables can reuse the temporary slots used by parameter setup.
+function fresh(a, b, c, d) {
+    var x, y;
+    const result = [a, b, c, d, x, y];
+    x = a;
+    y = b;
+    return result.join("|");
+}
+const named = function self(a, b = () => self) {
+    var x;
+    return [a, b() === named, x].join("|");
+};
+function split(a, b = () => a, {c = b} = {}) {
+    var a = "body";
+    return [a, b(), c()].join("|");
+}
+function evalScopes(a, read = () => eval("a")) {
+    var a = 91;
+    return [read(), eval("a")].join("|");
+}
+function boxed(a, [b, c = () => b] = [a], ...rest) {
+    var x;
+    return () => [x, c(), rest.length, rest[0]].join("|");
+}
+function tdz(a = b, b = 7) { return [a, b].join("|"); }
+for (let i = 0; i < 150; i++) {
+    fresh(i, 2, 3, 4);
+    named(i);
+    split(i);
+    evalScopes(i);
+    boxed(i, [i + 1], i, 2)();
+    tdz(i);
+}
+const saved = boxed(mark, [3], 8);
+print(fresh(1, 2, 3, 4, 5), fresh(mark), fresh());
+print(named(7), split(9), evalScopes(13), saved(), boxed(6)());
+try { print(tdz()); } catch (e) { print(e.name); }

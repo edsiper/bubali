@@ -19,6 +19,80 @@ const V = @import("value.zig").Value;
 const bc = @import("bytecode.zig");
 const mem = @import("heap.zig");
 
+test "snapshot writes nested array fields as ordinary data properties" {
+    var vm = try VM.init(a, .{});
+    defer vm.deinit();
+    const value = try vm.eval(
+        \\function make(n){return {id:n, data:[5,4,3,,1,0]}}
+        \\let first=make(0), second=make(1), third=make(2);
+        \\third
+    , "nested.js");
+    try testing.expect(mem.Object.from(value).deferredArray());
+    const image = try vm.saveSnapshot(a);
+    defer a.free(image);
+    try testing.expect(!mem.Object.from(value).deferredArray());
+    try vm.restoreSnapshot(image);
+    try expectJs(&vm, "true,5,4,5,false,true",
+        \\const field = Object.getOwnPropertyDescriptor(second, "data");
+        \\field.value[0]=4;
+        \\[field.value===second.data, first.data[0], second.data[0], third.data[0],
+        \\ 3 in third.data,field.writable && field.enumerable && field.configurable].join()
+    );
+}
+
+test "snapshot resumes a suspended sibling of an array initializer" {
+    var vm = try roundTrip(
+        \\function* make(i){return {data:[1,2,3,4,5], v:yield i}}
+        \\const warm=make(1);warm.next();warm.next(3);
+        \\const paused=make(2);paused.next();
+    );
+    defer vm.deinit();
+    try expectJs(&vm, "8,1,2,3,4,5",
+        \\const o=paused.next(8).value;
+        \\[o.v,o.data].join()
+    );
+}
+
+test "snapshot restores bound arguments and a name with pending prefixes" {
+    var vm = try VM.init(a, .{});
+    defer vm.deinit();
+    const f = try vm.eval(
+        \\function total(a,b,c){return this.n+a.n+b.n+c}
+        \\const f=total.bind({n:4},{n:7}).bind(null,{n:11});
+        \\Object.defineProperty(total,"name",{value:"edited"});
+        \\f
+    , "init.js");
+    try testing.expectEqual(@as(u31, 2), mem.Object.from(f).props.get("name").?.metadata.bound_prefixes);
+    const image = try vm.saveSnapshot(a);
+    defer a.free(image);
+    try vm.restoreSnapshot(image);
+    try vm.collect();
+    const result = try vm.eval(
+        \\const g=f.bind(null,13);
+        \\[f.length,f(3),f.name,g.length,g(),g.name,total.name].join()
+    , "restored.js");
+    try testing.expectEqualStrings("1,25,bound bound total,0,35,bound bound bound total,edited", result.bytes());
+}
+
+test "snapshot preserves an ordinary function before its first prototype read" {
+    var vm = try VM.init(a, .{});
+    defer vm.deinit();
+    const f = try vm.eval("function F(x) { this.x = x } F", "init.js");
+    try testing.expect(mem.Object.from(f).props.get("prototype").?.value.is(V.empty));
+    const image = try vm.saveSnapshot(a);
+    defer a.free(image);
+    try testing.expect((try vm.get(try vm.get(f, "prototype"), "constructor")).is(f));
+    try vm.restoreSnapshot(image);
+    const result = try vm.eval(
+        \\const p = Object.getOwnPropertyDescriptor(F, 'prototype');
+        \\const o = new F(42);
+        \\p.value === F.prototype && p.value.constructor === F &&
+        \\p.writable && !p.configurable && !p.enumerable &&
+        \\Object.getPrototypeOf(o) === p.value && o.x === 42
+    , "restored.js");
+    try testing.expect(result.is(V.yes));
+}
+
 fn checkpoint(source: []const u8, options: rt.Options) ![]u8 {
     var vm = try VM.init(a, options);
     defer vm.deinit();
@@ -139,6 +213,23 @@ test "snapshot saves suspended generator frames at start, yield and completion" 
     );
 }
 
+test "snapshot restores independent for-in cursors and their original holders" {
+    var vm = try roundTrip(
+        \\function* keys(o) { for (const k in o) yield k; }
+        \\const first={a:1,b:2,c:3}, second={a:4,b:5,c:6};
+        \\const i=keys(first), j=keys(second), n=keys({__proto__:null,a:7,b:8,c:9});
+        \\i.next(); j.next(); j.next(); n.next();
+        \\Object.setPrototypeOf(first, null);
+    );
+    defer vm.deinit();
+    try vm.collect();
+    try expectJs(&vm, "b,c,,b,c",
+        \\delete first.b; delete second.c;
+        \\Object.defineProperty(Object.prototype,"b",{value:10,configurable:true,enumerable:true});
+        \\[i.next().value,i.next().value,j.next().value,n.next().value,n.next().value].join()
+    );
+}
+
 test "snapshot restores a pending await, promise aggregate and resolver exactly once" {
     var vm = try roundTrip(
         \\let resolve, events=[];
@@ -150,6 +241,37 @@ test "snapshot restores a pending await, promise aggregate and resolver exactly 
     try expectJs(&vm, "start", "events.join()");
     _ = try vm.eval("resolve(8);resolve(99)", "resume.js");
     try expectJs(&vm, "start,13,40-8-9", "events.join()");
+}
+
+test "snapshot resumes queued immediate awaits and intrinsic reactions in order" {
+    if (!bc.supported) return error.SkipZigTest;
+    const options = rt.Options{ .threshold = 2 };
+    var vm = try VM.init(a, options);
+    defer vm.deinit();
+    const schedule = try vm.eval(
+        \\const events=[];
+        \\async function resume(x) { events.push((await x).id); }
+        \\for (let i=0;i<80;++i) resume({id:i});
+        \\function schedule() {
+        \\  events.length=0;
+        \\  resume({id:"first"});
+        \\  Promise.resolve(3).then(x => { events.push(x); return {then:yes => yes(x+1)}; })
+        \\    .then(x => events.push(x));
+        \\  queueMicrotask(() => events.push("last"));
+        \\}
+        \\schedule
+    , "queue.js");
+    _ = try vm.call(schedule, V.undef, &.{});
+    try testing.expectEqual(3, vm.jobs.len);
+    try testing.expect(vm.jobs.front().?.action == .resume_task);
+    const image = try vm.saveSnapshot(a);
+    defer a.free(image);
+    var loaded = try VM.fromSnapshot(a, options, image);
+    defer loaded.deinit();
+    try loaded.collect();
+    try loaded.drainJobs();
+    try loaded.drainJobs();
+    try expectJs(&loaded, "first,3,last,4", "events.join()");
 }
 
 test "snapshot preserves the microtask queue, fuel and retained values without replay" {
@@ -183,6 +305,45 @@ test "snapshot preserves the microtask queue, fuel and retained values without r
     defer tighter.deinit();
     try testing.expectEqual(0, tighter.fuel);
     try testing.expectError(error.ExecutionLimit, tighter.drainJobs());
+    try testing.expectEqual(2, tighter.jobs.len);
+}
+
+test "an interrupted microtask drain keeps its wrapped FIFO across collection and snapshots" {
+    var vm = try VM.init(a, .{});
+    defer vm.deinit();
+    const schedule = try vm.eval(
+        \\let events = [];
+        \\function schedule(i) {
+        \\  queueMicrotask(() => {
+        \\    events.push(i);
+        \\    if (i === 0) throw "stop";
+        \\  });
+        \\}
+        \\schedule
+    , "schedule.js");
+    _ = try vm.call(schedule, V.undef, &.{V.zero});
+    _ = try vm.call(schedule, V.undef, &.{V.int(1)});
+    const capacity = vm.jobs.buffer.len;
+    for (2..capacity) |i| _ = try vm.call(schedule, V.undef, &.{V.int(i)});
+    try testing.expectError(error.Exception, vm.drainJobs());
+    try testing.expectEqualStrings("stop", @import("promises.zig").takeException(&vm).bytes());
+    try testing.expect(!vm.active_job and !vm.draining_jobs);
+    try testing.expectEqual(capacity - 1, vm.jobs.len);
+    _ = try vm.call(schedule, V.undef, &.{V.int(capacity)});
+    try testing.expect(vm.jobs.head > 0 and vm.jobs.len == capacity);
+    try vm.collect();
+    const image = try vm.saveSnapshot(a);
+    defer a.free(image);
+    var copy = try VM.fromSnapshot(a, .{}, image);
+    defer copy.deinit();
+    for ([_]*VM{ &vm, &copy }) |engine| {
+        try engine.drainJobs();
+        try testing.expectEqual(0, engine.jobs.len);
+        try testing.expectEqual(@as(f64, @floatFromInt(capacity + 1)), (try engine.eval(
+            "events.every((n,i) => n === i) && events.length",
+            "check.js",
+        )).asNum());
+    }
 }
 
 test "snapshot preserves module cells, namespaces and pending top level await" {
@@ -299,6 +460,10 @@ test "snapshot rebinds matching shell methods and rejects pending host timers" {
         defer copy.deinit();
         defer fresh.deinit(&copy);
         try expectJs(&copy, "9,true,0", "gc();[Realm.shared.value, getVersion()===version(),Realm.current()].join()");
+        _ = try copy.eval("setTimeout(() => Realm.shared.value++, 0)", "after-load.js");
+        try copy.collect();
+        try fresh.runEvents(&copy);
+        try expectJs(&copy, "10", "String(Realm.shared.value)");
     }
 }
 
@@ -309,6 +474,52 @@ fn authenticate(image: []u8) void {
     const mac = std.crypto.auth.hmac.sha2.HmacSha256;
     const end = image.len - mac.mac_length;
     mac.create(image[end..][0..mac.mac_length], image[0..end], &key);
+}
+
+test "version two snapshots can resume alongside newly compiled programs" {
+    const options = rt.Options{ .snapshot_key = key };
+    var vm = try VM.init(a, options);
+    defer vm.deinit();
+    const filename = "older-generator.js";
+    const source =
+        \\function* older(x, y) {
+        \\  const a=x+y, b=y*2;
+        \\  switch (a) {
+        \\    case 3: return a + (yield b) + arguments[0];
+        \\    default: return 0;
+        \\  }
+        \\}
+        \\function unused(a,b) { "use strict"; return arguments[0]+b; }
+        \\const g=older(1,2); g.next().value;
+    ;
+    var arena = std.heap.ArenaAllocator.init(vm.heap.programAllocator());
+    defer arena.deinit();
+    const code = try @import("compiler.zig").compileScript(vm.syntax.allocator(), arena.allocator(), source, filename, &vm.diagnostic, false, options.dialect, false, .v2);
+    try vm.adopt(&arena, code, null);
+    try testing.expectEqual(4, (try vm.run(code)).asNum());
+    const bytes = try vm.saveSnapshot(a);
+    defer a.free(bytes);
+
+    // Version 2 omitted the byte before the length-prefixed filename.
+    // A false layout declaration must fail verification even with a valid MAC.
+    const pos = std.mem.find(u8, bytes, filename).? - 5;
+    try testing.expectEqual(@backingInt(bc.Code.Layout.v2), bytes[pos]);
+    bytes[pos] = @backingInt(bc.Code.Layout.v3);
+    authenticate(bytes);
+    try testing.expectError(error.InvalidSnapshot, vm.restoreSnapshot(bytes));
+    std.mem.copyForwards(u8, bytes[pos .. bytes.len - 1], bytes[pos + 1 ..]);
+    const image = bytes[0 .. bytes.len - 1];
+    std.mem.writeInt(u16, image[8..10], 2, .little);
+    const size = std.mem.readInt(u32, image[12..16], .little);
+    std.mem.writeInt(u32, image[12..16], size - 1, .little);
+    authenticate(image);
+    try vm.restoreSnapshot(image);
+    _ = try vm.eval("function newer(x,y){'use strict';return arguments[1]*x;}", "newer.js");
+    const both = try vm.saveSnapshot(a);
+    defer a.free(both);
+    try testing.expectEqual(3, std.mem.readInt(u16, both[8..10], .little));
+    try vm.restoreSnapshot(both);
+    try expectJs(&vm, "15,7,30", "[g.next(11).value,unused(2,5),newer(5,6)].join()");
 }
 
 test "snapshot rejects corrupt, truncated, incompatible and unauthenticated images atomically" {
@@ -387,12 +598,15 @@ test "snapshot partial loads release all allocations and keep allocator failures
         \\it.next(); let go; new Promise(r=>go=r).then(x=>m.set(x,s));
     , options);
     defer a.free(image);
-    var counter: testing.FailingAllocator = .init(a, .{});
+    // In-place resize or remap can save a later allocation depending on
+    // the address returned by the backing allocator. Force the allocation
+    // path in both runs so even the last failure index is exercised.
+    var counter: testing.FailingAllocator = .init(a, .{ .resize_fail_index = 0 });
     var copy = try VM.fromSnapshot(counter.allocator(), options, image);
     copy.deinit();
     const total = counter.alloc_index;
     for ([_]usize{ 0, 1, 4, total / 3, total / 2, total - 250, total - 100, total - 42, total - 10, total - 3, total - 1 }) |i| {
-        var failing: testing.FailingAllocator = .init(a, .{ .fail_index = i });
+        var failing: testing.FailingAllocator = .init(a, .{ .fail_index = i, .resize_fail_index = 0 });
         if (VM.fromSnapshot(failing.allocator(), options, image)) |result| {
             // Optional caches can fall back to a slower representation.
             var loaded = result;

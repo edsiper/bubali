@@ -90,6 +90,45 @@ test "native work spends fuel" {
     }
 }
 
+test "a hot numeric method still spends a call and obeys the depth limit" {
+    const V = @import("value.zig").Value;
+    for ([_]@import("bytecode.zig").Mode{ .off, .baseline, .auto, .optimized }) |tier| {
+        if (!@import("bytecode.zig").supported and tier != .off) continue;
+        var vm = try VM.init(t.allocator, .{ .fuel = 100000, .jit = tier });
+        defer vm.deinit();
+        const mul = try vm.eval("function mul(x,y) { return Math.imul(x,y) } mul", "product.js");
+        try vm.retain(mul);
+        defer vm.release(mul);
+        const args = &[_]V{ V.int(7), V.int(6) };
+        for (0..100) |_| try t.expectEqual(V.int(42), try vm.call(mul, V.undef, args));
+        if (tier == .auto or tier == .optimized) try t.expect(vm.stats.fast_calls > 0);
+        vm.unpaid_work = 0;
+        vm.fuel = 2;
+        try t.expectEqual(V.int(42), try vm.call(mul, V.undef, args));
+        try t.expectEqual(0, vm.fuelLeft());
+        vm.fuel = 1;
+        try t.expectError(error.ExecutionLimit, vm.call(mul, V.undef, args));
+        vm.renewFuel();
+        vm.options.max_call_depth = 1;
+        try t.expectError(error.Exception, vm.call(mul, V.undef, args));
+    }
+}
+
+test "numeric calls preserve conversions, exact arity and target replacement while metered" {
+    try expectJs(.{ .fuel = 500000 }, "42,20,1,42,-Infinity,9,6,11",
+        \\const ops = { product: Math.imul };
+        \\function multiply(a,b) { return ops.product(a,b) }
+        \\for (let i=0; i<120; i++) multiply(i,2);
+        \\let calls = 0;
+        \\const result = [multiply(7,6), multiply({valueOf(){ calls++; return 5 }},4), calls];
+        \\ops.product = (x,y) => x+y;
+        \\result.push(multiply(39,3), 1/Math.min(+0,-0), Math.max(1,3,9), Math.hypot(2,4,4));
+        \\ops.product = Math.imul;
+        \\try { multiply(3n,4) } catch (e) { if (e instanceof TypeError) result.push(11) }
+        \\result.join()
+    );
+}
+
 test "an interrupt stops native work and the parser" {
     const units: [200000][4]u8 = @splat("x=1;".*);
     const big: []const u8 = @ptrCast(&units);

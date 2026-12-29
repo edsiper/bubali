@@ -290,6 +290,53 @@ test "SSA new Array composes empty and populated arrays without losing identitie
     try std.testing.expectEqualStrings("8,1", result.bytes());
 }
 
+test "SSA refills computed reads and guards additions after cold nested loops" {
+    if (!bc.supported) return error.SkipZigTest;
+    var vm = try rt.Engine.init(std.testing.allocator, .{});
+    defer vm.deinit();
+    const warm = try vm.eval(
+        \\function read(row, name, out) {
+        \\    let v;
+        \\    while (row) {
+        \\        if (name.indexOf("/") > 0) {
+        \\            let path = name.split("/"), i = 0;
+        \\            v = row.data;
+        \\            while (i < path.length) v = v[path[i++]];
+        \\            break;
+        \\        }
+        \\        if (name in row.data) {
+        \\            v = row.data[name];
+        \\            break;
+        \\        }
+        \\        row = row.parent;
+        \\    }
+        \\    out[name] = v;
+        \\    return v;
+        \\}
+        \\function fill(row, out) { return read(row, "a", out) + read(row, "b", out); }
+        \\let row = {data: {a: 9, b: 3}, parent: null}, sum = 0, writes = 0;
+        \\for (let i = 0; i < 600; ++i) sum += fill(row, {});
+        \\sum
+    , "computed.js");
+    try std.testing.expectEqual(7200, warm.asNum());
+    try std.testing.expect(vm.stats.ssa_transitions > 800);
+    const hits = vm.stats.ssa_transitions;
+    const exits = vm.stats.inline_bailouts;
+    try vm.collect();
+    // Collection cleared the weak slots. Both reads can refill locally.
+    try std.testing.expectEqual(12, (try vm.eval("fill(row, {})", "miss.js")).asNum());
+    try std.testing.expectEqual(hits + 2, vm.stats.ssa_transitions);
+    try std.testing.expectEqual(exits, vm.stats.inline_bailouts);
+    const late = try vm.eval(
+        \\const out = Object.create({ set b(v) { writes += v; } });
+        \\const first = fill(row, out);
+        \\const next = fill({data: {}, parent: row}, {});
+        \\[first, next, out.a, writes, Object.hasOwn(out, "b")].join()
+    , "changed.js");
+    try std.testing.expectEqualStrings("12,12,9,3,false", late.bytes());
+    try std.testing.expect(vm.stats.inline_bailouts > exits);
+}
+
 test "SSA transition guards inherited setters and resumes after earlier writes with the same receiver" {
     if (!bc.supported) return error.SkipZigTest;
     var vm = try rt.Engine.init(std.testing.allocator, .{});
@@ -590,6 +637,146 @@ test "SSA forwarded constructor fields respect aliasing, initializer effects and
     , "constructor-alias-late.js");
     try std.testing.expectEqualStrings("set,3,401,get,6,set,11,401,get,22,26,401,false,4,6", late.bytes());
     try std.testing.expect(vm.stats.inline_bailouts > exits);
+}
+
+test "SSA forwards both initialized records across a tail call and recovers before a getter" {
+    if (!bc.supported) return error.SkipZigTest;
+    var vm = try rt.Engine.init(std.testing.allocator, .{});
+    defer vm.deinit();
+    const warm = try vm.eval(
+        \\"use strict";
+        \\function Pair(x,y){this.x=x;this.y=y}
+        \\function scale(p,k){const t=new Pair(0,0);t.x=p.x*k;t.y=p.y*k;return t}
+        \\function sum(a,b){const t=new Pair(0,0);t.x=a.x+b.x;t.y=a.y+b.y;return t}
+        \\function mix(a,b){return sum(scale(a,2),scale(b,3))}
+        \\function run(a,b,n){let v;for(let i=0;i<n;i++)v=mix(a,b);return v}
+        \\const a={x:5,y:9},b={x:8,y:3},v=run(a,b,700);
+        \\[v.x,v.y].join()
+    , "record-factories.js");
+    try std.testing.expectEqualStrings("34,27", warm.bytes());
+    try std.testing.expect(vm.stats.ssa_virtual_constructors > 1000);
+    try vm.collect();
+    const exits = vm.stats.inline_bailouts;
+    const late = try vm.eval(
+        \\let gets=0,sets=0,saved;
+        \\Object.defineProperty(b,"y",{get(){
+        \\    gets++;
+        \\    Pair.prototype={set y(v){saved=this;this.raw=v+1;sets++},get y(){return this.raw}};
+        \\    return 7;
+        \\}});
+        \\const changed=run(a,b,1);
+        \\[changed.x,changed.y,gets,sets,saved===changed,changed instanceof Pair,v.y].join()
+    , "record-factories-late.js");
+    try std.testing.expectEqualStrings("34,40,1,2,true,true,27", late.bytes());
+    try std.testing.expect(vm.stats.inline_bailouts > exits);
+}
+
+test "SSA elides a local point and recovers at new after method and setter changes" {
+    if (!bc.supported) return error.SkipZigTest;
+    var vm = try rt.Engine.init(std.testing.allocator, .{});
+    defer vm.deinit();
+    const warm = try vm.eval(
+        \\function Point(x,y){this.x=x;this.y=y}
+        \\Point.prototype.sum=function(){return this.x+this.y};
+        \\function make(s,x){s.n++;return new Point(x,x+1).sum()}
+        \\function run(s,x,n){let t;for(let i=0;i<n;i++)t=make(s,x);return t}
+        \\const s={n:0},log=[];
+        \\[run(s,7,400),s.n].join()
+    , "virtual-point.js");
+    try std.testing.expectEqualStrings("15,400", warm.bytes());
+    try std.testing.expect(vm.stats.ssa_virtual_constructors > 300);
+    try vm.collect();
+    const exits = vm.stats.inline_bailouts;
+    const changed = try vm.eval(
+        \\Point.prototype.sum=function(){
+        \\    log.push(s.n,this.x,this.y,this instanceof Point);
+        \\    return this.y-this.x;
+        \\};
+        \\log.push(run(s,4,1));
+        \\Object.defineProperty(Point.prototype,"x",{
+        \\    set(v){log.push("set",v,s.n);this.v=v*3},get(){return this.v}
+        \\});
+        \\log.push(run(s,8,1));
+        \\log.join()
+    , "virtual-point-changed.js");
+    try std.testing.expectEqualStrings("401,4,5,true,1,set,8,402,402,24,9,true,-15", changed.bytes());
+    try std.testing.expect(vm.stats.inline_bailouts > exits);
+}
+
+test "SSA virtual receivers forward their prototype until a setter exposes their identities" {
+    if (!bc.supported) return error.SkipZigTest;
+    var vm = try rt.Engine.init(std.testing.allocator, .{});
+    defer vm.deinit();
+    const warm = try vm.eval(
+        \\function Item(x) { this.x = x }
+        \\function chain(v) {
+        \\    const a = new Item(v);
+        \\    const b = new Item(a.x + 1);
+        \\    return new Item(b.x + 2);
+        \\}
+        \\function step(n) {
+        \\    let v;
+        \\    for (let i = 0; i < n; i++) v = chain(i);
+        \\    return v;
+        \\}
+        \\const one = step(700), made = [];
+        \\one.x
+    , "virtual-chain.js");
+    try std.testing.expectEqual(@as(f64, 702), warm.asNum());
+    try std.testing.expect(vm.stats.ssa_virtual_constructors > 1000);
+    try std.testing.expect(vm.stats.constructor_hits > 1700);
+    try vm.collect();
+    const late = try vm.eval(
+        \\const second = {set x(v) { made.push(this); this.y = v * 3 }, get x() { return this.y }};
+        \\Item.prototype = {
+        \\    set x(v) { made.push(this); this.y = v + 5; Item.prototype = second },
+        \\    get x() { return this.y }
+        \\};
+        \\const two = step(1);
+        \\[one.x, two.x, made.length, made[2] === two, made[0] instanceof Item,
+        \\ made[1] instanceof Item, made[1] !== two].join()
+    , "virtual-chain-changed.js");
+    try std.testing.expectEqualStrings("702,60,3,true,false,true,true", late.bytes());
+}
+
+test "SSA chains keep only the consumer result and recheck a changed prototype" {
+    if (!bc.supported) return error.SkipZigTest;
+    var vm = try rt.Engine.init(std.testing.allocator, .{});
+    defer vm.deinit();
+    const warm = try vm.eval(
+        \\function Point(x,y){this.x=x;this.y=y}
+        \\Point.prototype.sum=function(){return this.x+this.y};
+        \\Point.prototype.twice=function(){return this.sum()*2};
+        \\function create(x){return new Point(x,x+1)}
+        \\function scale(p){const out=new Point(0,0);out.x=p.x*2;out.y=p.y*2;return out}
+        \\function add(p){return p.x+p.y}
+        \\function run(n,s){
+        \\  let t=0;
+        \\  for(let i=0;i<n;i++){
+        \\    s.count++;
+        \\    t+=add(scale(create(i)));
+        \\    t+=create(i).twice();
+        \\  }
+        \\  return t
+        \\}
+        \\const s={count:0},log=[];
+        \\[run(400,s),s.count].join()
+    , "consumer-chain.js");
+    try std.testing.expectEqualStrings("640000,400", warm.bytes());
+    try std.testing.expect(vm.stats.ssa_virtual_constructors > 900);
+    try vm.collect();
+    const late = try vm.eval(
+        \\Object.defineProperty(Point.prototype,"sum",{
+        \\  get(){log.push("get",s.count,this.x,this.y);return function(){return this.y-this.x}}
+        \\});
+        \\log.push(run(1,s));
+        \\Object.defineProperty(Point.prototype,"x",{
+        \\  set(v){log.push("set",v,s.count);this._x=v+1}, get(){return this._x}
+        \\});
+        \\log.push(run(1,s),s.count);
+        \\log.join()
+    , "consumer-chain-changed.js");
+    try std.testing.expectEqualStrings("get,401,0,1,4,set,0,402,set,0,402,set,2,402,set,0,402,get,402,1,1,5,402", late.bytes());
 }
 
 test "SSA constructor reuse reloads the live prototype and preserves both objects after a side exit" {
@@ -2275,4 +2462,95 @@ test "SSA fixed additions preserve the instance and every earlier effect across 
     try std.testing.expect(vm.stats.ssa_hits > 350);
     try std.testing.expect(vm.stats.ssa_transitions > 2000);
     try std.testing.expect(vm.stats.inline_bailouts > 0);
+}
+
+test "SSA skips unobserved false results and materializes them for a new setter" {
+    if (!bc.supported) return error.SkipZigTest;
+    var vm = try rt.Engine.init(std.testing.allocator, .{});
+    defer vm.deinit();
+    const result = try vm.eval(
+        \\(function(){
+        \\  function Quote() { this.details = null }
+        \\  Quote.prototype = {ok:false, actor:null, price:0};
+        \\  function Tier(weight) { this.weight = weight }
+        \\  Tier.prototype.offer = function(k) {
+        \\    let q = new Quote();
+        \\    q.actor = this;
+        \\    let price = this.weight * k + 3;
+        \\    if (price > 0) { q.ok = true; q.price = price }
+        \\    else q.ok = false;
+        \\    return q;
+        \\  };
+        \\  function choose(items,k) {
+        \\    let best = new Quote();
+        \\    best.price = 50000;
+        \\    for (let i = 0; i < items.length; ++i) {
+        \\      const q = items[i].offer(k);
+        \\      if (q.ok && q.price < best.price) best = q;
+        \\    }
+        \\    return best;
+        \\  }
+        \\  const items = [];
+        \\  for (let i = -10; i <= 5; ++i) items.push(new Tier(i));
+        \\  let total = 0;
+        \\  for (let i = 0; i < 600; ++i) total += choose(items,i%3+4).price;
+        \\  const rejected = [];
+        \\  Object.defineProperty(Quote.prototype,"ok",{set(value){
+        \\    if (!value) rejected.push(this);
+        \\    Object.defineProperty(this,"ok",{value});
+        \\  }});
+        \\  const a = choose(items,4), b = choose(items,4);
+        \\  return [total,a.price,b.price,a!==b,rejected.length,rejected[0].actor===items[0],
+        \\          rejected[0].details===null,rejected[0]!==rejected[10]].join();
+        \\})()
+    , "discarded-results.js");
+    try std.testing.expectEqualStrings("1800,3,3,true,20,true,true,true", result.bytes());
+    try std.testing.expect(vm.stats.ssa_discarded > 1000);
+    try std.testing.expect(vm.stats.ssa_virtual_constructors >= vm.stats.ssa_discarded);
+    try std.testing.expect(vm.stats.inline_bailouts != 0);
+}
+
+test "SSA links an adjacent call with an extra initialized argument" {
+    if (!bc.supported) return error.SkipZigTest;
+    var vm = try rt.Engine.init(std.testing.allocator, .{});
+    defer vm.deinit();
+    const warm = try vm.eval(
+        \\function Vec(x,y){this.x=x;this.y=y}
+        \\function make(i){return new Vec(i+1,i*3)}
+        \\function total(p,k){return p.x+p.y+k}
+        \\function run(n,k){
+        \\    let v=0;
+        \\    for(let i=0;i<n;i++)v+=total(make(i),k);
+        \\    return v
+        \\}
+        \\run(720,3)
+    , "factory-argument.js");
+    try std.testing.expectEqual(@as(f64, 1038240), warm.asNum());
+    try std.testing.expect(vm.stats.ssa_virtual_constructors > 600);
+    try vm.collect();
+    const late = try vm.eval(
+        \\const log=[];
+        \\Vec.prototype={set x(x){log.push(x);this.z=2*x},get x(){return this.z}};
+        \\[run(3,7),log.join()].join()
+    , "factory-argument-late.js");
+    try std.testing.expectEqualStrings("42,1,2,3", late.bytes());
+}
+
+test "numeric constructors can reclaim constants while twelve outputs stay live" {
+    if (!bc.supported) return error.SkipZigTest;
+    var vm = try rt.Engine.init(std.testing.allocator, .{});
+    defer vm.deinit();
+    const result = try vm.eval(
+        \\function Wide(n) {
+        \\  this.a=n+1; this.b=n+2; this.c=n+3; this.d=n+4;
+        \\  this.e=n+5; this.f=n+6; this.g=n+7; this.h=n+8;
+        \\  this.i=n+9; this.j=n+10; this.k=n+11; this.l=n+12;
+        \\}
+        \\function make(n) { return new Wide(n); }
+        \\let last;
+        \\for(let i=0;i<400;++i)last=make(i);
+        \\Object.values(last).join()
+    , "wide.js");
+    try std.testing.expectEqualStrings("400,401,402,403,404,405,406,407,408,409,410,411", result.bytes());
+    try std.testing.expect(vm.stats.constructor_hits > 300);
 }

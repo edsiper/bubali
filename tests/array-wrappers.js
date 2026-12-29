@@ -72,4 +72,20 @@
     try {n=invoke(a,()=>{Array.prototype.push=function(x){return this.length+x;};return 7;});}
     finally {Array.prototype.push=original;}
     print("changed prototype",n,a.length);
+
+    // Exercise spare slots after truncating shared numeric literals, then
+    // cross the embedded capacity and read through a dependent prototype.
+    function literal(){return [1,2,3,4,5,6];}
+    function appendTo(list,item){return add(list,item);}
+    function inherited(list){return list[2];}
+    const token={x:11};
+    for(let i=0;i<120;i++)appendTo([i],token);
+    for(const list of [[1,2,3,4],literal()]){
+        list.length=2;
+        const view=Object.create(list);
+        for(let i=0;i<120;i++)inherited(view);
+        print(appendTo(list,token),inherited(view)===token,list[2]===token);
+        for(let i=0;i<10;i++)appendTo(list,i);
+        print(list.length,list[2].x,list.pop(),literal().join());
+    }
 })();

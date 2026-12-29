@@ -86,3 +86,25 @@ host.f=()=>42;
 print(through(host));
 Object.defineProperty(host,"f",{get(){hits++;return Math.abs}});
 print(through(host),hits);
+
+// A direct String call must use the evaluated target even when an
+// argument replaces the global. Only ordinary calls describe Symbols.
+{
+    const original = String, log = [];
+    function convert(v) { return String(v) }
+    function byValue(fn,v) { return fn(v) }
+    function replace(v) { return String((String = () => "late", v)) }
+    for (let i = 0; i < 100; ++i) {
+        convert(i); byValue(original,i); replace(i); String = original;
+    }
+    const o = { [Symbol.toPrimitive](hint){log.push(hint);return -0} };
+    for (const v of [undefined, null, true, false, -0, 1/3, 1e27, NaN, Infinity,
+                     -Infinity, -3n, Symbol(), Symbol("key"), "\ud800💚".repeat(20), o]) {
+        print(convert(v) === original(v), byValue(original,v) === original(v));
+    }
+    print(replace(42),convert(42),byValue(x => x+1,42),log.join());
+    String = original;
+    try { new String(Symbol("key")) } catch (error) { print(error.name) }
+    try { convert({toString(){throw "stop"}}) } catch (error) { print(error) }
+    print(new String("ok").valueOf(),convert(...[7]),String().length);
+}

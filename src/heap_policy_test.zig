@@ -99,6 +99,36 @@ test "an explicit collection returns empty pages and keeps survivors" {
     try testing.expectEqual(total, vm.heap.pages.total);
 }
 
+test "bound functions trace their arguments and pending names across property changes" {
+    for (modes) |mode| {
+        if (mode != .off and !bubali.jit_supported) continue;
+        var vm = try Engine.init(testing.allocator, .{ .jit = mode, .threshold = 2, .gc_interval = 7 });
+        defer vm.deinit();
+        const value = try vm.eval(
+            \\function plus(x,y,z){return this.n+x.n+y.n+z}
+            \\Object.defineProperty(plus,"length",{value:Infinity});
+            \\const a=plus.bind({n:10},{n:20});
+            \\const b=a.bind(null,{n:30});
+            \\Object.defineProperty(a,"name",{value:"renamed"});
+            \\b
+        , "bind.js");
+        try vm.collect();
+        const b = @import("heap.zig").Object.from(value);
+        try testing.expectEqual(@as(u31, 2), b.props.callable().?.bound_prefixes);
+        try testing.expect(b.props.valuePtr("name", false) == null);
+        try testing.expectEqualStrings("bound bound plus", (try vm.get(value, "name")).bytes());
+        try testing.expectEqual(@as(u31, 0), b.props.callable().?.bound_prefixes);
+        try vm.collect();
+        const result = try vm.eval(
+            \\const c=b.bind(null,4);
+            \\Object.defineProperty(b,"name",{get(){return "changed"}});
+            \\[a.name,b.name,b.length,b(2),c.name,c(),b.bind(null).name].join()
+        , "use.js");
+        try testing.expectEqualStrings("renamed,changed,Infinity,62,bound bound bound plus,64,bound changed", result.bytes());
+        try testing.expect(b.props.callable() == null);
+    }
+}
+
 test "callable properties stay compact until their shape changes" {
     for (modes) |mode| {
         if (mode != .off and !bubali.jit_supported) continue;

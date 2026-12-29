@@ -1571,3 +1571,77 @@ test "numeric keys on a nullish base throw at the same bytecode in every tier" {
         if (mode == .optimized) try std.testing.expect(vm.stats.optimized_entries > 0);
     }
 }
+
+test "array expressions publish the previous store and resume once before a getter" {
+    if (!bc.supported) return error.SkipZigTest;
+    var vm = try rt.Engine.init(std.testing.allocator, .{});
+    defer vm.deinit();
+    const result = try vm.eval(
+        \\function scale(s,n) {
+        \\    let sum=0;
+        \\    for (let i=0; i<n; ++i) {
+        \\        const j=i&3;
+        \\        s.dst[j]=(s.src[j]+s.bias)*2;
+        \\        sum += s.dst[j];
+        \\    }
+        \\    return sum;
+        \\}
+        \\const a=[1,2,3,4], b=new Int32Array(4);
+        \\const state={src:a,dst:b,bias:1}, log=[];
+        \\log.push(scale(state,600));
+        \\b[0]=0;
+        \\Object.defineProperty(a,1,{get(){log.push("read",b[0]);return 10;}});
+        \\log.push(scale(state,4),b.join());
+        \\log.join()
+    , "array-expressions.js");
+    try std.testing.expectEqualStrings("4200,read,4,44,4,22,8,10", result.bytes());
+    try std.testing.expect(vm.stats.expression_runs > 400);
+    try std.testing.expect(vm.stats.expression_exits > 0);
+}
+
+test "SSA private work lists expire across collection and escape intact on bailout" {
+    if (!bc.supported) return error.SkipZigTest;
+    var vm = try rt.Engine.init(std.testing.allocator, .{});
+    defer vm.deinit();
+    const first = try vm.eval(
+        \\function Stack(){ this.items = new Array(); }
+        \\Stack.prototype.add = function (x) { this.items.push(x); };
+        \\Stack.prototype.get = function () { return this.items.pop(); };
+        \\Stack.prototype.more = function () { return this.items.length; };
+        \\function total(n, a, b) {
+        \\    const work = new Stack();
+        \\    work.add(a);
+        \\    work.add(b);
+        \\    let result = 0;
+        \\    while (work.more()) result += work.get().value * n;
+        \\    return result;
+        \\}
+        \\const a = {value: 5}, b = {value: 17};
+        \\function round(n) {
+        \\    let sum = 0;
+        \\    for (let i = 0; i < n; i++) sum += total(i % 5, a, b);
+        \\    return sum;
+        \\}
+        \\round(600)
+    , "private.js");
+    try std.testing.expectEqual(@as(f64, 26400), first.asNum());
+    const hits = vm.stats.ssa_reused_arrays;
+    try std.testing.expect(hits > 450);
+    try vm.collect();
+    const again = try vm.eval("round(600)", "after-gc.js");
+    try std.testing.expectEqual(@as(f64, 26400), again.asNum());
+    try std.testing.expect(vm.stats.ssa_reused_arrays > hits + 450);
+    const result = try vm.eval(
+        \\let exposed;
+        \\const saved = Stack.prototype.get;
+        \\Stack.prototype.get = function () {
+        \\    if (!exposed) exposed = this;
+        \\    return this.items.pop();
+        \\};
+        \\round(1);
+        \\Stack.prototype.get = saved;
+        \\exposed.items.push({value: 41});
+        \\[round(700), exposed.items.length, exposed.items[0].value].join()
+    , "escape.js");
+    try std.testing.expectEqualStrings("30800,1,41", result.bytes());
+}

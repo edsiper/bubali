@@ -88,3 +88,45 @@ print(scalar(reset),hits,reset[20].x);
 const proxies=make(55);
 proxies[22]=new Proxy(proxies[22],{get(t,k){hits++;return t[k]},set(t,k,v){hits+=5;t[k]=v;return true}});
 print(step(proxies,0.5),hits,proxies[22].x);
+
+// Adjacent reads can share a receiver only while both shape checks hold.
+function sumFields(data) {
+    let sum=0;
+    for (const p of data) sum+=p.x+p.y;
+    return sum;
+}
+function sumDistinct(left,right) {
+    let sum=0;
+    for (let i=0;i<left.length;i++) sum+=left[i].x+right[i].y;
+    return sum;
+}
+function sumNested(data) {
+    let sum=0;
+    for (const p of data) sum+=p.inner.x+p.inner.y;
+    return sum;
+}
+const primary=Array.from({length:61},(_,i)=>({x:i,y:-2*i}));
+const wide=primary.map(p=>({a:0,b:1,c:2,d:3,y:p.y+2,x:p.x-5}));
+const wrapped=primary.map(p=>({inner:p}));
+for (let i=0;i<90;i++) {
+    sumFields(primary);
+    sumDistinct(primary,wide);
+    sumNested(wrapped);
+}
+let access="";
+const special=[
+    {y:80,x:40}, wide[9], Object.create({x:2,y:8}),
+    {get x(){access+="x";this.y+=6;return 5},y:4},
+    {x:{valueOf(){access+="v";return 9}},get y(){access+="y";return 2}},
+    new Proxy({x:-1,y:0},{get(t,k){access+=k;return t[k]}}),
+    {get x(){access+="!";throw "stop"},get y(){access+="?";return 0}},
+    null, {x:2,y:"!"}
+];
+for (const p of special) {
+    primary[37]=p;
+    wrapped[37].inner=p;
+    for (const f of [sumFields,sumDistinct,sumNested]) {
+        try { print(f(f===sumNested?wrapped:primary,wide),access); }
+        catch(e) { print(e.name||e,access); }
+    }
+}

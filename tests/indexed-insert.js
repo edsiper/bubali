@@ -61,3 +61,31 @@ const a=[];
 write(a,4294967294,11);
 write(a,4294967295,22);
 print(a.length,a[4294967294],a[4294967295]);
+
+// Train the same store on initialized holes, append at capacity boundaries
+// and fill an existing logical length. Preserve the observable property key.
+function fill(a, k, v) { return a[k] = v; }
+for (const n of [0, 1, 2, 3, 5, 8, 16, 31, 32, 64, 127, 193, 513, 2049]) {
+    const empty = [], holes = new Array(n);
+    const values = [undefined, null, "value", {x: n}, -0, NaN, 3.25];
+    let total = 0;
+    for (const target of [empty, holes]) {
+        for (let i = 0; i < n; ++i) {
+            const value = values[i % values.length];
+            if (!Object.is(fill(target, i, value), value) ||
+                !Object.is(target[i], value) || !Object.hasOwn(target, i)) throw Error("lost element");
+        }
+        for (let i = 0; i < n; i += 3) delete target[i];
+        for (let i = 0; i < n; i += 3) total += fill(target, i, i + 1);
+        for (const key of [-0, -1, 1.5, Infinity, NaN, "-0", "01", 4294967295]) fill(target, key, 9);
+        print(n, target.length, Object.keys(target).length, total);
+    }
+}
+let hits = 0;
+const receiver = [0, 1, 2];
+Object.defineProperty(Array.prototype, 3, {
+    configurable: true,
+    set(v) { if (this === receiver) hits += v; }
+});
+try { fill(receiver, 3, 17); } finally { delete Array.prototype[3]; }
+print(hits, receiver.length, Object.hasOwn(receiver, 3));

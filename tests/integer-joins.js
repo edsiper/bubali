@@ -32,3 +32,16 @@ for(const v of values)print(apply(forward,"💡",v),apply(reversed,"\udfff",v),v
 for(const x of [unusual,ordinary,abrupt])for(const y of [ordinary,unusual,abrupt]){
     print(apply(forward,x,y),visits.splice(0).join(),apply(reversed,x,y),visits.splice(0).join());
 }
+
+// Several prefixes have equal byte lengths and different UTF-16 lengths.
+function both(s, n) { return [s + n, n + s]; }
+let checksum = 0;
+const names = ["abc", "aé", "aXY", "a💡", "b".repeat(22), "b".repeat(23)];
+for (let i = 0; i < 2400; ++i) {
+    const s = names[i % names.length];
+    const n = (i >> 3) - 150;
+    const [a,b] = both(s, n);
+    if (a !== s.concat(n) || b !== String(n).concat(s)) throw Error(i);
+    checksum += a.length + b.length + a.charCodeAt(s.length);
+}
+print(checksum);

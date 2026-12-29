@@ -4,6 +4,36 @@ const bc = @import("bytecode.zig");
 const rt = @import("vm.zig");
 const V = bc.Value;
 
+test "SSA array searches retain omitted offsets and resume at the first observable read" {
+    if (!bc.supported) return error.SkipZigTest;
+    var vm = try rt.Engine.init(std.testing.allocator, .{});
+    defer vm.deinit();
+    const warm = try vm.eval(
+        \\function score(o,a,x,k){
+        \\    o.n++;
+        \\    return a.indexOf(x,k)+10*(+a.includes(x))+
+        \\           100*a.lastIndexOf(x,undefined)+1000*a.lastIndexOf(x);
+        \\}
+        \\function run(o,a,x,k){return score(o,a,x,k)}
+        \\const counter={n:0}, row=[2,7,2,7];
+        \\let scoreValue,offsets=0,reads=0,calls=0;
+        \\for(let i=0;i<400;i++)scoreValue=run(counter,row,7,0);
+        \\scoreValue
+    , "search.js");
+    try std.testing.expectEqual(@as(f64, 2911), warm.asNum());
+    try std.testing.expect(vm.stats.ssa_hits > 100);
+    const exits = vm.stats.inline_bailouts;
+    const changed = try vm.eval(
+        \\const converted=run(counter,row,7,{valueOf(){offsets++;return 2}});
+        \\Object.defineProperty(row,0,{get(){reads++;return 7}});
+        \\const getter=run(counter,row,7,0);
+        \\row.includes=function(){calls++;return 8};
+        \\[converted,getter,run(counter,row,7,0),offsets,reads,calls,counter.n].join()
+    , "search-change.js");
+    try std.testing.expectEqualStrings("2913,3010,3080,1,5,1,403", changed.bytes());
+    try std.testing.expect(vm.stats.inline_bailouts > exits);
+}
+
 test "SSA math guards retain the actual callee and run conversions exactly once" {
     if (!bc.supported) return error.SkipZigTest;
     var vm = try rt.Engine.init(std.testing.allocator, .{});
@@ -275,6 +305,36 @@ test "SSA text reads guard primitive indices and preserve UTF-16 and effects at 
         \\log.join()
     , "text-miss.js");
     try std.testing.expectEqualStrings("128161,55357,56481,56481,,NaN,65,65,,NaN,406,406,99,99,407,0,97,42", result.bytes());
+}
+
+test "SSA replacements recover the current closure and convert each argument once" {
+    if (!bc.supported) return error.SkipZigTest;
+    var vm = try rt.Engine.init(std.testing.allocator, .{ .inline_counters = true });
+    defer vm.deinit();
+    const warm = try vm.eval(
+        \\"use strict";
+        \\function create(table) {
+        \\    function convert(x) { return String(x).replace(/[ab]/g, c => table[c]); }
+        \\    return function outer(s) { return convert(s); };
+        \\}
+        \\const table = {a:"!"}, first = create(table), second = create({a:"?"});
+        \\for (let i = 0; i < 500; i++) first("aa");
+        \\first("a") + second("a")
+    , "inline-replace.js");
+    try std.testing.expectEqualStrings("!?", warm.bytes());
+    try std.testing.expect(vm.stats.ssa_hits > 300);
+    try std.testing.expect(vm.stats.regexp_literal_replacements > 300);
+    const exits = vm.stats.inline_bailouts;
+    const changed = try vm.eval(
+        \\const log = [];
+        \\Object.defineProperty(table, "b", {get() { log.push("get"); table.a = "+"; return "B"; }});
+        \\const one = first("aba");
+        \\const two = first({toString() { log.push("str"); return "ba"; }});
+        \\RegExp.prototype[Symbol.replace] = function (s, fn) { return s + this.lastIndex + fn("a"); };
+        \\[one, two, second("ab"), ...log].join()
+    , "inline-replace-exit.js");
+    try std.testing.expectEqualStrings("!B+,B+,ab0?,get,str,get", changed.bytes());
+    try std.testing.expect(vm.stats.inline_bailouts > exits);
 }
 
 test "SSA text search guards ToString, regexp hooks and position conversion" {
@@ -1498,4 +1558,30 @@ test "SSA partial decision trees inline trained builtin branches and preserve ch
     try std.testing.expectEqualStrings("420|0|-1|exec|abc|stop|test|b|1", result.bytes());
     try std.testing.expect(vm.stats.ssa_hits > 570);
     try std.testing.expect(vm.stats.inline_bailouts > 0);
+}
+
+test "SSA excludes null after arithmetic and preserves unordered comparisons" {
+    if (!bc.supported) return error.SkipZigTest;
+    var vm = try rt.Engine.init(std.testing.allocator, .{});
+    defer vm.deinit();
+    const result = try vm.eval(
+        \\function project(x){
+        \\  const n=x-0;
+        \\  return n===false ? 8 : n==null ? 9 : n===n ? n : 7;
+        \\}
+        \\function sum(n,x){
+        \\  let total=0;
+        \\  for(let i=0;i<n;++i) total+=project(x);
+        \\  return total;
+        \\}
+        \\function call(x, n){return sum(n,x)}
+        \\for(let i=0;i<700;++i) call(i,4);
+        \\let seen=0;
+        \\[call(-0,1),call(NaN,1),call(null,1),call(undefined,1),call(true,1),
+        \\ call({valueOf(){++seen;return 4}},1),seen].join()
+    , "compare.js");
+    try std.testing.expectEqualStrings("0,7,0,7,1,4,1", result.bytes());
+    try std.testing.expect(vm.stats.ssa_hits >= 100);
+    try std.testing.expect(vm.stats.ssa.expressions_removed >= 2);
+    try std.testing.expect(vm.stats.ssa.branches_threaded >= 1);
 }

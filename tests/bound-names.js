@@ -29,6 +29,23 @@
     log(abc.bind(null));
     print(seen.join(","));
 
+    // A length getter can change the name before bind reads it.
+    function original(a, b) { return this.n + a + b; }
+    Object.defineProperty(original, "length", {get() {
+        seen.push("length");
+        Object.defineProperty(original, "name", {value: "from-length"});
+        return 3.5;
+    }});
+    const saved = original.bind({n: 5}, 7);
+    const again = saved.bind(null, 11);
+    Object.defineProperty(saved, "name", {value: "changed"});
+    print(saved.name, saved.length, again.name, again.length, again(), seen.join());
+    const edit = again.bind(null);
+    Object.defineProperty(edit, "length", {value: Infinity});
+    Object.defineProperty(edit, "name", {value: {toString(){throw 17}}});
+    const copy = edit.bind(null, 1);
+    print(copy.name, copy.length, copy(), Reflect.ownKeys(copy).join());
+
     for (let i = 1; i <= 8192; i++) {
         f = f.bind(i);
         if ((i & (i-1)) === 0) {

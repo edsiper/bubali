@@ -36,12 +36,15 @@ test {
     _ = @import("jit.zig");
     _ = @import("jit_resume.zig");
     _ = @import("jit_inline.zig");
+    _ = @import("jit_switch.zig");
     _ = @import("jit_inline_calls_test.zig");
     _ = @import("jit_inline_indexed_test.zig");
     _ = @import("jit_inline_loops_test.zig");
     _ = @import("jit_inline_objects_test.zig");
     _ = @import("jit_inline_values_test.zig");
+    _ = @import("jit_literal.zig");
     _ = @import("jit_pattern.zig");
+    _ = @import("jit_rows.zig");
     _ = @import("pattern_first.zig");
     _ = @import("heap.zig");
     _ = @import("heap_budget_test.zig");
@@ -99,6 +102,38 @@ test "optimized register loops preserve comparisons and can fall back" {
     try std.testing.expectEqual(3, vm_instance.stats.register_loops);
     try std.testing.expectEqual(4, vm_instance.stats.register_loop_entries);
     try std.testing.expect(vm_instance.stats.deoptimizations != 0);
+}
+
+test "scaled running sums preserve signed zero and accept changing factors in register loops" {
+    for ([_]JitMode{ .off, .auto, .optimized }) |mode| {
+        if (mode != .off and !jit_supported) continue;
+        var engine = try Engine.init(std.testing.allocator, .{ .jit = mode, .threshold = 4 });
+        defer engine.deinit();
+        const value = try engine.eval(
+            \\function left(a,k,t,n) {
+            \\  for(let i=0;i<n;i++) t=k*(t+a[i]);
+            \\  return t;
+            \\}
+            \\function right(a,k,t,n) {
+            \\  for(let i=0;i<n;i++) t=(t-a[i])*k;
+            \\  return t;
+            \\}
+            \\const a=new Float64Array(64).fill(1);
+            \\for (let j=0;j<80;j++) { left(a,1,0,64); right(a,1,0,64) }
+            \\const result=[left(a,1,0,64),right(a,1,0,64),left(a,2,0,5),
+            \\  right(a,-2,0,3),left(a,-1,2,1),right(a,0.5,0,2),
+            \\  left(a,NaN,0,1),right(a,Infinity,0,1),left(a,0,Infinity,1)];
+            \\a.fill(-0);
+            \\result.push(Object.is(left(a,1,-0,64),-0));
+            \\a.fill(0);
+            \\result.push(Object.is(right(a,1,-0,64),-0));
+            \\let conversions=0;
+            \\result.push(left(a,{valueOf(){conversions++;return 2}},1,4),conversions);
+            \\result.join()
+        , "scale.js");
+        try std.testing.expectEqualStrings("64,-64,62,6,-3,-0.75,NaN,-Infinity,NaN,true,true,16,4", value.bytes());
+        if (mode != .off) try std.testing.expect(engine.stats.register_loop_entries >= 100);
+    }
 }
 
 test "fuel limits apply to optimized loops" {
@@ -466,6 +501,45 @@ test "arrow constructors, eval closures and cached template identities survive c
     try std.testing.expectEqualStrings("true,true,2,6,3,true,7", value.bytes());
 }
 
+test "long microtask chains retain only the active job and pending callbacks" {
+    var engine = try Engine.init(std.testing.allocator, .{ .gc_interval = 107 });
+    defer engine.deinit();
+    const result = try engine.eval(
+        \\let n = 0, seen = 0;
+        \\function tick() {
+        \\  if (++n < 8000) queueMicrotask(tick);
+        \\}
+        \\queueMicrotask(tick);
+        \\Promise.resolve().then(() => { seen = n; });
+        \\({done: true})
+    , "queued.js");
+    try std.testing.expect(result.isObject());
+    try std.testing.expect(engine.jobs.buffer.len < 64);
+    try std.testing.expectEqual(0, engine.jobs.len);
+    try std.testing.expectEqual(8000, (try engine.eval("seen === 1 && n", "check.js")).asNum());
+}
+
+test "a failed job leaves already queued and newly queued reactions in FIFO order" {
+    var engine = try Engine.init(std.testing.allocator, .{});
+    defer engine.deinit();
+    try std.testing.expectError(error.Exception, engine.eval(
+        \\let order = [];
+        \\queueMicrotask(() => {
+        \\  order.push(1);
+        \\  Promise.resolve(3).then(n => order.push(n));
+        \\  for (let n = 4; n < 128; n++) queueMicrotask(() => order.push(n));
+        \\  throw "stop";
+        \\});
+        \\Promise.resolve(2).then(n => order.push(n));
+    , "enqueue.js"));
+    try std.testing.expectEqualStrings("stop", @import("promises.zig").takeException(&engine).bytes());
+    try std.testing.expectEqual(126, engine.jobs.len);
+    try engine.collect();
+    try engine.drainJobs();
+    const ordered = try engine.eval("order.length === 127 && order.every((n, i) => n === i + 1)", "order.js");
+    try std.testing.expect(ordered.is(Value.yes));
+}
+
 test "weak handles clear before finalization and unregister cancels queued cleanup" {
     var vm_instance = try Engine.init(std.testing.allocator, .{});
     defer vm_instance.deinit();
@@ -642,6 +716,42 @@ test "live inline caches trace target code and keys from other compilation units
     _ = try vm1.eval("lookup=invoke=null", "end.js");
     try vm1.collect();
     try std.testing.expectEqual(0, vm1.programs.items.len);
+}
+
+test "timer roots cover active arguments, pending callbacks and async collection" {
+    var machine = try Engine.init(std.testing.allocator, .{ .io = std.testing.io });
+    defer machine.deinit();
+    var shell = Shell{ .started = std.Io.Clock.awake.now(std.testing.io), .expose_gc = true };
+    defer shell.deinit(&machine);
+    try shell.install(&machine);
+    const n = machine.retained.items.len;
+    _ = try machine.eval(
+        \\let sum = 0, runs = 0, collected = false;
+        \\(function () {
+        \\  const ids = [];
+        \\  for (let i = 0; i < 96; ++i) {
+        \\    ids.push(setTimeout((v, w) => {
+        \\      if (i % 16 === 0) gc();
+        \\      sum += v.i + w[0] + i;
+        \\    }, 0, {i}, [i]));
+        \\  }
+        \\  for (let i = 1; i < ids.length; i += 2) clearTimeout(ids[i]);
+        \\  gc({execution: "async"}).then(() => collected = true);
+        \\  const id = setInterval(function (extra) {
+        \\    gc();
+        \\    runs += extra.n;
+        \\    queueMicrotask(() => { clearInterval(id); gc(); });
+        \\  }, 0, {n: 7});
+        \\})();
+    , "timer-roots.js");
+    try std.testing.expectEqual(n, machine.retained.items.len);
+    try machine.collect();
+    try shell.runEvents(&machine);
+    try std.testing.expectEqual(0, shell.timers.count());
+    try std.testing.expect(machine.native_roots == null);
+    try std.testing.expectEqual(n, machine.retained.items.len);
+    const result = try machine.eval("[sum, runs, collected].join()", "result.js");
+    try std.testing.expectEqualStrings("6768,7,true", result.bytes());
 }
 
 test "shell retains scheduled callbacks and roots until microtask checkpoints" {
@@ -1397,6 +1507,29 @@ test "a global binding cache follows its realm and invalidates on lexical and de
     try std.testing.expect(engine.stats.global_hits >= 4);
 }
 
+test "typeof reuses initialized globals only while the realm and binding match" {
+    if (!jit_supported) return error.SkipZigTest;
+    var engine = try Engine.init(std.testing.allocator, .{ .jit = .optimized });
+    defer engine.deinit();
+    const code = try engine.compile("typeof item", "type.js");
+    defer engine.releaseCode(code);
+    try std.testing.expectEqualStrings("undefined", (try engine.run(code)).bytes());
+    _ = try engine.eval("globalThis.item = true", "install.js");
+    try std.testing.expectEqualStrings("boolean", (try engine.run(code)).bytes());
+    const hits = engine.stats.global_hits;
+    try std.testing.expectEqualStrings("boolean", (try engine.run(code)).bytes());
+    try std.testing.expect(engine.stats.global_hits > hits);
+    const other = try engine.createRealm();
+    const original = engine.enterRealm(other);
+    try std.testing.expectEqualStrings("undefined", (try engine.run(code)).bytes());
+    _ = try engine.eval("let item = 31", "declare.js");
+    try std.testing.expectEqualStrings("number", (try engine.run(code)).bytes());
+    _ = engine.enterRealm(original);
+    try std.testing.expectEqualStrings("boolean", (try engine.run(code)).bytes());
+    _ = try engine.eval("let item = 'local'", "shadow.js");
+    try std.testing.expectEqualStrings("string", (try engine.run(code)).bytes());
+}
+
 test "strict global references resolve before RHS evaluation and search the prototype chain" {
     // ECMA-262 AssignmentEvaluation and PutValue preserve the original
     // reference. HasBinding on the object environment uses HasProperty.
@@ -1752,9 +1885,33 @@ test "native singleton comparisons keep the exceptional HTMLDDA semantics" {
     try engine.builtin(engine.globalObject(), "special", special);
     const result = try engine.eval(
         \\function test(o){return o==null && !(o!=null) && o!==null && o!==false && !o && (o??42)===o;}
-        \\test(special) && !test({}) && !test(null);
+        \\let reads = 0;
+        \\const holder = {get child() { ++reads; return {value: special}; }};
+        \\function left(o){return null == o.child.value && null !== o.child.value && false !== o.child.value}
+        \\test(special) && !test({}) && !test(null) && left(holder) && reads === 3;
     , "special.js");
     try std.testing.expect(result.is(Value.yes));
+}
+
+test "interpreter profiles still count register operations and branches" {
+    const Op = @import("bytecode.zig").Op;
+    var engine = try Engine.init(std.testing.allocator, .{ .jit = .off, .profile = true });
+    defer engine.deinit();
+    const result = try engine.eval(
+        \\function sum(n) { return n === 0 ? 1 : n + sum(n - 1) }
+        \\sum(2)
+    , "profile-registers.js");
+    try std.testing.expect(result.is(Value.int(4)));
+    for (engine.profiles.items) |entry| {
+        if (!std.mem.eql(u8, entry.name, "sum")) continue;
+        try std.testing.expectEqual(3, entry.calls);
+        try std.testing.expectEqual(0, entry.native);
+        try std.testing.expectEqual(3, entry.helpers[@backingInt(Op.argument)]);
+        try std.testing.expect(entry.helpers[@backingInt(Op.read_local)] >= 3);
+        try std.testing.expectEqual(3, entry.helpers[@backingInt(Op.if_true)] + entry.helpers[@backingInt(Op.if_false)]);
+        return;
+    }
+    return error.MissingProfile;
 }
 
 test "profile survives a code release and collection" {
@@ -1804,6 +1961,38 @@ test "polymorphic paths and field transitions invalidate after a descriptor chan
     try std.testing.expectEqual(8975, result.asNum());
     try std.testing.expect(engine.stats.path_hits > 0);
     try std.testing.expect(engine.stats.transition_hits > 0);
+}
+
+test "computed field additions reuse names across collections and recheck inherited setters" {
+    var engine = try Engine.init(std.testing.allocator, .{ .threshold = 2, .gc_interval = 17 });
+    defer engine.deinit();
+    const before = try engine.eval(
+        \\const p = {};
+        \\function write(n) {
+        \\  const key = "field" + (n % 3);
+        \\  const o = Object.create(p);
+        \\  o[key] = n;
+        \\  return Object.hasOwn(o, key) ? o[key] : -1;
+        \\}
+        \\function run() {
+        \\  let sum = 0;
+        \\  for (let i = 0; i < 96; ++i) sum += write(i);
+        \\  return sum;
+        \\}
+        \\run()
+    , "add.js");
+    try std.testing.expectEqual(4560, before.asNum());
+    const hits = engine.stats.transition_hits;
+    try std.testing.expect(hits > 0);
+    try engine.collect();
+    const after = try engine.eval(
+        \\let received = 0;
+        \\Object.defineProperty(p, "field1", {set(x) {received += x}});
+        \\run()
+    , "setter.js");
+    try std.testing.expectEqual(3008, after.asNum());
+    try std.testing.expect(engine.stats.transition_hits > hits);
+    try std.testing.expectEqual(1520, (try engine.eval("received", "check.js")).asNum());
 }
 
 test "hot polymorphic calls preserve exceptions and restore all frame state" {
@@ -2376,6 +2565,26 @@ test "Wasm self calls keep live operands and restart pure functions on depth ove
     }
 }
 
+test "Wasm recursive results respect the argument, width and remaining depth" {
+    if (!jit_supported) return error.SkipZigTest;
+    var engine = try Engine.init(std.testing.allocator, .{ .jit = .optimized });
+    defer engine.deinit();
+    const source = try engine.registerWasmModule(@embedFile("wasm/testdata/memo.wasm"), "memo.wasm");
+    try engine.builtin(engine.globalObject(), "m", source);
+    const out = try engine.eval(
+        \\const {stride, wide, depth, change} = new WebAssembly.Instance(m).exports;
+        \\[stride(33), wide(10), change(10), depth(63)].join()
+    , "memo.js");
+    try std.testing.expectEqualStrings("16,3779571223061,55,63", out.bytes());
+    const functions = @import("wasm/store.zig").module(source).functions;
+    for (functions[0..3]) |f| try std.testing.expect(f.recursive_memo);
+    try std.testing.expect(!functions[3].recursive_memo);
+    try std.testing.expectEqual(4, engine.stats.wasm_recursive_entries);
+    try std.testing.expectEqual(0, engine.stats.wasm_recursive_exits);
+    try std.testing.expectEqual(66, (try engine.eval("depth(100)", "exhaust.js")).asNum());
+    try std.testing.expectEqual(1, engine.stats.wasm_recursive_exits);
+}
+
 test "Wasm address guards restart before the first store on the trapping iteration" {
     if (!jit_supported) return error.SkipZigTest;
     var engine = try Engine.init(std.testing.allocator, .{ .jit = .optimized });
@@ -2395,6 +2604,34 @@ test "Wasm address guards restart before the first store on the trapping iterati
     const ok = try engine.eval("memory.grow(1);visit(65528,10)", "grown.js");
     try std.testing.expectEqual(95, ok.asNum());
     try std.testing.expectEqual(steps, engine.stats.wasm_interpreter_steps);
+}
+
+test "Wasm unsigned loop bounds cover the carried address and the entire access" {
+    if (!jit_supported) return error.SkipZigTest;
+    var engine = try Engine.init(std.testing.allocator, .{ .jit = .optimized });
+    defer engine.deinit();
+    const source = try engine.registerWasmModule(@embedFile("wasm/testdata/loop-conditions.wasm"), "loop-conditions.wasm");
+    try engine.builtin(engine.globalObject(), "m", source);
+    const end = try engine.eval(
+        \\const memory = new WebAssembly.Memory({initial:1, maximum:2});
+        \\const {bounded, beyond, unrelated, shared, wide} =
+        \\    new WebAssembly.Instance(m, {env: {memory}}).exports;
+        \\bounded(65528)
+    , "bounded.js");
+    try std.testing.expectEqual(65532, end.asNum());
+    try std.testing.expectEqual(1, engine.stats.wasm_memory_loops);
+    try std.testing.expect(engine.stats.wasm_folded >= 2);
+    try std.testing.expectEqual(0, engine.stats.wasm_interpreter_steps);
+    const out = try engine.eval(
+        \\let caught = 0;
+        \\for (const [fn,p] of [[bounded,65535], [beyond,65530], [unrelated,65530]]) {
+        \\    try { fn(p) } catch (e) { if (e instanceof WebAssembly.RuntimeError) ++caught; }
+        \\}
+        \\[caught, new Uint8Array(memory.buffer,65528).join(), shared(17), wide(2147483640n)].join()
+    , "boundary.js");
+    try std.testing.expectEqualStrings("3,1,1,7,7,6,0,0,1,16,2147483648", out.bytes());
+    try std.testing.expectEqual(3, engine.stats.wasm_memory_loops);
+    try std.testing.expectEqual(65533, (try engine.eval("memory.grow(1);beyond(65530)", "grow.js")).asNum());
 }
 
 test "Wasm JS import specializations check the live instance and call depth" {
@@ -3149,7 +3386,7 @@ test "sweeping inline records respects mixed layouts, survivors and the nursery 
     try e.collect();
     const initial = e.heap.live;
     const proto = e.proto(.object);
-    const anchor = try e.heap.plain(proto, .ordinary);
+    const anchor = try e.heap.plainRecord(proto);
     try e.retain(anchor);
     try e.collect();
     try std.testing.expectEqual(initial + 1, e.heap.live);
@@ -3161,7 +3398,10 @@ test "sweeping inline records respects mixed layouts, survivors and the nursery 
     var roots: [8]Value = undefined;
     for (&roots, 0..) |*root, k| {
         for (0..257) |i| {
-            const v = try e.heap.plain(proto, .ordinary);
+            // The private list lives in a separate pool. Break otherwise
+            // consecutive runs with both a different pool and a large array.
+            if (i == 90) _ = try e.array(&.{ Value.zero, Value.zero, Value.zero, Value.zero, Value.zero });
+            const v = if (i == 45) try e.heap.plain(proto, .ordinary) else try e.heap.plainRecord(proto);
             const obj = Object.from(v);
             try obj.put(e.a, "x", .{ .value = Value.int(i + k) });
             if (i == 27 or i == 189) {
@@ -3179,9 +3419,9 @@ test "sweeping inline records respects mixed layouts, survivors and the nursery 
     e.heap.threshold = e.heap.live;
     try e.safepoint();
     try std.testing.expectEqual(1, e.heap.minor_collections);
-    try std.testing.expectEqual(256 * roots.len, e.heap.freed - before);
+    try std.testing.expectEqual(257 * roots.len, e.heap.freed - before);
     try std.testing.expectEqual(initial + 1 + roots.len, e.heap.live);
-    for (0..512) |_| _ = try e.heap.plain(proto, .ordinary);
+    for (0..512) |_| _ = try e.heap.plainRecord(proto);
     try e.collect();
     try std.testing.expectEqual(initial + roots.len, e.heap.live);
     for (roots, 0..) |v, i| {
@@ -3190,6 +3430,62 @@ test "sweeping inline records respects mixed layouts, survivors and the nursery 
     }
     try e.collect();
     try std.testing.expectEqual(initial, e.heap.live);
+}
+
+test "fresh literal batches preserve late property storage and young edges across collections" {
+    const Object = @import("heap.zig").Object;
+    var e = try Engine.init(std.testing.allocator, .{});
+    defer e.deinit();
+    const proto = e.proto(.object);
+    var site = @import("bytecode.zig").Literal{ .names = &.{ "x", "y" }, .sparse_indices = false };
+    const owner = try e.heap.plainRecord(proto);
+    try e.retain(owner);
+    try Object.from(owner).initLiteral(e.a, &site, &.{ Value.zero, Value.zero });
+    try e.collect();
+    const initial = e.heap.live;
+    const n = 2801;
+    var columns: [2 * n]Value = undefined;
+    for (&columns, 0..) |*entry, i| entry.* = Value.int(i);
+    var rows: [n]Value = undefined;
+    for (0..5) |pass| {
+        try e.heap.literalBatch(proto, &site, &columns, n, &rows);
+        // Force different destruction paths on separate pages. The test
+        // allocator will catch an external store lost in a bulk release.
+        for ([_][]const u8{ "a", "b", "c" }) |key| try e.put(rows[701], key, rows[1]);
+        _ = try Object.from(rows[1455]).dictionaryStorage(e.a);
+        _ = try Object.from(rows[2360]).describeFields(e.a);
+        try e.put(owner, "x", rows[pass + 41]);
+        try e.put(rows[pass + 41], "y", rows[n - 2]);
+        const before = e.heap.freed;
+        e.heap.threshold = e.heap.live;
+        try e.safepoint();
+        try std.testing.expect(e.heap.freed >= before + n - 2);
+        try std.testing.expect(e.heap.batch_nursery);
+        const held = try e.get(owner, "x");
+        try std.testing.expectEqual(pass == 0, Object.from(held).header.old);
+        try std.testing.expectEqual(Value.int(pass + 41).bits, (try e.get(held, "x")).bits);
+        const child = try e.get(held, "y");
+        try std.testing.expectEqual(Value.int(2 * n - 2).bits, (try e.get(child, "y")).bits);
+    }
+    // A higher survival rate turns aging off again.
+    try e.heap.literalBatch(proto, &site, &columns, n, &rows);
+    const keep = try e.array(rows[0..1200]);
+    try e.retain(keep);
+    e.heap.threshold = e.heap.live;
+    try e.safepoint();
+    try std.testing.expect(!e.heap.batch_nursery);
+    try std.testing.expectEqual(Value.int(825).bits, (try e.get(rows[825], "x")).bits);
+    e.release(keep);
+    // A fixed interval always wins, even when the whole batch dies.
+    e.heap.target_interval = 500;
+    try e.heap.literalBatch(proto, &site, &columns, n, &rows);
+    e.heap.threshold = e.heap.live;
+    try e.safepoint();
+    try std.testing.expect(!e.heap.batch_nursery);
+    try std.testing.expectEqual(e.heap.live + 500, e.heap.threshold);
+    try e.collect();
+    try std.testing.expectEqual(initial + 2, e.heap.live);
+    e.release(owner);
 }
 
 test "d8 import attributes and inline modules preserve identity, source and evaluation order" {
@@ -3212,6 +3508,99 @@ test "d8 import attributes and inline modules preserve identity, source and eval
         , "main.mjs");
         try e.collect();
         try std.testing.expectEqualStrings("true,1,true,true,hello/%20/../world,42,url,a,b,TypeError,Error", (try e.get(ns, "result")).bytes());
+    }
+}
+
+test "for-in shares only the name snapshot and drops its weak reference at GC" {
+    const iterator = @import("iterator.zig");
+    const Object = @import("heap.zig").Object;
+    var e = try Engine.init(std.testing.allocator, .{});
+    defer e.deinit();
+    const objects = try e.eval("globalThis.pair = [{a:1,b:2},{a:3,b:4}]", "names.js");
+    const pair = Object.from(objects).itemSlice();
+    const left = (try iterator.plainEnumeration(&e, pair[0])).?;
+    const right = (try iterator.plainEnumeration(&e, pair[1])).?;
+    const keys = Object.from(left).data.iterator.target;
+    try std.testing.expect(keys.is(Object.from(right).data.iterator.target));
+    try std.testing.expectEqualStrings("a", (try iterator.next(&e, left)).value.bytes());
+    try std.testing.expectEqualStrings("a", (try iterator.next(&e, right)).value.bytes());
+    try e.retain(right);
+    defer e.release(right);
+    try e.collect();
+    for (e.heap.enumeration_keys) |slot| try std.testing.expect(slot.keys.is(Value.undef));
+    try std.testing.expectEqualStrings("b", (try iterator.next(&e, right)).value.bytes());
+    _ = try e.eval("Object.defineProperty(Object.prototype,'inherited',{value:5,configurable:true})", "hidden.js");
+    try std.testing.expect(try iterator.plainEnumeration(&e, pair[0]) != null);
+    _ = try e.eval("Object.defineProperty(Object.prototype,'inherited',{enumerable:true})", "reveal.js");
+    try std.testing.expect(try iterator.plainEnumeration(&e, pair[1]) == null);
+    _ = try e.eval("delete Object.prototype.inherited", "remove.js");
+    try std.testing.expect(try iterator.plainEnumeration(&e, pair[1]) != null);
+}
+
+test "dense key names survive an active interval and leave the roots on idle or explicit GC" {
+    const Object = @import("heap.zig").Object;
+    var e = try Engine.init(std.testing.allocator, .{});
+    defer e.deinit();
+    try e.collect();
+    const first = try e.eval(
+        \\const view=new Uint16Array(1024);
+        \\const saved=Object.keys(view);
+        \\saved[511]="edited";
+        \\saved
+    , "index-names.js");
+    const cache = e.index_keys;
+    try std.testing.expect(cache.isObject() and !cache.is(first));
+    try std.testing.expectEqual(1024, Object.from(cache).itemSlice().len);
+    e.heap.threshold = e.heap.live;
+    try e.safepoint();
+    try std.testing.expect(e.index_keys.is(cache));
+    try std.testing.expect(!e.index_keys_used);
+    const again = try e.eval(
+        \\const next=Object.keys(view.subarray(0,600));
+        \\[saved[511],next[511],next[512],next[599],next.length].join()
+    , "reuse.js");
+    try std.testing.expectEqualStrings("edited,511,512,599,600", again.bytes());
+    try std.testing.expect(e.index_keys.is(cache) and e.index_keys_used);
+    for (0..2) |_| {
+        e.heap.threshold = e.heap.live;
+        try e.safepoint();
+    }
+    try std.testing.expect(e.index_keys.is(Value.undef));
+    _ = try e.eval("Object.keys(view)", "repopulate.js");
+    try std.testing.expect(e.index_keys.isObject());
+    try e.collect();
+    try std.testing.expect(e.index_keys.is(Value.undef));
+    const kept = try e.eval("saved[1023] + '/' + next[599]", "retained.js");
+    try std.testing.expectEqualStrings("1023/599", kept.bytes());
+}
+
+test "large enumerations share a bounded prefix and trace the rest with each result" {
+    const Object = @import("heap.zig").Object;
+    var e = try Engine.init(std.testing.allocator, .{});
+    defer e.deinit();
+    _ = try e.eval(
+        \\const names=Object.keys(new Uint8Array(33000));
+        \\const digits=Object.keys(new Array(33001).fill(0));
+        \\names[32767]="a"; names[32768]="b";
+    , "large-keys.js");
+    try std.testing.expect(e.index_keys.isObject());
+    try std.testing.expectEqual(32768, Object.from(e.index_keys).itemSlice().len);
+    try e.collect();
+    try std.testing.expect(e.index_keys.is(Value.undef));
+    const after = try e.eval(
+        \\[names.length,names[32767],names[32768],names[32999],
+        \\ digits.length,digits[32767],digits[32768],digits[33000]].join()
+    , "large-keys-retained.js");
+    try std.testing.expectEqualStrings("33000,a,b,32999,33001,32767,32768,33000", after.bytes());
+}
+
+test "metered enumeration does not retain private index arrays" {
+    for ([_]Options{ .{ .fuel = 100_000 }, .{ .max_heap_bytes = 16 * 1024 * 1024 } }) |options| {
+        var e = try Engine.init(std.testing.allocator, options);
+        defer e.deinit();
+        const answer = try e.eval("Object.keys(new Uint8Array(513))[512]", "metered-keys.js");
+        try std.testing.expectEqualStrings("512", answer.bytes());
+        try std.testing.expect(e.index_keys.is(Value.undef));
     }
 }
 
@@ -3427,6 +3816,66 @@ test "typed condition assignments keep masked reads and updated values in order"
     try std.testing.expectEqualStrings("2,2,-3,ktt", misses.bytes());
 }
 
+test "row loops restore the final indices and guard the entire output" {
+    if (!jit_supported) return error.SkipZigTest;
+    const program =
+        \\function rows(a,b,n,p,x) {
+        \\  var row,i,k,sum;
+        \\  for(row=0;row<n;++row){
+        \\    k=row*p;
+        \\    sum=0;
+        \\    for(i=0;i<32;i++){
+        \\      sum=a[k]=x*(sum+b[k]);
+        \\      ++k;
+        \\    }
+        \\  }
+        \\  return [row,i,k,sum,a[31],a[303]].join();
+        \\}
+        \\let a=new Array(340).fill(0), b=new Array(340).fill(3);
+        \\for(let j=0;j<40;j++)rows(a,b,9,34,j%2);
+        \\rows(a,b,9,34,1)
+    ;
+    for ([_]JitMode{ .auto, .optimized }) |tier| {
+        var e = try Engine.init(std.testing.allocator, .{ .jit = tier, .threshold = 3 });
+        defer e.deinit();
+        const result = try e.eval(program, "rows.js");
+        try std.testing.expectEqualStrings("9,32,304,96,96,96", result.bytes());
+        const count = e.stats.row_cells;
+        try std.testing.expect(count >= 8 * 32);
+        // A late hole must run the getter at the original position.
+        const guarded = try e.eval(
+            \\let seen=0;
+            \\Object.defineProperty(b,261,{get(){seen+=a[260];return 7;}});
+            \\a.fill(0);
+            \\rows(a,b,9,34,1);
+            \\[seen,a[261],a[269]].join()
+        , "guard.js");
+        try std.testing.expectEqualStrings("69,76,100", guarded.bytes());
+        try std.testing.expectEqual(count, e.stats.row_cells);
+        const view_count = e.stats.row_cells;
+        const view = try e.eval(
+            \\let values=new Float64Array(800);
+            \\values.fill(2);
+            \\const head=values.subarray(0,340), tail=values.subarray(400);
+            \\for(let j=0;j<30;++j)rows(head,tail,8,34,1);
+            \\rows(head,tail,8,34,1)
+        , "views.js");
+        try std.testing.expectEqualStrings("8,32,270,64,64,2", view.bytes());
+        try std.testing.expect(e.stats.row_cells > view_count);
+    }
+
+    var bounded = try Engine.init(std.testing.allocator, .{ .jit = .auto, .threshold = 2, .fuel = 1000 });
+    defer bounded.deinit();
+    try std.testing.expectError(error.ExecutionLimit, bounded.eval(program, "limit.js"));
+    try std.testing.expectEqual(@as(u64, 0), bounded.stats.row_cells);
+
+    var stop = std.atomic.Value(bool).init(false);
+    var interruptible = try Engine.init(std.testing.allocator, .{ .jit = .optimized, .interrupt = &stop });
+    defer interruptible.deinit();
+    _ = try interruptible.eval(program, "interrupt.js");
+    try std.testing.expectEqual(@as(u64, 0), interruptible.stats.row_cells);
+}
+
 test "counted typed spans preserve the stopping comparison and group boundary" {
     if (!jit_supported) return error.SkipZigTest;
     for ([_]bool{ false, true }) |counters| {
@@ -3470,6 +3919,54 @@ test "counted typed spans preserve the stopping comparison and group boundary" {
         , "bounds.js");
         try std.testing.expectEqualStrings("true,100,0,2", fallback.bytes());
     }
+}
+
+test "counted typed copies observe overlap, unused remainders and the original bounds" {
+    if (!jit_supported) return error.SkipZigTest;
+    var e = try Engine.init(std.testing.allocator, .{ .jit = .auto, .threshold = 3 });
+    defer e.deinit();
+    const result = try e.eval(
+        \\function pair(d,i,s,j,n) {
+        \\    do { d[i++]=s[j++]; d[i++]=s[j++]; n-=2; } while(n>1);
+        \\    return [i,j,n].join();
+        \\}
+        \\const buf = Uint16Array.of(1,2,3,4,5,6,7);
+        \\for(let k=0;k<50;k++) pair(buf,2,buf,0,5);
+        \\pair(buf.subarray(2),0,buf.subarray(1),0,5)+" "+buf
+    , "copy.js");
+    try std.testing.expectEqualStrings("4,4,1 1,2,2,2,2,2,7", result.bytes());
+    const copies = e.stats.typed_copies;
+    try std.testing.expect(copies > 0);
+    const exits = try e.eval(
+        \\const out = new Uint16Array(4);
+        \\const a = pair(out,0,buf,6,4)+" "+out;
+        \\const b = pair(out,1,buf,1,0)+" "+out;
+        \\const c = pair(out,0,Float64Array.of(3.75,8.25),0,2)+" "+out;
+        \\[a,b,c].join("|")
+    , "bounds.js");
+    try std.testing.expectEqualStrings("4,10,0 7,0,0,0|3,3,-2 7,2,2,0|2,2,0 3,8,2,0", exits.bytes());
+    try std.testing.expectEqual(copies, e.stats.typed_copies);
+}
+
+test "counted typed copies keep cancellation and fuel checks" {
+    if (!jit_supported) return error.SkipZigTest;
+    const source =
+        \\function copy(a,i,b,j,n){while(n>0){a[i++]=b[j++]; --n} return i}
+        \\const x=new Uint8Array(4096),y=new Uint8Array(4096);
+        \\for(let k=0;k<8;k++) copy(x,0,y,0,4);
+        \\copy(x,0,y,0,4096)
+    ;
+    var limited = try Engine.init(std.testing.allocator, .{ .jit = .optimized, .fuel = 512 });
+    defer limited.deinit();
+    try std.testing.expectError(error.ExecutionLimit, limited.eval(source, "bounded.js"));
+    try std.testing.expectEqual(0, limited.stats.typed_copies);
+    var stop = std.atomic.Value(bool).init(false);
+    var e = try Engine.init(std.testing.allocator, .{ .jit = .optimized, .interrupt = &stop });
+    defer e.deinit();
+    try std.testing.expectEqual(4096, (try e.eval(source, "watch.js")).asNum());
+    try std.testing.expectEqual(0, e.stats.typed_copies);
+    stop.store(true, .release);
+    try std.testing.expectError(error.ExecutionLimit, e.eval("copy(x,0,y,0,4096)", "stop.js"));
 }
 
 test "counted typed spans charge the normal backedges for bounded and interruptible engines" {
@@ -3623,6 +4120,76 @@ test "integer state loops commit all writes together and resume before a failing
         try std.testing.expectEqual(misses, e.stats.state_loops);
         try std.testing.expectEqual(0, e.stats.fallbacks);
     }
+}
+
+test "integer state loops preserve signed conversions of shared unsigned loads" {
+    if (!jit_supported) return error.SkipZigTest;
+    var e = try Engine.init(std.testing.allocator, .{ .jit = .auto, .threshold = 3 });
+    defer e.deinit();
+    const trained = try e.eval(
+        \\function step(s,n) {
+        \\    let i=0;
+        \\    do {
+        \\        s.x=s.a[i]|0;
+        \\        s.y=s.a[i]^0;
+        \\        s.z=s.a[i]>>0;
+        \\        s.a[i]=(s.a[i]+1)|0;
+        \\    } while (++i<n);
+        \\    return [s.x,s.y,s.z,s.a[n-1]].join();
+        \\}
+        \\function state(n) { return {x:0,y:0,z:0,a:new Uint32Array(32).fill(n)} }
+        \\for (let i=0;i<60;++i) step(state(i),32);
+        \\step(state(0x80000000),32)
+    , "unsigned.js");
+    try std.testing.expectEqualStrings("-2147483648,-2147483648,-2147483648,2147483649", trained.bytes());
+    try std.testing.expect(e.stats.state_loops > 0);
+    try e.collect();
+    const before = e.stats.state_iterations;
+    const changed = try e.eval("step(state(0xffffffff),32)", "next.js");
+    try std.testing.expectEqualStrings("-1,-1,-1,0", changed.bytes());
+    try std.testing.expectEqual(32, e.stats.state_iterations - before);
+}
+
+test "integer state loops keep independent stores and values across a forward join" {
+    if (!jit_supported) return error.SkipZigTest;
+    var e = try Engine.init(std.testing.allocator, .{ .jit = .auto, .threshold = 4 });
+    defer e.deinit();
+    const warm = try e.eval(
+        \\function choose(src, dst, n) {
+        \\    let i=0, x=0, delta=0, sum=0;
+        \\    do {
+        \\        x=src[i];
+        \\        if ((x & 1) === 0) {
+        \\            dst[i]=x+5;
+        \\            delta=x;
+        \\        } else {
+        \\            dst[i]=x-7;
+        \\            delta=0-x;
+        \\        }
+        \\        sum=(sum+delta)|0;
+        \\    } while (++i<n);
+        \\    return sum;
+        \\}
+        \\const src=new Uint16Array(256), dst=new Int16Array(256);
+        \\for (let i=0;i<256;i++) src[i]=i;
+        \\let total;
+        \\for (let i=0;i<64;i++) total=choose(src,dst,256);
+        \\[total,dst[0],dst[1],dst[254],dst[255]].join()
+    , "joined.js");
+    try std.testing.expectEqualStrings("-128,5,-6,259,248", warm.bytes());
+    try e.collect();
+    const before = e.stats;
+    const full = try e.eval("choose(src,dst,256)", "full.js");
+    try std.testing.expectEqual(-128, full.asNum());
+    try std.testing.expectEqual(256, e.stats.state_iterations - before.state_iterations);
+    try std.testing.expectEqual(before.state_shortcuts, e.stats.state_shortcuts);
+    try std.testing.expectEqual(before.state_exits, e.stats.state_exits);
+    const partial = try e.eval(
+        \\dst.fill(0);
+        \\[choose(src,dst.subarray(0,129),256),dst[127],dst[128],dst[129]].join()
+    , "short.js");
+    try std.testing.expectEqualStrings("-128,120,133,0", partial.bytes());
+    try std.testing.expect(e.stats.state_exits > before.state_exits);
 }
 
 test "integer state loops guard inlined targets and refresh fixed views after collection" {
@@ -4100,7 +4667,7 @@ test "grouped parameter copies preserve missing arguments and skip boxed binding
     var e = try Engine.init(std.testing.allocator, .{ .jit = .optimized, .dialect = .{ .lazy = false } });
     defer e.deinit();
     const code = try e.compile(
-        \\function plain(a,b,c,d,e){var x=a;return [x,b,c,d,e].join()}
+        \\function plain(a,b,c,d,e){var blank,x=a;return [x,b,c,d,e,blank].join()}
         \\function mapped(a,b){arguments[0]=2;return a}
         \\function captured(a,b){return function(){return a}}
         \\function defaults(a,b=23){return b}
@@ -4111,10 +4678,14 @@ test "grouped parameter copies preserve missing arguments and skip boxed binding
     var joins: [128]bool = @splat(false);
     const plan = Params.analyze(code.children[0], &joins).?;
     try std.testing.expectEqual(5, plan.count);
+    const body = code.children[0].insts;
+    const scratch = body[plan.first].a;
+    for (0..plan.count) |i| try std.testing.expectEqual(scratch, body[plan.first + 2 * i].a);
+    try std.testing.expectEqual(scratch, body[plan.first + 2 * plan.count].a);
     for (code.children[1..]) |child| try std.testing.expect(Params.analyze(child, &joins) == null);
     joins[plan.first] = true;
     try std.testing.expect(Params.analyze(code.children[0], &joins) == null);
-    try std.testing.expectEqualStrings("1,2,3,4,5:7,8,9,,:1,,,,:,,,,:2:3:23", (try e.run(code)).bytes());
+    try std.testing.expectEqualStrings("1,2,3,4,5,:7,8,9,,,:1,,,,,:,,,,,:2:3:23", (try e.run(code)).bytes());
 }
 
 test "nested branch paths validate the live target, lazy effects and call depth" {
@@ -4705,6 +5276,231 @@ test "terminal writes preserve aliased return values and resume before conversio
     try e.collect();
     const result = try e.eval("events.concat(one.n.young,one.m).join()", "exchange-live.js");
     try std.testing.expectEqualStrings("199,read,convert,write,17,6,read,TypeError,kept,200", result.bytes());
+}
+
+test "only the private string in a non-suspending loop can grow in place" {
+    if (!jit_supported) return error.SkipZigTest;
+    var e = try Engine.init(std.testing.allocator, .{ .threshold = 4 });
+    defer e.deinit();
+    const value = try e.eval(
+        \\function build(parts) {
+        \\  var s = "";
+        \\  for (var i=0; i<parts.length; ++i) {
+        \\    var t = parts[i];
+        \\    if (t !== undefined) s += t;
+        \\  }
+        \\  return s;
+        \\}
+        \\const retained = [];
+        \\for(let i=0; i<200; i++) retained.push(build(["a", "é", "中", "😀", "x".repeat(45)]));
+        \\[retained[10].length, retained[3].slice(1,5), build(["a","b","X".repeat(130)]).length].join()
+    , "build-string.js");
+    // bytes() exposes the two CESU-8 surrogate encodings of the emoji.
+    try std.testing.expectEqualStrings("50,é中\xed\xa0\xbd\xed\xb8\x80,132", value.bytes());
+    try std.testing.expect(e.stats.string_appends > 500);
+    const short = e.stats.string_appends;
+    const long = try e.eval(
+        \\const seed = "p".repeat(129);
+        \\const text = build([seed, "x", ...Array(100).fill("中é")]);
+        \\[text.length, text.slice(191,195), seed.length].join()
+    , "long-string.js");
+    try std.testing.expectEqualStrings("330,é中é中,129", long.bytes());
+    try std.testing.expect(e.stats.string_appends >= short + 100);
+    try e.collect();
+    const hits = e.stats.string_appends;
+    const observed = try e.eval(
+        \\function log(parts) {
+        \\  var s = "", a = [];
+        \\  for(var i=0;i<parts.length;i++) {
+        \\    var t = parts[i];
+        \\    a.push(s);
+        \\    s += t;
+        \\  }
+        \\  return a.join("|");
+        \\}
+        \\for(let i=0; i<200; i++) log(["A","B","C"]);
+        \\[retained[17].length,log(["x","y","z"])].join()
+    , "preserve-prefix.js");
+    try std.testing.expectEqualStrings("50,|x|xy", observed.bytes());
+    try std.testing.expectEqual(hits, e.stats.string_appends);
+}
+
+test "string runs publish the cursor and the current closure's captured string" {
+    if (!jit_supported) return error.SkipZigTest;
+    var e = try Engine.init(std.testing.allocator, .{ .threshold = 5 });
+    defer e.deinit();
+    const result = try e.eval(
+        \\function join(s,a){for(let i=0;i<a.length;++i)s+=a[i];return s}
+        \\const a=["w","x","y","z","1","2","3","4"];
+        \\for(let k=0;k<80;k++)join("",a);
+        \\join("start",a)
+    , "local-string.js");
+    try std.testing.expectEqualStrings("startwxyz1234", result.bytes());
+    const local = e.stats.string_runs;
+    try std.testing.expect(local > 0);
+    const callback = try e.eval(
+        \\function make(s){return {write(v){null!==v&&(s+=v);return true},read(){return s}}}
+        \\function send(out,parts,i){for(;i<parts.length-1;i++)out.write(parts[i]);return i}
+        \\for(let k=0;k<80;k++)send(make(""),a,0);
+        \\let b=make("b"),c=make("c");
+        \\[send(b,a,1),b.read(),send(c,a,0),c.read()].join()
+    , "string-closures.js");
+    try std.testing.expectEqualStrings("7,bxyz123,7,cwxyz123", callback.bytes());
+    try std.testing.expect(e.stats.string_runs > local);
+    try e.collect();
+    const advanced = try e.eval(
+        \\const seen=[];
+        \\a[5]={toString(){seen.push(c.read());c.write=x=>seen.push(x);return "!"}};
+        \\[send(c,a,0),c.read(),seen.join("/")].join()
+    , "string-exit.js");
+    try std.testing.expectEqualStrings("7,cwxyz123wxyz1!,cwxyz123wxyz1/3", advanced.bytes());
+    try e.collect();
+    try std.testing.expectEqualStrings("cwxyz123wxyz1!", (try e.eval("c.read()", "after.js")).bytes());
+    const before = e.stats.string_runs;
+    const numeric = try e.eval(
+        \\function numbers(a){let n=0;for(let i=0;i<a.length;i++)n+=a[i];return n}
+        \\const ns = [1,2,3,4,5,6,7];
+        \\for(let k=0;k<80;k++)numbers(ns);
+        \\numbers(ns)
+    , "number-run.js");
+    try std.testing.expectEqual(28, numeric.asNum());
+    try std.testing.expectEqual(before, e.stats.string_runs);
+}
+
+test "string runs accept small integers and preserve numeric addition at a mixed site" {
+    if (!jit_supported) return error.SkipZigTest;
+    var e = try Engine.init(std.testing.allocator, .{ .threshold = 5 });
+    defer e.deinit();
+    const text = try e.eval(
+        \\function fold(s,a){for(let i=0;i<a.length;i++)s+=a[i];return s}
+        \\const pieces = [-1073741824, ":", 511, ":", 512, ":", 1073741823];
+        \\for (let k=0;k<80;k++) fold("",pieces);
+        \\fold("a",pieces)
+    , "integer-run.js");
+    try std.testing.expectEqualStrings("a-1073741824:511:512:1073741823", text.bytes());
+    const runs = e.stats.string_runs;
+    try std.testing.expect(runs > 0);
+    const n = try e.eval("fold(10,[1,2,3,4,5,6,7])", "numeric-reduction.js");
+    try std.testing.expectEqual(38, n.asNum());
+    try std.testing.expectEqual(runs, e.stats.string_runs);
+    const again = try e.eval(
+        \\const values = ["é".repeat(124), 510, "😀", -1, 17, 42, -0, 0.5];
+        \\const result = fold("",values);
+        \\[result===values.join(""), result.length, result.codePointAt(127), result.slice(129)].join("|")
+    , "wide-pieces.js");
+    try std.testing.expectEqualStrings("true|139|128512|-1174200.5", again.bytes());
+}
+
+test "string runs keep metering and memory limits on the normal path" {
+    if (!jit_supported) return error.SkipZigTest;
+    const source =
+        \\function join(a){let s="";for(let i=0;i<a.length;i++)s+=a[i];return s}
+        \\const parts=["1","2","3","4","5","6"];
+        \\for(let k=0;k<80;k++)join(parts);
+        \\join(parts)
+    ;
+    var limited = try Engine.init(std.testing.allocator, .{ .threshold = 4, .fuel = 512 });
+    defer limited.deinit();
+    try std.testing.expectError(error.ExecutionLimit, limited.eval(source, "fuel.js"));
+    try std.testing.expectEqual(0, limited.stats.string_runs);
+    var capped = try Engine.init(std.testing.allocator, .{ .threshold = 4, .max_heap_bytes = 16 * 1024 * 1024 });
+    defer capped.deinit();
+    try std.testing.expectEqualStrings("123456", (try capped.eval(source, "capped.js")).bytes());
+    try std.testing.expectEqual(0, capped.stats.string_runs);
+}
+
+test "character maps preserve UTF-16 positions, the last literal and the unprocessed suffix" {
+    if (!jit_supported) return error.SkipZigTest;
+    var e = try Engine.init(std.testing.allocator, .{ .threshold = 4 });
+    defer e.deinit();
+    const output = try e.eval(
+        \\function encode(s, i) {
+        \\    let out="=", last="!", mark=0;
+        \\    for (; i<s.length; ++i) {
+        \\        switch(s.charCodeAt(i)) {
+        \\            case 35: last="π"; break;
+        \\            case 47: case 92: last=""; break;
+        \\            default: continue;
+        \\        }
+        \\        if (mark!==i) out+=s.substring(mark,i);
+        \\        mark=i+1;
+        \\        out+=last;
+        \\    }
+        \\    return [out,last,mark,i].join("|");
+        \\}
+        \\for(let n=0;n<100;n++) encode("abc#/def",0);
+        \\encode("#Ω#😀x#z",2)
+    , "map.js");
+    // Value.bytes() stores the two UTF-16 surrogates separately in CESU-8.
+    try std.testing.expectEqualStrings("=#Ωπ\xed\xa0\xbd\xed\xb8\x80xπ|π|7|8", output.bytes());
+    const maps = e.stats.string_maps;
+    const units = e.stats.mapped_units;
+    try std.testing.expect(maps > 0);
+    const none = try e.eval("encode('x😀y',2)", "no-match.js");
+    try std.testing.expectEqualStrings("=|!|0|4", none.bytes());
+    try std.testing.expectEqual(maps + 1, e.stats.string_maps);
+    try std.testing.expectEqual(units + 2, e.stats.mapped_units);
+    const guarded = try e.eval(
+        \\let calls=0;
+        \\Object.defineProperty(String.prototype,"substring",{
+        \\    get(){ calls++; return function(){return "?"} }
+        \\});
+        \\encode("ab#d/",0)+"|"+calls
+    , "changed.js");
+    try std.testing.expectEqualStrings("=?π?||5|5|2", guarded.bytes());
+    try std.testing.expectEqual(maps + 1, e.stats.string_maps);
+}
+
+test "character maps honor execution and heap limits" {
+    if (!jit_supported) return error.SkipZigTest;
+    const source =
+        \\function render(s) {
+        \\    let out="", mark=0, piece;
+        \\    for(let i=0; i<s.length; i++) {
+        \\        switch(s.charCodeAt(i)) {
+        \\            case 97: piece="A"; break;
+        \\            default: continue;
+        \\        }
+        \\        out+=s.slice(mark,i);
+        \\        mark=i+1;
+        \\        out+=piece;
+        \\    }
+        \\    return out;
+        \\}
+        \\for(let n=0; n<80; n++) render("abcda");
+        \\render("aaaa")
+    ;
+    var limited = try Engine.init(std.testing.allocator, .{ .threshold = 4, .fuel = 512 });
+    defer limited.deinit();
+    try std.testing.expectError(error.ExecutionLimit, limited.eval(source, "fuel.js"));
+    try std.testing.expectEqual(0, limited.stats.string_maps);
+    var capped = try Engine.init(std.testing.allocator, .{ .threshold = 4, .max_heap_bytes = 16 * 1024 * 1024 });
+    defer capped.deinit();
+    try std.testing.expectEqualStrings("AAAA", (try capped.eval(source, "capped.js")).bytes());
+    try std.testing.expectEqual(0, capped.stats.string_maps);
+}
+
+test "two short string additions commit a single result and guard before conversion" {
+    if (!jit_supported) return error.SkipZigTest;
+    var e = try Engine.init(std.testing.allocator, .{ .threshold = 4 });
+    defer e.deinit();
+    const result = try e.eval(
+        \\function suffix(a,b){return a+b+"!"}
+        \\function join(a,b,c){return a+b+c}
+        \\let long = "x".repeat(80), log = [];
+        \\for(let i=0;i<200;i++) {
+        \\  if(suffix.call(null,long,"é").length!==82)throw Error("suffix");
+        \\  if(join.call(null,"a","😀","c").length!==4)throw Error("join");
+        \\}
+        \\let hits=0;
+        \\let key = {[Symbol.toPrimitive](){hits++;return "foo"}};
+        \\log.push(suffix(key,"bar"),join("a","b",key),hits,join(long,long,"x").length);
+        \\try{join("a","b",Symbol())}catch(e){log.push(e.name)}
+        \\log.push(join(1,2,"3"),suffix("",""));
+        \\log.join()
+    , "addition-pairs.js");
+    try std.testing.expectEqualStrings("foobar!,abfoo,2,161,TypeError,33,!", result.bytes());
+    try std.testing.expect(e.stats.string_pairs > 300);
 }
 
 test "boxed string addition watches receivers separately from primitive additions" {
@@ -5441,6 +6237,26 @@ test "interned comparisons preserve content after folding and during reentrant c
     try std.testing.expect(e.stats.interned_comparisons > 100);
 }
 
+test "deferred literal tables can share a program but not string identity" {
+    if (!jit_supported) return error.SkipZigTest;
+    var e = try Engine.init(std.testing.allocator, .{ .threshold = 5 });
+    defer e.deinit();
+    const v = try evalPooled(&e,
+        \\function equal(a,b){return a==b}
+        \\function diff(a,b){return a!=b}
+        \\function first(){/* A deferred function has a fresh literal table. */return "s\u0061me"}
+        \\function second(){/* This table also belongs to the same program. */return "same"}
+        \\const top="same";
+        \\let errors=0;
+        \\for(let i=0;i<200;i++) {
+        \\    if(!equal(top,first()) || diff(first(),second()) || equal(top,"diff")) errors++;
+        \\}
+        \\errors
+    , "deferred-pools.js");
+    try std.testing.expect(e.stats.functions_materialized >= 2);
+    try std.testing.expect(v.is(Value.int(0)));
+}
+
 test "captured null permits every left operand and guards rebindings of the cell" {
     if (!jit_supported) return error.SkipZigTest;
     var e = try Engine.init(std.testing.allocator, .{ .threshold = 5, .dialect = .{ .native_syntax = true } });
@@ -5475,6 +6291,51 @@ test "captured null permits every left operand and guards rebindings of the cell
         \\log.join()
     , "null-after.js");
     try std.testing.expectEqualStrings("true,false,true,convert,convert,9,7,true,7", after.bytes());
+}
+
+test "the numeric sort shortcut requires a proven difference and immutable comparisons" {
+    if (!jit_supported) return error.SkipZigTest;
+    var e = try Engine.init(std.testing.allocator, .{});
+    defer e.deinit();
+    const result = try e.eval(
+        \\function num(a,b){return a-b}
+        \\function key(a,b){return b.k-a.k}
+        \\const xs=[3,-0,2,0,-1,Infinity];
+        \\const first=xs.toSorted(num);
+        \\const second=new Float64Array(xs).sort(num);
+        \\const rows=[{k:3,i:0},{i:1,k:4},{k:4,i:2},{i:3,k:1}];
+        \\rows.sort(key);
+        \\[rows.map(x=>x.i).join(),first.join(),second.join(),xs.join(),1/first[1],1/second[2]].join("|")
+    , "numeric-sort.js");
+    try std.testing.expectEqualStrings("1,2,0,3|-1,0,0,2,3,Infinity|-1,0,0,2,3,Infinity|3,0,2,0,-1,Infinity|-Infinity|Infinity", result.bytes());
+    try std.testing.expectEqual(3, e.stats.numeric_sorts);
+    try e.collect();
+    const ordinary = try e.eval(
+        \\let calls=0,errors=[];
+        \\const item={valueOf(){calls++;return 2}};
+        \\[3,1,item,4].sort(num);
+        \\[3,NaN,-4,2,1].sort(num);
+        \\[1,2,3,4].sort(new Proxy(num,{apply(f,t,a){calls++;return f(...a)}}));
+        \\const bad=[{k:1},{k:2},{k:3},{k:4}];
+        \\Object.defineProperty(bad[1],"other",{get(){throw "getter"}});
+        \\try{bad.sort((x,y)=>(x.other,x.k-y.k))}catch(e){errors.push(e)}
+        \\try{bad.sort((x,y)=>{let z=q;let q;return x.k-y.k})}catch(e){errors.push(e.name)}
+        \\try{[1n,4n,2n,3n].sort(num)}catch(e){errors.push(e.name)}
+        \\[{k:3},{i:0,k:1},{i:1,j:2,k:2},{k:4}].sort(key);
+        \\errors.push(calls>0);
+        \\errors.join()
+    , "observable-sort.js");
+    try std.testing.expectEqualStrings("getter,ReferenceError,TypeError,true", ordinary.bytes());
+    try std.testing.expectEqual(3, e.stats.numeric_sorts);
+}
+
+test "numeric sorting preserves explicit tier, profiling and budget settings" {
+    for ([_]Options{ .{ .jit = .off }, .{ .threshold = 3 }, .{ .baseline_first = true }, .{ .profile = true }, .{ .fuel = 100000 }, .{ .gc_interval = 5 } }) |options| {
+        var e = try Engine.init(std.testing.allocator, options);
+        defer e.deinit();
+        try std.testing.expectEqualStrings("1,2,3,4", (try e.eval("[4,2,1,3].sort((x,y)=>x-y).join()", "configured-sort.js")).bytes());
+        try std.testing.expectEqual(0, e.stats.numeric_sorts);
+    }
 }
 
 test "packed sort copies before comparison and rechecks stores after callbacks" {
@@ -6033,6 +6894,69 @@ test "indexed insertions preserve holes, length and references across collection
     try std.testing.expect(e.stats.indexed_insertions > 200);
 }
 
+test "dense stores fill holes and append only when there is writable spare storage" {
+    if (!jit_supported) return error.SkipZigTest;
+    var e = try Engine.init(std.testing.allocator, .{ .threshold = 4 });
+    defer e.deinit();
+    const result = try e.eval(
+        \\"use strict";
+        \\function store(a,i,v) { a[i] = v; }
+        \\function fill(a,n) { for (let i=0;i<n;++i) store(a,i,i+1); }
+        \\let fixed;
+        \\for (let i=0;i<10;i++) { fixed = new Array(211); fill(fixed,211); }
+        \\const growing = [];
+        \\fill(growing,211);
+        \\delete fixed[37];
+        \\fill(fixed,150);
+        \\[growing.length,growing[210],fixed.length,fixed[37],fixed[210]].join()
+    , "dense-fill.js");
+    try std.testing.expectEqualStrings("211,211,211,38,211", result.bytes());
+    try std.testing.expect(e.stats.indexed_insertions > 1800);
+    try std.testing.expect(e.stats.element_hits > 1800);
+    try e.collect();
+    _ = try e.eval(
+        \\delete fixed[3];
+        \\store(fixed,3,{x:44});
+        \\store(growing,211,{x:55});
+    , "old-fill.js");
+    try e.requestCollection(true);
+    const checked = try e.eval(
+        \\let received=0;
+        \\Object.defineProperty(Array.prototype,212,{
+        \\  set(v) { if (this === growing) received+=v; }, configurable:true
+        \\});
+        \\try { store(growing,212,7); } finally { delete Array.prototype[212]; }
+        \\[received,growing.length,212 in growing,fixed[3].x,growing[211].x].join()
+    , "prototype-change.js");
+    try std.testing.expectEqualStrings("7,212,false,44,55", checked.bytes());
+}
+
+test "strided numeric stores preserve existing elements and publish only the successful prefix" {
+    if (!jit_supported) return error.SkipZigTest;
+    var e = try Engine.init(std.testing.allocator, .{ .threshold = 4 });
+    defer e.deinit();
+    const result = try e.eval(
+        \\function write(a,offset,b) { for(let i=0;i<8;i++)a[i*3+offset]=b[i]+1; }
+        \\const b=[1,2,3,4,5,6,7,8];
+        \\for(let i=0;i<100;i++)write([],i%2,b);
+        \\const a=["a","b","c"];
+        \\write(a,1,b);
+        \\[a.length,a[0],a[1],a[2],a[22],3 in a,Object.keys(a).length].join()
+    , "strided.js");
+    try std.testing.expectEqualStrings("23,a,2,c,9,false,10", result.bytes());
+    try std.testing.expect(e.stats.array_builds > 0);
+    const before = e.stats.array_appends;
+    const stopped = try e.eval(
+        \\const out=[], log=[];
+        \\b[4]={valueOf(){log.push(out.length,out[10],11 in out);throw 7}};
+        \\try{write(out,1,b)}catch(e){log.push(e)}
+        \\log.push(out.length,Object.keys(out).join("/"));
+        \\log.join()
+    , "strided-stop.js");
+    try std.testing.expectEqualStrings("11,5,false,7,11,1/4/7/10", stopped.bytes());
+    try std.testing.expectEqual(before + 4, e.stats.array_appends);
+}
+
 test "fused indexed insertions resume after conversion at a throwing setter or frozen array" {
     if (!jit_supported) return error.SkipZigTest;
     var e = try Engine.init(std.testing.allocator, .{ .threshold = 4, .inline_counters = false });
@@ -6299,6 +7223,33 @@ test "word offsets combine cancelling constants only for exact integer inputs" {
     , "widen-offset.js");
     try std.testing.expectEqualStrings("convert,2147483648,-2147483652,0,18,18014398509481984,-4,0,10000000001", wide.bytes());
     try std.testing.expect(e.stats.word_exits >= before + 4);
+}
+
+test "one computed key can alternate between two live slot offsets" {
+    if (!jit_supported) return error.SkipZigTest;
+    var e = try Engine.init(std.testing.allocator, .{ .threshold = 4 });
+    defer e.deinit();
+    const result = try e.eval(
+        \\function put(o, k, v) { o[k] = v; }
+        \\function read(o, k) { return o[k]; }
+        \\const a = {field:1, other:4}, b = {other:5, field:2};
+        \\const key = ["fi","eld"].join("");
+        \\for (let i=0; i<400; i++) {
+        \\    const obj = i % 2 ? a : b;
+        \\    put.call(null, obj, key, i);
+        \\    if (read.call(null, obj, key) !== i) throw Error("offset");
+        \\}
+        \\[a.field,b.field,a.other,b.other].join()
+    , "alternate-keys.js");
+    try std.testing.expectEqualStrings("399,398,4,5", result.bytes());
+    try std.testing.expect(e.stats.runtime_key_hits >= 720);
+    try e.collect();
+    const after = try e.eval(
+        \\Object.defineProperty(b, key, {get(){return 7}});
+        \\put(a, key, {x:9});
+        \\[read(b,key), read(a,key).x].join()
+    , "alternate-keys-after.js");
+    try std.testing.expectEqualStrings("7,9", after.bytes());
 }
 
 test "runtime keys share only an offset and survive layout changes and GC" {
@@ -7153,6 +8104,85 @@ test "word reductions preserve empty ranges and recheck the source and method" {
     try std.testing.expectEqualStrings("true,true,28928:4,30:2,27800087:6,0:4.5,0:9,get,90461:3,call,call,call,90306:3,0:2", result.bytes());
     try std.testing.expectEqual(before, e.stats.word_reductions);
     try std.testing.expectEqual(0, e.stats.fallbacks);
+}
+
+test "word reductions guard dense inputs and retry the original range on a late miss" {
+    if (!jit_supported) return error.SkipZigTest;
+    var e = try Engine.init(std.testing.allocator, .{ .threshold = 4 });
+    defer e.deinit();
+    const result = try e.eval(
+        \\function add(a,s){let i=1;for(;i<a.length;++i)s=(s+a[i])|0;return [i,s].join()}
+        \\function mix(a,s){for(let i=0;i<a.length;++i)s=(s+(a[i]>>22))^173;return s}
+        \\function mul(a,s){for(let i=0;i<a.length;++i)s=Math.imul(a[i]|1,s)>>>5;return s}
+        \\const a=[];
+        \\for(let i=0;i<100;++i)a.push(Math.imul(i,37790221));
+        \\let r;
+        \\for(let i=0;i<80;++i)r=[add(a,5),mix(a,7),mul(a,12345)].join("/");
+        \\r
+    , "word-arrays.js");
+    try std.testing.expectEqualStrings("100,-1916967069/1509/48868807", result.bytes());
+    const before = e.stats.word_reductions;
+    try std.testing.expect(before > 21000);
+
+    const retry = try e.eval(
+        \\let calls=0;
+        \\a[94]={valueOf(){++calls;return "11"}};
+        \\const text=add(a,5);
+        \\a[94]=3.5;
+        \\const part=add(a,5);
+        \\delete a[94];
+        \\const p=Object.create(Array.prototype);
+        \\Object.defineProperty(p,94,{get(){++calls;return -5}});
+        \\Object.setPrototypeOf(a,p);
+        \\[text,part,add(a,5),calls].join("/")
+    , "word-arrays-retry.js");
+    try std.testing.expectEqualStrings("100,809767196/100,-1174280544/100,-1174280552/2", retry.bytes());
+    // OSR can enter again after the scalar path handles element 94.
+    // Only the final five elements of each call can have committed.
+    try std.testing.expect(e.stats.word_reductions - before <= 3 * 5);
+}
+
+test "iterator reductions validate undefined and keep constant word arithmetic exact" {
+    if (!jit_supported) return error.SkipZigTest;
+    var e = try Engine.init(std.testing.allocator, .{ .threshold = 4 });
+    defer e.deinit();
+    const result = try e.eval(
+        \\function reduce(a,x){for(const v of a)if(v!==undefined)x=((x^v)+3)|0;return x}
+        \\function bias(a,x){for(const v of a)x=(x*17+6+v)|0;return x}
+        \\function minus(a,x){for(const v of a)x=((-257+(x^v))-4294967295)>>>0;return x}
+        \\const dense=[];
+        \\for(let i=0;i<128;++i)dense.push(Math.imul(313*i,73));
+        \\let log;
+        \\for(let i=0;i<85;++i)log=[reduce(dense,0),bias(dense,1),minus(dense,7)].join();
+        \\dense[120]=undefined;
+        \\[log,reduce(dense,0),bias(dense,1),minus(dense,7)].join("/")
+    , "iterator-reductions.js");
+    try std.testing.expectEqualStrings("611072,-558646591,4294381575/2131189/1505012078/4292796031", result.bytes());
+    try std.testing.expect(e.stats.word_reductions > 26000);
+}
+
+test "word reductions retain a wide final sum and repeat observable reads" {
+    if (!jit_supported) return error.SkipZigTest;
+    var e = try Engine.init(std.testing.allocator, .{ .threshold = 4 });
+    defer e.deinit();
+    const result = try e.eval(
+        \\function bits(a,s){for(let i=0;i<a.length;++i)s=(s^a[i])+(a[i]>>>0);return s}
+        \\function minus(a,s){for(let i=0;i<a.length;++i)s=(s&a[i])-(a[i]>>>0);return s}
+        \\function unsigned(a,s){for(let i=0;i<a.length;++i)s=((s^a[i])>>>0)+(a[i]>>>0);return s}
+        \\const a=[];
+        \\for(let i=0;i<64;i++)a.push(Math.imul(37623,i));
+        \\let r;
+        \\for(let i=0;i<80;++i)r=[bits(a,1),minus(a,-1),unsigned(a,9)].join();
+        \\[r,bits([-1],0),minus([-1],-2147483648),unsigned([-1],0)].join("/")
+    , "word-chains.js");
+    try std.testing.expectEqualStrings("82060097,-2097345,101657289/4294967294/-6442450943/8589934590", result.bytes());
+    try std.testing.expect(e.stats.word_reductions > 13000);
+    const retry = try e.eval(
+        \\let calls=0;
+        \\Object.defineProperty(a,57,{get(){return ++calls}});
+        \\[bits(a,1),minus(a,-1),unsigned(a,9),calls].join()
+    , "word-chains-getter.js");
+    try std.testing.expectEqualStrings("77549412,-2097345,98228244,6", retry.bytes());
 }
 
 test "word reductions reject unproven products and nonword accumulators" {
@@ -8390,6 +9420,28 @@ test "inline constructor layouts protect all slots across widening and a minor c
     try std.testing.expect(e.stats.field_widenings > 0);
 }
 
+test "JSON tracks two recent layouts and keeps parsed records independent" {
+    var e = try Engine.init(std.testing.allocator, .{});
+    defer e.deinit();
+    const result = try e.eval(
+        \\const a = JSON.parse('{"id":10,"ok":true}');
+        \\const b = JSON.parse('{"ok":true,"id":11}');
+        \\a.id = 12;
+        \\const c = JSON.parse('{"id":999999999,"ok":false}');
+        \\[a.id,b.id,c.id,c.ok,Object.keys(c).join()].join()
+    , "layouts.js");
+    try std.testing.expectEqualStrings("12,11,999999999,false,id,ok", result.bytes());
+    const hints = e.heap.shapes_table.?.json_recent[1];
+    try std.testing.expect(hints.recent != null and hints.previous != null);
+    try std.testing.expectEqualStrings("id", hints.recent.?.names[0]);
+    try std.testing.expectEqualStrings("ok", hints.previous.?.names[0]);
+    try e.collect();
+    const record = try e.eval("JSON.parse('{\"ok\":false,\"id\":1000000000}')", "reuse.js");
+    const obj = @import("heap.zig").Object.from(record);
+    try std.testing.expect(obj.header.storage == .record);
+    try std.testing.expectEqual(1000000000, obj.props.storage.slots[1].asNum());
+}
+
 test "JSON shorter cached prefixes use the final width for their layout" {
     var e = try Engine.init(std.testing.allocator, .{ .dialect = .{ .native_syntax = true } });
     defer e.deinit();
@@ -8851,6 +9903,61 @@ test "shell async iterator adapters capture next and forward optional arguments 
     }
 }
 
+test "a second typed condition can take continue without reentering the loop" {
+    if (!jit_supported) return error.SkipZigTest;
+    var e = try Engine.init(std.testing.allocator, .{ .threshold = 4 });
+    defer e.deinit();
+    const result = try e.eval(
+        \\function find(a,b,n,log) {
+        \\    let i=0;
+        \\    do {
+        \\        if(a[i]!==0 || b[i]!==1) continue;
+        \\        log.push(i);
+        \\    } while(++i<n);
+        \\    return i;
+        \\}
+        \\const a=new Uint8Array(64), b=new Int16Array(69).subarray(5), log=[];
+        \\for(let i=0;i<90;i++)find(a,b,64,log);
+        \\log.length
+    , "two-conditions.js");
+    try std.testing.expectEqual(0, result.asNum());
+    try std.testing.expect(e.stats.state_shortcuts >= 64 * 40);
+    try e.collect();
+    const more = try e.eval(
+        \\b[0]=b[12]=b[17]=b[21]=1; a[0]=1;
+        \\find(a,b.subarray(0,20),64,log);
+        \\let reads=0;
+        \\find(a,{get 0(){throw Error("unreachable")},get 1(){++reads; return 1}},5,log);
+        \\[reads,log].join("/")
+    , "guard-exit.js");
+    try std.testing.expectEqualStrings("1/12,17,1", more.bytes());
+}
+
+test "local integer loop entries reject fractional inputs, tags and negative zero" {
+    if (!jit_supported) return error.SkipZigTest;
+    var e = try Engine.init(std.testing.allocator, .{ .threshold = 4 });
+    defer e.deinit();
+    const result = try e.eval(
+        \\function sub(view,x,n) {
+        \\    do { x -= view[--n] } while(n!==0);
+        \\    return x;
+        \\}
+        \\const view=new Int32Array(48).subarray(8);
+        \\for(let i=0;i<80;i++)sub(view,10,32);
+        \\[sub(view,-2147483648,32),sub(view,2147483647,32)].join()
+    , "signed-state.js");
+    try std.testing.expectEqualStrings("-2147483648,2147483647", result.bytes());
+    try std.testing.expect(e.stats.state_iterations >= 1024);
+    const after = try e.eval(
+        \\let calls=0;
+        \\const x={valueOf(){++calls;return 3.5}};
+        \\[1/sub(view,-0,32),sub(view,1.125,32),sub(view,2147483648,32),
+        \\ sub(view,-2147483649,32),sub(view,NaN,32),sub(view,Infinity,32),
+        \\ sub(view,x,32),calls,sub(view.subarray(0,3),5,4)].join()
+    , "nonintegers.js");
+    try std.testing.expectEqualStrings("-Infinity,1.125,2147483648,-2147483649,NaN,Infinity,3.5,1,NaN", after.bytes());
+}
+
 test "typed continue paths commit the correct prefix on a hit or short-circuit exit" {
     if (!jit_supported) return error.SkipZigTest;
     for ([_]JitMode{ .auto, .optimized }) |mode| {
@@ -8957,6 +10064,35 @@ test "typed array range errors retain the constructor and avoid a second argumen
     try std.testing.expectEqualStrings(expected, v.bytes());
 }
 
+test "integer state exits publish the last completed shift and masked store" {
+    if (!jit_supported) return error.SkipZigTest;
+    var e = try Engine.init(std.testing.allocator, .{ .jit = .auto, .threshold = 4 });
+    defer e.deinit();
+    const warm = try e.eval(
+        \\function fold(v,n,x) {
+        \\    let i=0;
+        \\    do {
+        \\        x = (x + 128) ^ v[i];
+        \\        x = (x << 33) | (x >>> 31);
+        \\        x = ((x >> 1) ^ 65537) | 0;
+        \\        v[i] = x & 511;
+        \\    } while (++i < n);
+        \\    return [x, i, v[0], v[63]].join();
+        \\}
+        \\const view=new Uint16Array(64);
+        \\let last;
+        \\for (let i=0; i<64; i++) last=fold(view,64,i-1701);
+        \\last
+    , "shifts.js");
+    try std.testing.expectEqualStrings("-130533,64,448,27", warm.bytes());
+    const before = e.stats.state_iterations;
+    const exits = e.stats.state_exits;
+    const resumed = try e.eval("fold(view,70,-100)", "bounds.js");
+    try std.testing.expectEqualStrings("10822,70,477,326", resumed.bytes());
+    try std.testing.expectEqual(64, e.stats.state_iterations - before);
+    try std.testing.expect(e.stats.state_exits > exits);
+}
+
 test "integer state loops keep spilled and register results live through parallel updates" {
     if (!jit_supported) return error.SkipZigTest;
     var e = try Engine.init(std.testing.allocator, .{ .threshold = 4, .jit = .auto });
@@ -8988,6 +10124,92 @@ test "integer state loops keep spilled and register results live through paralle
     try std.testing.expectEqualStrings("15331,3941489,-266012672,0,6,5,0,0,0,16,8,4314,270,4319", after.bytes());
     try std.testing.expectEqual(270, e.stats.state_iterations - prior);
     try std.testing.expectEqual(0, e.stats.fallbacks);
+}
+
+test "a deferred literal traces its program and creates one array in the record's realm" {
+    const Object = @import("heap.zig").Object;
+    var e = try Engine.init(std.testing.allocator, .{});
+    defer e.deinit();
+    const other = try e.createRealm();
+    const main = e.enterRealm(other);
+    // eval releases the compiled unit. Only the retained record needs
+    // the array constants after the next major collection.
+    const value = try e.eval(
+        \\(function() {
+        \\  function make(i) { return {ref:{id:i}, data:[1,2,3,,5,'six']} }
+        \\  make(0);
+        \\  return make(7);
+        \\})()
+    , "arrays.js");
+    try e.retain(value);
+    defer e.release(value);
+    _ = e.enterRealm(main);
+    _ = try e.eval("0", "main.js");
+    try e.collect();
+    const record = Object.from(value);
+    try std.testing.expect(record.header.old and record.deferredArray());
+    try std.testing.expect(e.heap.verifyObject(value));
+    try std.testing.expect(record.props.get("data").?.value.is(Value.empty));
+    try std.testing.expect(record.props.get("ref").?.value.isObject());
+    const array = try e.get(value, "data");
+    try std.testing.expect(e.realm == main and !record.deferredArray());
+    const obj = Object.from(array);
+    try std.testing.expect(obj.realm == other and obj.proto.is(other.proto(.array)));
+    try std.testing.expect(obj.elementStorage() == .constants);
+    try e.requestCollection(true);
+    try std.testing.expect(!obj.header.old);
+    try std.testing.expect((try e.get(value, "data")).is(array));
+    try e.requestCollection(true);
+    try std.testing.expect(obj.header.old);
+    try std.testing.expect((try e.get(value, "data")).is(array));
+    try std.testing.expect((try e.get(try e.get(value, "ref"), "id")).is(Value.int(7)));
+    try std.testing.expect(obj.itemSlice()[3].is(Value.empty));
+    try std.testing.expectEqualStrings("six", obj.itemSlice()[5].bytes());
+    try e.collect();
+    try std.testing.expectEqualStrings("six", (try e.get(array, "5")).bytes());
+}
+
+test "limited heaps allocate nested constant arrays at their original instruction" {
+    const Object = @import("heap.zig").Object;
+    var e = try Engine.init(std.testing.allocator, .{ .max_heap_bytes = 16 * 1024 * 1024 });
+    defer e.deinit();
+    const value = try e.eval("function make(){return {xs:[1,2,3,4,5]}} make(); make()", "limit.js");
+    const obj = Object.from(value);
+    try std.testing.expect(!obj.deferredArray() and obj.props.get("xs").?.value.isObject());
+}
+
+test "an old function creates its prototype once in its own realm" {
+    const Object = @import("heap.zig").Object;
+    var e = try Engine.init(std.testing.allocator, .{});
+    defer e.deinit();
+    const other = try e.createRealm();
+    const main = e.enterRealm(other);
+    const f = try e.eval("function F(x) { this.x = x } F", "other.js");
+    _ = e.enterRealm(main);
+    try e.collect();
+    try std.testing.expect(Object.from(f).header.old);
+    try std.testing.expect(Object.from(f).props.get("prototype").?.value.is(Value.empty));
+    const proto = try e.get(f, "prototype");
+    try std.testing.expect(e.realm == main);
+    try std.testing.expect(Object.from(proto).realm == other);
+    try std.testing.expect(Object.from(proto).proto.is(other.proto(.object)));
+    try e.requestCollection(true);
+    try std.testing.expect(!Object.from(proto).header.old);
+    try std.testing.expect((try e.get(f, "prototype")).is(proto));
+    try e.requestCollection(true);
+    try std.testing.expect(Object.from(proto).header.old);
+    try std.testing.expect((try e.get(f, "prototype")).is(proto));
+    try e.collect();
+    try std.testing.expect((try e.get(proto, "constructor")).is(f));
+    try std.testing.expect(Object.from(try e.construct(f, &.{Value.int(7)}, f)).proto.is(proto));
+}
+
+test "limited heaps account for a function prototype on creation" {
+    const Object = @import("heap.zig").Object;
+    var e = try Engine.init(std.testing.allocator, .{ .max_heap_bytes = 16 * 1024 * 1024 });
+    defer e.deinit();
+    const f = try e.eval("function F() {} F", "limited.js");
+    try std.testing.expect(Object.from(f).props.get("prototype").?.value.isObject());
 }
 
 test "remembered set recovers after allocation failure across realms and explicit minors" {
@@ -9561,6 +10783,33 @@ test "tiering overrides, non-Smi global numbers and major compiler collections" 
         try std.testing.expectEqualStrings(if (forced) "true,true,false,false,true,false,false,true,true" else "false,false,false,false,true,false,false,true,true", result.bytes());
         try std.testing.expectEqual(if (forced) @as(u32, 24) else 6, e.tier_threshold);
         try std.testing.expect(e.heap.collections > before);
+    }
+}
+
+test "resolution cycles distinguish reaction and capability realms" {
+    for ([_]bool{ false, true }) |d8| {
+        var e = try Engine.init(std.testing.allocator, .{
+            .dialect = .{ .d8 = d8 },
+            .io = std.testing.io,
+            .gc_interval = 1,
+        });
+        defer e.deinit();
+        var shell = Shell{ .started = std.Io.Clock.awake.now(std.testing.io) };
+        defer shell.deinit(&e);
+        try shell.install(&e);
+        _ = try e.eval(
+            \\const other = Realm.createAllowCrossRealmAccess();
+            \\const f = Realm.eval(other, "({P: Promise, T: TypeError, make: read => () => read()})");
+            \\const trace = [], ready = Promise.resolve();
+            \\const here = ready.then(f.make(() => here).bind(null));
+            \\const there = f.P.resolve().then(() => there);
+            \\const borrowed = f.P.prototype.then.call(ready, f.make(() => borrowed));
+            \\for (const p of [here, there, borrowed]) {
+            \\  p.catch(e => trace.push(e instanceof TypeError ? "here" : e instanceof f.T ? "there" : "?"));
+            \\}
+        , "cycle.js");
+        const trace = try e.eval("trace.join()", "result.js");
+        try std.testing.expectEqualStrings(if (d8) "there,here,here" else "here,there,here", trace.bytes());
     }
 }
 
@@ -10458,4 +11707,30 @@ test "vectorized writes reuse the validated key range and preserve odd tails and
     try std.testing.expectEqualStrings("101,0,100,9,9,4", result.bytes());
     try std.testing.expect(e.stats.vector_iterations == 100);
     try std.testing.expect(e.stats.collection_writes == 101);
+}
+
+test "editing the sole property keeps its descriptor in place and invalidates revisions" {
+    const Object = @import("heap.zig").Object;
+    var e = try Engine.init(std.testing.allocator, .{});
+    defer e.deinit();
+    const re = Object.from(try e.eval("const re = /x/g; re", "single.js"));
+    const proto = Object.from(try e.eval("function C() {} const proto = C.prototype; proto", "single.js"));
+    const index = re.props.storage.dict.?;
+    const ctor = proto.props.storage.dict.?;
+    try std.testing.expect(index.* == .single and ctor.* == .single);
+    try e.requestCollection(true);
+    const first = e.heap.revision(re).?;
+    const second = e.heap.revision(proto).?;
+    _ = try e.eval(
+        \\Object.defineProperty(re, 'lastIndex', { value: 3, writable: false });
+        \\Object.defineProperty(proto, 'constructor', { get() { return [re.lastIndex]; } });
+    , "single.js");
+    try std.testing.expect(index == re.props.storage.dict.? and ctor == proto.props.storage.dict.?);
+    try std.testing.expect(first != e.heap.revision(re).? and second != e.heap.revision(proto).?);
+    try e.requestCollection(true);
+    const result = try e.eval(
+        \\re.extra = 4; proto.extra = 5;
+        \\[proto.constructor[0], Reflect.set(re, 'lastIndex', 0), re.extra + proto.extra].join()
+    , "single.js");
+    try std.testing.expectEqualStrings("3,false,9", result.bytes());
 }

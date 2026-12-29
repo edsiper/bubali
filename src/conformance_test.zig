@@ -846,6 +846,34 @@ test "with environment lookup keeps evaluation order across both dialects" {
     try checkDialect(source, "has x|get Symbol(Symbol.unscopables)|has x|get x", false);
 }
 
+test "concatenation preserves UTF-16 offsets in shared append buffers and wide suffixes" {
+    try check(
+        \\function combine(a,b){return a+b}
+        \\const wide='é'.repeat(130), ascii='a'.repeat(130);
+        \\let a=combine(wide,'\uD83D');
+        \\let b=combine(a,'\uDE00tail');
+        \\let c=combine(a,'x');
+        \\let d=combine(ascii,wide+'!');
+        \\let e=combine(wide.slice(8,126),ascii.slice(2,125));
+        \\[a.length,a.charCodeAt(130),b.length,b.codePointAt(130),b.slice(-4),
+        \\ c.length,c[131],d.length,d[129],d[130],d[260],e.length,e.slice(117,119)].join()
+    , "131,55357,136,128512,tail,132,x,261,a,é,!,241,éa");
+}
+
+test "numeric character reads preserve UTF-16 indexing and conversion side effects" {
+    try check(
+        \\function unit(s,i){return s.charCodeAt(i)}
+        \\function point(s,i){return s.codePointAt(i)}
+        \\const s="a".repeat(255)+"\uD83D\uDE00é";
+        \\for(let i=0;i<100;i++) {unit(s,255);point(s,255)}
+        \\let count=0;
+        \\let i={valueOf(){count++;return 1}};
+        \\[unit(s,-0.9),point(s,NaN),unit(s,255.5),point(s,255),point(s,256),
+        \\ point(s,257),unit("",NaN),unit(s,Infinity),point(s,-Infinity)===undefined,
+        \\ unit("abc",i),point("abc",i),count].join()
+    , "97,97,55357,128512,56832,233,NaN,NaN,true,98,98,2");
+}
+
 test "JSON templates trace their own tree across collections and never share mutable fields" {
     for ([_]bubali.JitMode{ .off, .optimized }) |tier| {
         if (!bubali.jit_supported and tier != .off) continue;
@@ -866,6 +894,494 @@ test "JSON templates trace their own tree across collections and never share mut
         , "read.js");
         try std.testing.expectEqualStrings("true/yes/false/true/true", try vm.valueText(vm.temp(), out));
         try std.testing.expect(vm.stats.json_template_hits >= 2);
+    }
+}
+
+test "one-off JSON keys leave space for repeated schemas and ordinary classes" {
+    var vm = try bubali.Engine.init(std.testing.allocator, .{});
+    defer vm.deinit();
+    const count = try vm.eval(
+        \\let total = 0;
+        \\for (let i = 0; i < 2048; i++) {
+        \\  const key = "sample" + i;
+        \\  const obj = JSON.parse('{"' + key + '":1,"ok":true}');
+        \\  if (obj.ok) total += obj[key];
+        \\}
+        \\total
+    , "unique.js");
+    try std.testing.expectEqual(2048, count.asNum());
+    const table = vm.heap.shapes_table.?;
+    try std.testing.expect(table.json_misses != null);
+    try std.testing.expect(table.transitions.count() < 600);
+    try vm.collect();
+    const row = try vm.eval(
+        \\let row;
+        \\for (let i = 0; i < 16; i++) row = JSON.parse('{"unit":true,"reading":' + i + '}');
+        \\row
+    , "repeat.js");
+    const Object = @import("heap.zig").Object;
+    try std.testing.expect(Object.from(row).props.layout != null);
+    const point = try vm.eval("class Point { constructor() { this.x = 17; this.y = 9; } } new Point()", "point.js");
+    try std.testing.expect(Object.from(point).props.layout != null);
+    const keys = try vm.eval(
+        \\const obj = JSON.parse('{"new":3,"__proto__":2,"new":7}');
+        \\[row.reading, Object.keys(obj).join(), obj.new, obj.__proto__, Object.getPrototypeOf(obj) === Object.prototype].join("/")
+    , "duplicates.js");
+    try std.testing.expectEqualStrings("15/new,__proto__/7/2/true", keys.bytes());
+}
+
+test "guarded JSON.parse preserves native frames and the depth limit on a cache miss" {
+    for ([_]bubali.JitMode{ .off, .auto }) |tier| {
+        if (!bubali.jit_supported and tier != .off) continue;
+        var vm = try bubali.Engine.init(std.testing.allocator, .{ .jit = tier, .threshold = 4, .gc_interval = 4 });
+        defer vm.deinit();
+        const out = try vm.eval(
+            \\function decode(s) { return JSON.parse(s); }
+            \\for (let i=0; i<50; i++) decode("[" + i + "]");
+            \\let stack, limit;
+            \\try { decode("[1,]"); } catch (e) {
+            \\  stack=e instanceof SyntaxError && e.stack.includes("at JSON.parse ") &&
+            \\        e.stack.includes("at decode (guarded.js:");
+            \\}
+            \\function nested(n) { return "[".repeat(n)+"1"+"]".repeat(n); }
+            \\let ok=decode(nested(511));
+            \\try { decode(nested(512)); } catch (e) { limit=e instanceof RangeError; }
+            \\[stack,limit,ok.length,decode("[7]")[0]].join()
+        , "guarded.js");
+        try std.testing.expectEqualStrings("true,true,1,7", out.bytes());
+        try std.testing.expectEqual(0, vm.gc_block);
+        try std.testing.expectEqual(0, vm.call_depth);
+    }
+}
+
+test "interleaved JSON templates recover after a stream of unique inputs and yield to pressure" {
+    var vm = try bubali.Engine.init(std.testing.allocator, .{ .max_heap_bytes = 16 * 1024 * 1024 });
+    defer vm.deinit();
+    _ = try vm.eval(
+        \\for(let i=0;i<100;i++) JSON.parse('{"x":'+i+'}');
+        \\function alternating(i) {
+        \\  let s=i%2?'{"a":[-0]}':'{"a":[1]}';
+        \\  return JSON.parse(s.split('').join(''));
+        \\}
+        \\for(let i=0;i<110;i++) {
+        \\  const value=alternating(i);
+        \\  value.a[0]=7;
+        \\  Object.freeze(value.a);
+        \\}
+    , "stream.js");
+    try std.testing.expect(vm.stats.json_template_hits >= 40);
+    try vm.collect();
+    const before = vm.stats.json_template_hits;
+    const out = try vm.eval(
+        \\const x=alternating(0),y=alternating(1);
+        \\let visits=0;
+        \\JSON.parse('{"a":[1]}',(k,v)=>{visits++;return v});
+        \\[x.a[0],Object.is(y.a[0],-0),Object.isFrozen(y.a),visits].join()
+    , "check.js");
+    try std.testing.expectEqualStrings("1,true,false,3", out.bytes());
+    try std.testing.expectEqual(before + 2, vm.stats.json_template_hits);
+    vm.heap.budget.?.next_gc = 0;
+    try vm.collect();
+    try std.testing.expect(vm.realm.json_cache.source.is(bubali.Value.undef));
+    try std.testing.expect(vm.realm.json_cache.previous_source.is(bubali.Value.undef));
+}
+
+test "native continuations preserve results across scripts, traps and promise jobs" {
+    const Host = struct {
+        fn collect(engine: *bubali.Engine, _: bubali.Value, _: []const bubali.Value) bubali.Error!bubali.Value {
+            try engine.collect();
+            return bubali.Value.undef;
+        }
+
+        fn nested(engine: *bubali.Engine, _: bubali.Value, _: []const bubali.Value) bubali.Error!bubali.Value {
+            _ = try engine.eval("({n: 3})", "inner.js");
+            try engine.collect();
+            return bubali.Value.undef;
+        }
+    };
+    for ([_]bubali.JitMode{ .off, .baseline, .auto, .optimized }) |tier| {
+        if (!bubali.jit_supported and tier != .off) continue;
+        var vm = try bubali.Engine.init(std.testing.allocator, .{ .jit = tier, .threshold = 2 });
+        defer vm.deinit();
+        try vm.builtin(vm.globalObject(), "sweep", try vm.hostFunction("sweep", 0, Host.collect));
+        try vm.builtin(vm.globalObject(), "nested", try vm.hostFunction("nested", 0, Host.nested));
+        const result = try vm.eval(
+            \\ "use strict";
+            \\ let caught = 0;
+            \\ function rejectLater() { sweep(); throw 17; }
+            \\ Promise.resolve({then() { return rejectLater() }}).catch(n => { caught = n; });
+            \\ queueMicrotask(nested);
+            \\ ({n: 41})
+        , "outer.js");
+        try vm.collect();
+        try std.testing.expect(vm.last_result.is(result));
+        try std.testing.expect((try vm.get(result, "n")).is(bubali.Value.int(41)));
+        try std.testing.expect((try vm.eval("caught", "caught.js")).is(bubali.Value.int(17)));
+        const proxy = try vm.eval(
+            \\const target = new Proxy({}, {
+            \\  getOwnPropertyDescriptor() { sweep(); return undefined; }
+            \\});
+            \\new Proxy(target, { get() { return {n: 42}; } })
+        , "traps.js");
+        const before = vm.heap.collections;
+        const value = try vm.get(proxy, "field");
+        try std.testing.expect((try vm.get(value, "n")).is(bubali.Value.int(42)));
+        try std.testing.expect(vm.heap.collections > before);
+        try std.testing.expect(vm.native_roots == null);
+    }
+}
+
+test "direct constructors, callbacks, accessors and iterators allow collection inside the callee" {
+    const Host = struct {
+        fn sweep(engine: *bubali.Engine, _: bubali.Value, _: []const bubali.Value) bubali.Error!bubali.Value {
+            try engine.collect();
+            return bubali.Value.int(engine.heap.collections);
+        }
+    };
+    for ([_]bubali.JitMode{ .off, .baseline, .auto, .optimized }) |tier| {
+        if (!bubali.jit_supported and tier != .off) continue;
+        var vm = try bubali.Engine.init(std.testing.allocator, .{ .jit = tier, .threshold = 2 });
+        defer vm.deinit();
+        try vm.builtin(vm.globalObject(), "sweep", try vm.hostFunction("sweep", 0, Host.sweep));
+        const result = try vm.eval(
+            \\"use strict";
+            \\let missed = [];
+            \\function check(kind) {
+            \\  const before = sweep();
+            \\  if (sweep() <= before) missed.push(kind);
+            \\}
+            \\function Box(item) {
+            \\  check("new");
+            \\  if (new.target !== Box) throw Error();
+            \\  this.item = item;
+            \\}
+            \\class Base {
+            \\  constructor(offset) {
+            \\    check("super");
+            \\    return new Proxy({offset}, {
+            \\      get defineProperty() {
+            \\        sweep();
+            \\        return (target, key, desc) => Reflect.defineProperty(target, key, desc);
+            \\      }
+            \\    });
+            \\  }
+            \\}
+            \\class Child extends Base {
+            \\  data = {x: [this.offset + 10]};
+            \\  constructor(i) { super(i); }
+            \\}
+            \\class Implicit extends Base {
+            \\  data = {x: [this.offset + 20]};
+            \\}
+            \\function read(kind, v) {
+            \\  check(kind);
+            \\  return arguments[1].x + this.offset;
+            \\}
+            \\const bound = read.bind({offset: 2}, "bound");
+            \\function* sequence(v) { check("generator"); yield v; }
+            \\function run(i) {
+            \\  const box = new Box({x:i});
+            \\  if (new Child(i).data.x[0] !== i + 10) throw Error();
+            \\  if (new Implicit(i).data.x[0] !== i + 20) throw Error();
+            \\  const a = read.call({offset:1}, "call", box.item);
+            \\  const b = bound(box.item);
+            \\  let saved = null;
+            \\  new Promise(resolve => {
+            \\    check("promise");
+            \\    saved = {x:a+b};
+            \\    resolve(saved);
+            \\  });
+            \\  const target = {
+            \\    get item() { check("get"); return this.slot; },
+            \\    set item(v) { check("set"); this.slot = v; }
+            \\  };
+            \\  target.item = saved;
+            \\  const array = [];
+            \\  Object.defineProperty(array, 0, {
+            \\    get() { check("index get"); return this.slot; },
+            \\    set(v) { check("index set"); this.slot = v; }
+            \\  });
+            \\  array[0] = target.item;
+            \\  let answer;
+            \\  for (const v of sequence(array[0])) answer = v;
+            \\  const iter = {
+            \\    [Symbol.iterator]() { return this; },
+            \\    next() { check("next"); return {value:answer, done:false}; }
+            \\  };
+            \\  for (const v of iter) { if (v.x !== i*2+3) throw Error(); break; }
+            \\}
+            \\for (let i=0;i<4;++i) run(i);
+            \\missed.join()
+        , "rooted-calls.js");
+        try std.testing.expectEqualStrings("", result.bytes());
+        try std.testing.expect(vm.native_roots == null);
+        try std.testing.expectEqual(0, vm.gc_block);
+    }
+}
+
+test "sort comparisons retain private runs after the input is removed" {
+    const Host = struct {
+        fn sweep(engine: *bubali.Engine, _: bubali.Value, _: []const bubali.Value) bubali.Error!bubali.Value {
+            try engine.collect();
+            return bubali.Value.undef;
+        }
+    };
+    for ([_]bubali.JitMode{ .off, .baseline, .auto, .optimized }) |tier| {
+        if (!bubali.jit_supported and tier != .off) continue;
+        var vm = try bubali.Engine.init(std.testing.allocator, .{ .jit = tier, .threshold = 2 });
+        defer vm.deinit();
+        try vm.builtin(vm.globalObject(), "sweep", try vm.hostFunction("sweep", 0, Host.sweep));
+        const before = vm.heap.collections;
+        const result = try vm.eval(
+            \\function run(n, copy) {
+            \\  const items = Array.from({length:n}, (_,i) => ({k:(i*37)%n}));
+            \\  let count = 0;
+            \\  function compare(a,b) {
+            \\    items.length = 0;
+            \\    if ((count++ % 11) === 0) sweep();
+            \\    return a.k-b.k;
+            \\  }
+            \\  const output = copy ? items.toSorted(compare) : items.sort(compare);
+            \\  if (copy && items.length !== 0) throw Error();
+            \\  for (let i=0;i<n;++i) if (output[i].k !== i) throw Error();
+            \\  return output.length;
+            \\}
+            \\let total = 0;
+            \\for (let i=0;i<8;++i) total += run(7,false);
+            \\try { [3,2,1].sort(() => { sweep(); throw {ok:true}; }); }
+            \\catch (e) { if (!e.ok) throw e; }
+            \\total + run(139,false) + run(139,true)
+        , "sort-roots.js");
+        try std.testing.expect(result.is(bubali.Value.int(334)));
+        try std.testing.expect(vm.heap.collections >= before + 100);
+        try std.testing.expect(vm.native_roots == null);
+        try std.testing.expectEqual(0, vm.gc_block);
+    }
+}
+
+test "array callbacks root partial results and removed elements over nested collections" {
+    const host = struct {
+        fn collect(engine: *bubali.Engine, _: bubali.Value, _: []const bubali.Value) bubali.Error!bubali.Value {
+            try engine.collect();
+            return bubali.Value.undef;
+        }
+    };
+    for ([_]bubali.JitMode{ .off, .baseline, .auto, .optimized }) |tier| {
+        if (!bubali.jit_supported and tier != .off) continue;
+        var vm = try bubali.Engine.init(std.testing.allocator, .{ .jit = tier, .threshold = 2 });
+        defer vm.deinit();
+        try vm.builtin(vm.globalObject(), "sweep", try vm.hostFunction("sweep", 0, host.collect));
+        const before = vm.heap.collections;
+        const result = try vm.eval(
+            \\function run(n) {
+            \\  let m=[{x:n},,{x:n+2},{x:n+3}].map(function(v,i,a) {
+            \\    delete a[i];
+            \\    if(i===0) a[1]={x:this.t};
+            \\    sweep();
+            \\    return [v].map(q=>{sweep();return {x:q.x}})[0];
+            \\  }, {t:n+1});
+            \\  let f=m.filter((v,i,a)=>{delete a[i];sweep();return i!==2});
+            \\  let r=f.reduce((p,v,i,a)=>{a[i]=null;sweep();return {x:p.x+v.x}}, {x:0});
+            \\  try { [r].every(q=>{sweep();throw {z:q.x}}) }
+            \\  catch(e) { if(e.z!==r.x) throw e }
+            \\  return [r].findLast((v,i,a)=>{a.length=0;sweep();return true}).x;
+            \\}
+            \\let total=0;
+            \\for(let i=0;i<6;i++) total+=run(i);
+            \\total
+        , "callbacks.js");
+        try std.testing.expect(result.is(bubali.Value.int(69)));
+        // Coalescing every request at the end of each outer method would
+        // produce only 30 collections. Nested callbacks must also collect.
+        try std.testing.expect(vm.heap.collections >= before + 60);
+        try std.testing.expect(vm.native_roots == null);
+        try std.testing.expectEqual(0, vm.gc_block);
+    }
+}
+
+test "ordered and packed iteration keep removed entries, nested cursors and receivers across collection" {
+    const Host = struct {
+        fn collect(engine: *bubali.Engine, _: bubali.Value, _: []const bubali.Value) bubali.Error!bubali.Value {
+            try engine.collect();
+            return bubali.Value.undef;
+        }
+    };
+    for ([_]bubali.JitMode{ .off, .baseline, .auto, .optimized }) |tier| {
+        if (!bubali.jit_supported and tier != .off) continue;
+        var vm = try bubali.Engine.init(std.testing.allocator, .{ .jit = tier, .threshold = 2 });
+        defer vm.deinit();
+        try vm.builtin(vm.globalObject(), "sweep", try vm.hostFunction("sweep", 0, Host.collect));
+        const before = vm.heap.collections;
+        const result = try vm.eval(
+            \\const m=new Map(), log=[];
+            \\for(let i=0;i<200;i++)m.set(i,{i});
+            \\m.forEach(function(v,k,t) {
+            \\  if(k===1) {
+            \\    try {t.forEach(()=>{sweep(); throw 7})} catch(e) {log.push(e)}
+            \\    for(let i=0;i<197;i++) t.delete(i);
+            \\    sweep();
+            \\    t.set(200,{i:200});
+            \\  }
+            \\  sweep();
+            \\  log.push(this.base+v.i);
+            \\}, {base:1});
+            \\const s=new Set([{i:1},{i:2}]);
+            \\s.forEach((v,k,t)=>{
+            \\  if(v.i===1){t.clear(); sweep(); t.add({i:3})}
+            \\  if(v!==k)throw 0;
+            \\  sweep();log.push(k.i);
+            \\});
+            \\const key={id:12};
+            \\log.push(m.getOrInsertComputed(key,k=>{m.clear();sweep();return {id:k.id+3}}).id);
+            \\function visit(a,change){
+            \\  let total=0;
+            \\  a.forEach((v,i,t)=>{
+            \\    if(change && i===0){
+            \\      delete t[0];
+            \\      Object.defineProperty(t,1,{get(){sweep();return {x:13}}});
+            \\    }
+            \\    sweep();
+            \\    total+=v.x;
+            \\  });
+            \\  return total;
+            \\}
+            \\for(let i=0;i<4;i++)log.push(visit([{x:1},{x:2},{x:4}],i===3));
+            \\log.join()
+        , "iteration-roots.js");
+        try std.testing.expectEqualStrings("1,7,2,198,199,200,201,1,3,15,7,7,7,18", result.bytes());
+        try std.testing.expect(vm.heap.collections >= before + 19);
+        try std.testing.expect(vm.native_roots == null);
+        try std.testing.expectEqual(0, vm.gc_block);
+    }
+}
+
+test "direct coercion, replacement and JSON callbacks can collect inside the native walk" {
+    const Host = struct {
+        fn collect(engine: *bubali.Engine, _: bubali.Value, _: []const bubali.Value) bubali.Error!bubali.Value {
+            try engine.collect();
+            return bubali.Value.undef;
+        }
+    };
+    for ([_]bubali.JitMode{ .off, .baseline, .auto, .optimized }) |tier| {
+        if (!bubali.jit_supported and tier != .off) continue;
+        var vm = try bubali.Engine.init(std.testing.allocator, .{ .jit = tier, .threshold = 2 });
+        defer vm.deinit();
+        try vm.builtin(vm.globalObject(), "sweep", try vm.hostFunction("sweep", 0, Host.collect));
+        const before = vm.heap.collections;
+        const result = try vm.eval(
+            \\const trace=[];
+            \\const l={valueOf(){sweep();return "x".repeat(100)}};
+            \\const r={[Symbol.toPrimitive](hint){sweep();trace.push(hint);return 2}};
+            \\trace.push((l+r).length,+r);
+            \\const key={toString(){sweep();return "x".repeat(100)}};
+            \\const p=new Proxy({}, {get(t,k){sweep();Object.defineProperty(t,k,{value:13});return 13}});
+            \\trace.push(p[key]);
+            \\trace.push(Reflect.apply(x=>{sweep();return x.i},null,[{i:26}]));
+            \\const needle={toString(){return "a".repeat(2)}};
+            \\const text="a".repeat(8).replaceAll(needle,(m,i)=>{sweep();return m.length+i});
+            \\trace.push(text);
+            \\const source='{"x":1,"skip":{"old":true},"z":1e3}';
+            \\const obj=JSON.parse(source,function(k,v,c){
+            \\  if(k==="x"){delete this.skip;this.new=3}
+            \\  sweep();
+            \\  if(k==="skip")trace.push(v===undefined,c.source===undefined);
+            \\  if(k==="z")trace.push(c.source);
+            \\  return v;
+            \\});
+            \\const out=JSON.stringify(obj,function(k,v){
+            \\  if(k==="x"){delete this.z;v=[{n:5}]}
+            \\  sweep();
+            \\  return v;
+            \\});
+            \\trace.push(out);
+            \\try{JSON.stringify(obj,()=>{sweep();throw {a:42}})}catch(e){trace.push(e.a)}
+            \\trace.join("|")
+        , "conversion-roots.js");
+        try std.testing.expectEqualStrings("default|number|101|2|13|26|2468|true|true|1e3|{\"x\":[{\"n\":5}],\"new\":3}|42", result.bytes());
+        try std.testing.expect(vm.heap.collections >= before + 17);
+        try std.testing.expect(vm.native_roots == null);
+        try std.testing.expectEqual(0, vm.gc_block);
+    }
+}
+
+test "only unaliased arguments reads can use the incoming frame" {
+    const source =
+        \\function count(a) { 'use strict'; a = 99; return arguments.length + arguments[0]; }
+        \\function alias(a) { a = 5; return arguments[0]; }
+        \\function captured() { 'use strict'; return [() => arguments, arguments[0]]; }
+        \\function callee() { 'use strict'; return arguments[0](); }
+        \\function dynamic() { 'use strict'; eval("arguments[0] = 17"); return arguments[0]; }
+        \\function update() { 'use strict'; arguments.length = 77; return arguments.length; }
+        \\function read(k) { 'use strict'; return [arguments[k], arguments.length, arguments[0]]; }
+        \\function value() { 'use strict'; return this.length; }
+        \\Object.defineProperty(Object.prototype, 'probe', {
+        \\    get() { this[0] = 4; this.length = 9; return 2; }
+        \\});
+        \\count(5) === 6 && alias(1) === 5 && captured(6)[0]()[0] === 6 && callee(value) === 1 &&
+        \\dynamic(1) === 17 && update() === 77 && read("probe").join() === "2,9,4"
+    ;
+    for ([_]bubali.JitMode{ .off, .baseline, .auto, .optimized }) |mode| {
+        if (!bubali.jit_supported and mode != .off) continue;
+        var vm = try bubali.Engine.init(std.testing.allocator, .{ .jit = mode, .threshold = 1 });
+        defer vm.deinit();
+        const code = try vm.compile(source, "arguments.js");
+        defer vm.releaseCode(code);
+        try std.testing.expect((try vm.run(code)).is(bubali.Value.yes));
+        for (code.children[0..7], [_]usize{ 2, 0, 0, 0, 0, 0, 3 }) |child, expected| {
+            try child.prepare(&vm);
+            var reads: usize = 0;
+            var created = false;
+            for (child.insts) |ins| {
+                if (ins.op == .argument_get) reads += 1;
+                if (ins.op == .arguments) created = true;
+            }
+            try std.testing.expectEqual(expected, reads);
+            try std.testing.expectEqual(expected == 0, created);
+        }
+    }
+}
+
+test "apply keeps detached scratch arguments alive across nested collections and exceptions" {
+    const host = struct {
+        fn collect(engine: *bubali.Engine, _: bubali.Value, _: []const bubali.Value) bubali.Error!bubali.Value {
+            try engine.collect();
+            return bubali.Value.undef;
+        }
+    };
+    for ([_]bubali.JitMode{ .off, .baseline, .auto, .optimized }) |tier| {
+        if (!bubali.jit_supported and tier != .off) continue;
+        var vm = try bubali.Engine.init(std.testing.allocator, .{ .jit = tier, .threshold = 2 });
+        defer vm.deinit();
+        try vm.builtin(vm.globalObject(), "sweep", try vm.hostFunction("sweep", 0, host.collect));
+        const before = vm.heap.collections;
+        const result = try vm.eval(
+            \\let reads=0;
+            \\function inner() {
+            \\  sweep();
+            \\  const strings=Array.from({length:60},(_,i)=>String(i)).join();
+            \\  sweep();
+            \\  if(strings.length<100) throw Error();
+            \\  return this.k + arguments[0].x;
+            \\}
+            \\function outer(first) {
+            \\  sweep();
+            \\  let sum=inner.apply(this,[first]);
+            \\  sweep();
+            \\  throw {x:sum+arguments[1].x};
+            \\}
+            \\function run(n) {
+            \\  let a={length:2,get 0(){++reads;return {x:n}},
+            \\                  get 1(){++reads;delete this[0];return {x:n+1}}};
+            \\  try { outer.apply({k:2},a) } catch(e) { return e.x }
+            \\}
+            \\let total=0;
+            \\for(let i=0;i<10;i++) total+=run(i);
+            \\[total,reads,inner.apply({k:1},[{x:3}])].join()
+        , "apply.js");
+        try std.testing.expectEqualStrings("120,20,4", result.bytes());
+        try std.testing.expect(vm.heap.collections >= before + 40);
+        try std.testing.expect(vm.native_roots == null);
+        try std.testing.expectEqual(0, vm.gc_block);
     }
 }
 
@@ -1093,6 +1609,71 @@ test "RegExp replacement keeps match state and falls back on changed protocols" 
     }
 }
 
+test "single byte replacements guard the captured table on every call" {
+    if (!bubali.jit_supported) return error.SkipZigTest;
+    var vm = try bubali.Engine.init(std.testing.allocator, .{ .jit = .auto, .threshold = 2 });
+    defer vm.deinit();
+    const actual = try vm.eval(
+        \\"use strict";
+        \\(function() {
+        \\    let table = {a: "💡", b: "Ω"};
+        \\    const convert = c => table[c], re = /[ab]/g;
+        \\    let wide, plain;
+        \\    for (let i = 0; i < 120; i++) wide = "λba😃a".replace(re, convert);
+        \\    for (let i = 0; i < 120; i++) plain = "a=b".replace(re, convert);
+        \\    const result = [wide, wide.length, plain, plain.length, RegExp.leftContext];
+        \\    table.a = "x";
+        \\    result.push("aba".replace(re, convert));
+        \\    let reads = 0;
+        \\    Object.defineProperty(table, "b", {get() {
+        \\        reads++;
+        \\        table.a = "after";
+        \\        return "G";
+        \\    }});
+        \\    result.push("aba".replace(re, convert), reads);
+        \\    table = new Proxy({a: "P"}, {get(t,k) { reads++; return t[k]; }});
+        \\    result.push("ab".replace(re, convert), reads);
+        \\    return result.join("/");
+        \\})()
+    , "replacement-table.js");
+    try std.testing.expectEqualStrings("λΩ💡😃💡/8/💡=Ω/4/a=/xΩx/xGafter/1/Pundefined/3", try vm.valueText(vm.temp(), actual));
+    try std.testing.expect(vm.stats.regexp_table_hits > 400);
+}
+
+test "literal replacement guards both captured tables and the live regexp protocol" {
+    if (!bubali.jit_supported) return error.SkipZigTest;
+    inline for (.{ .auto, .optimized }) |jit| {
+        var vm = try bubali.Engine.init(std.testing.allocator, .{ .jit = jit, .threshold = 2 });
+        defer vm.deinit();
+        const text = try vm.eval(
+            \\"use strict";
+            \\function strip(s) { return s.replace(/[ab]/g, ""); }
+            \\for (let i = 0; i < 300; i++) strip("a-b");
+            \\[strip("ab!"), RegExp.input, RegExp.leftContext, RegExp.rightContext].join("/")
+        , "literal-string.js");
+        try std.testing.expectEqualStrings("!/ab!/a/!", try vm.valueText(vm.temp(), text));
+        const strings = vm.stats.regexp_literal_replacements;
+        try std.testing.expect(strings > 0);
+        const actual = try vm.eval(
+            \\(function () {
+            \\    let table = {a: "X", b: "Y"};
+            \\    function convert(s) { return s.replace(/[ab]/g, c => table[c]); }
+            \\    for (let i = 0; i < 300; i++) convert("a-b");
+            \\    const output = [convert("ab"), RegExp.lastMatch];
+            \\    table = {a: "α", b: "2"};
+            \\    output.push(convert("ba"));
+            \\    table = {a: "A", get b() { this.a = "B"; return "+"; }};
+            \\    output.push(convert("aba"));
+            \\    RegExp.prototype[Symbol.replace] = function (s, fn) { return s + this.lastIndex + fn("a"); };
+            \\    output.push(convert("ab"));
+            \\    return output.join("/");
+            \\}())
+        , "literal-closure.js");
+        try std.testing.expectEqualStrings("XY/b/2α/A+B/ab0B", try vm.valueText(vm.temp(), actual));
+        try std.testing.expect(vm.stats.regexp_literal_replacements > strings);
+    }
+}
+
 test "primitive and deep prototype guards survive shadowing and replacement" {
     if (!bubali.jit_supported) return error.SkipZigTest;
     var vm = try bubali.Engine.init(std.testing.allocator, .{ .jit = .auto, .threshold = 5 });
@@ -1114,6 +1695,45 @@ test "primitive and deep prototype guards survive shadowing and replacement" {
     , "deep.js");
     try std.testing.expectEqual(665, actual.asNum());
     try std.testing.expect(vm.stats.primitive_hits > 80 and vm.stats.path_hits > 80 and vm.stats.missing_hits > 80);
+}
+
+test "exec index projection keeps null exits and the live match state" {
+    if (!bubali.jit_supported) return error.SkipZigTest;
+    var vm = try bubali.Engine.init(std.testing.allocator, .{ .threshold = 4 });
+    defer vm.deinit();
+    const result = try vm.eval(
+        \\function read(re, s) {
+        \\  var m = re.exec(s);
+        \\  if (m) {
+        \\    var count = 10, start = 3;
+        \\    return count + m.index - start;
+        \\  }
+        \\  return -1;
+        \\}
+        \\const probe = /[?!]/;
+        \\let total = 0;
+        \\for (let i = 0; i < 300; ++i) total += read(probe, i % 3 ? "!" : "x");
+        \\const wide = read(probe, "\uD83C\uDF31?");
+        \\const g = /(!)/g;
+        \\[total, wide, read(g,"a!"), g.lastIndex, RegExp.$1, read(g,"a!"), g.lastIndex].join();
+    , "projected-index.js");
+    try std.testing.expectEqualStrings("1300,9,8,2,!,-1,0", result.bytes());
+    try std.testing.expect(vm.stats.regexp_index_reads > 0);
+    const reads = vm.stats.regexp_index_reads;
+    const retained = try vm.eval(
+        \\function keep(s, escape) {
+        \\  const m = probe.exec(s);
+        \\  if (m) {
+        \\    const at = m.index;
+        \\    return escape ? m.input : at;
+        \\  }
+        \\  return -1;
+        \\}
+        \\for (let i = 0; i < 120; ++i) keep("x!", false);
+        \\keep("visible!", true);
+    , "escaped-index.js");
+    try std.testing.expectEqualStrings("visible!", retained.bytes());
+    try std.testing.expectEqual(reads, vm.stats.regexp_index_reads);
 }
 
 test "guarded builtins observe live calls and preserve exotic receiver behavior" {
@@ -1253,6 +1873,49 @@ test "dynamic regexps share a program across collections, retain separate state 
         \\list.join();
     , "after-eviction.js");
     try std.testing.expectEqualStrings("xy,5,true,0", last.bytes());
+    try vm.collect();
+    for (vm.regexp_cache.slots) |entry| try std.testing.expect(entry == null);
+}
+
+test "dynamic regexp collisions preserve the hot owner and evicted receivers" {
+    var vm = try bubali.Engine.init(std.testing.allocator, .{ .jit = .off });
+    defer vm.deinit();
+    // Pick three sources that would all map to one direct-mapped slot.
+    const count = vm.regexp_cache.slots.len;
+    var first: [count]?usize = @splat(null);
+    var second: [count]?usize = @splat(null);
+    var buf: [128]u8 = undefined;
+    const source = for (0..count * 2 + 1) |i| {
+        const key = try std.fmt.bufPrint(&buf, "p{d}", .{i});
+        const slot = std.hash.Wyhash.hash(std.hash.Wyhash.hash(0, "g"), key) % count;
+        if (second[slot]) |b| break try std.fmt.bufPrint(&buf,
+            \\let a="p{d}", b="p{d}", c="p{d}";
+            \\let left=new RegExp(a,"g"), right=new RegExp(b,"g");
+        , .{ first[slot].?, b, i });
+        if (first[slot] == null) first[slot] = i else second[slot] = i;
+    } else unreachable;
+    _ = try vm.eval(source, "colliding-sources.js");
+    try vm.collect();
+    const before = vm.stats.regexp_cache_hits;
+    _ = try vm.eval(
+        \\for (let i=0; i<100; ++i) {
+        \\    new RegExp(a,"g");
+        \\    new RegExp(b,"g");
+        \\}
+        \\new RegExp(a,"g");
+        \\new RegExp(c,"g");
+        \\new RegExp(a,"g");
+        \\new RegExp(b,"g");
+        \\0;
+    , "colliding-lookups.js");
+    try std.testing.expectEqual(before + 202, vm.stats.regexp_cache_hits);
+    try vm.collect();
+    const alive = try vm.eval(
+        \\let result = left.test(a) && right.test(b);
+        \\left = right = null;
+        \\result;
+    , "colliding-owners.js");
+    try std.testing.expectEqual(bubali.Value.yes.bits, alive.bits);
     try vm.collect();
     for (vm.regexp_cache.slots) |entry| try std.testing.expect(entry == null);
 }
@@ -1672,4 +2335,46 @@ test "full and abridged Lao and Khmer word and line dictionaries" {
     ;
     try checkDialect(probe, "0,5:0,5,8|0:0,7|0:0,7|0,9:0,9,17|0,5:0,5,18|0,4:0,4,7", true);
     try check(probe, "0,3,5:0,3,5,8|0:0,7|0,3,5:0,3,5,7|0,5,6,9:0,5,6,9,17|0,5,9,11:0,5,9,11,18|0,4:0,4,7");
+}
+
+test "short string literal branches and inline return values compare all bytes without coercion" {
+    try check(
+        \\function test(x) {
+        \\  if (x === '') return 1;
+        \\  if ('a\0c' === x) return 2;
+        \\  if (x === 'abcdefg') return 3;
+        \\  if ('0123456789abcdef' === x) return 4;
+        \\  return x !== '💚\ud800' ? 0 : 5;
+        \\}
+        \\function branch(x) { return test(x) + 10 * test(x); }
+        \\function loose(x) { return x == 'abcdefg'; }
+        \\let calls = 0;
+        \\const object = { [Symbol.toPrimitive]() { calls++; return 'abcdefg'; } };
+        \\for (let k = 0; k < 80; ++k) {
+        \\  if (branch('abcdefg') !== 33 || !loose('abcdefg')) throw 'warm';
+        \\}
+        \\let out = ['', 'a\0c', 'abcdefg', '0123456789abcdef', '💚\ud800', '💚\ud801',
+        \\  'b\0c', 'a\0b', 'abcXefg', '0123456789abcdeF', object, null, 0n].map(branch);
+        \\out.push(calls, loose(object), calls);
+        \\out.join()
+    , "11,22,33,44,55,0,0,0,0,0,0,0,0,0,true,1");
+}
+
+test "built-in regexp scans restore indices and retain the sticky splitter" {
+    try check(
+        \\const text = "x\n🌕yz";
+        \\const re = /(?<pair>(.))/gdu;
+        \\const a = [text.match(re).join('/'), RegExp.$1, RegExp.lastParen, re.lastIndex];
+        \\a.push(text.match(/(?:)/gu).length, text.match(/(?:)/g).length);
+        \\re.lastIndex = -0;
+        \\a.push(text.search(re), Object.is(re.lastIndex, -0));
+        \\let splitter;
+        \\const separator = /(x)|(y)/;
+        \\separator.constructor = { [Symbol.species]: function (p, f) {
+        \\    return splitter = new RegExp(p, f);
+        \\}};
+        \\a.push(text.split(separator, 5).join('|'), splitter.lastIndex);
+        \\a.push(text.split(separator).join('|'), splitter.lastIndex);
+        \\a.join(';')
+    , "x/🌕/y/z;z;z;0;6;7;0;true;|x||\n🌕|;5;|x||\n🌕||y|z;0");
 }
