@@ -55,14 +55,14 @@ pub fn denied(vm: *VM, obj: *const Object) bool {
 }
 
 pub fn intercepted(vm: *VM, obj: *Object, key: mem.Name) Error!?mem.Descriptor {
-    if (obj.items.items.len == 0 or @import("objects.zig").arrayIndex(key) != null or @import("objects.zig").private(key)) return null;
-    const value = try vm.call(obj.items.items[0], obj.valueOf(), &.{try vm.keyValue(key)});
+    if (obj.itemSlice().len == 0 or @import("objects.zig").arrayIndex(key) != null or @import("objects.zig").private(key)) return null;
+    const value = try vm.call(obj.itemSlice()[0], obj.valueOf(), &.{try vm.keyValue(key)});
     return .{ .value = value, .enumerable = false };
 }
 
 fn verify(vm: *VM, args: []const V) Error!V {
     if (args.len != 1 or !callable(args[0])) return vm.fail(.err, "Expected function as single argument.");
-    const code = Object.from(args[0]).function_code orelse return vm.fail(.err, "Function has no BytecodeArray attached.");
+    const code = Object.from(args[0]).functionCode() orelse return vm.fail(.err, "Function has no BytecodeArray attached.");
     if (!code.activated and code.heat == 0) return vm.fail(.err, "Function has no BytecodeArray attached.");
     const source = if (code.owner) |p| p.script.source else code.source;
     for (0..code.insts.len) |pc| {
@@ -95,6 +95,6 @@ pub fn invoke(vm: *VM, name: mem.Name, args: []const V) Error!V {
     const access: Policy = if (plain) .unchecked else try policy(vm, first);
     const proto = try constructible(vm, try b.native(vm, .shell_test, "", 0, V.undef));
     const v = try vm.heap.object(proto, .{ .access_policy = access });
-    if (!checked) try Object.from(v).items.append(vm.heap.payloadAllocator(), if (plain) first else second);
+    if (!checked) try Object.from(v).itemList().append(vm.heap.payloadAllocator(), if (plain) first else second);
     return v;
 }

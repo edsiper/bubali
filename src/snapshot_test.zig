@@ -163,7 +163,7 @@ test "snapshot preserves the microtask queue, fuel and retained values without r
     , "tasks.js");
     _ = try vm.call(schedule, V.undef, &.{});
     try vm.retain(try vm.str("only retained by the host"));
-    try testing.expectEqual(2, vm.jobs.items.len);
+    try testing.expectEqual(2, vm.jobs.len);
     const remaining = vm.fuel;
     try testing.expect(remaining < 500);
     const image = try vm.saveSnapshot(a);
@@ -172,12 +172,12 @@ test "snapshot preserves the microtask queue, fuel and retained values without r
     defer copy.deinit();
     try testing.expectEqual(500, copy.options.fuel);
     try testing.expectEqual(remaining, copy.fuel);
-    try testing.expectEqual(2, copy.jobs.items.len);
+    try testing.expectEqual(2, copy.jobs.len);
     try testing.expectEqualStrings("only retained by the host", copy.retained.items[0].bytes());
     try testing.expectEqualStrings("pending", copy.takeUnhandledRejection().?.bytes());
     try copy.drainJobs();
     try testing.expect(copy.fuel < remaining);
-    try testing.expectEqual(0, copy.jobs.items.len);
+    try testing.expectEqual(0, copy.jobs.len);
     try expectJs(&copy, "start,a,b", "events.join()");
     var tighter = try VM.fromSnapshot(a, .{ .fuel = 1, .track_rejections = true }, image);
     defer tighter.deinit();

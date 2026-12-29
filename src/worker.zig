@@ -205,7 +205,7 @@ pub const Endpoint = struct {
             try vm.retain(arguments);
             defer vm.release(arguments);
             const array = Object.from(arguments);
-            _ = try vm.call(result, V.undef, array.items.items);
+            _ = try vm.call(result, V.undef, array.itemSlice());
             try vm.drainJobs();
         }
     }
@@ -324,7 +324,7 @@ fn create(vm: *VM, callee: V, args: []const V, target: V) Error!V {
         .restricted = shell.restricted,
     };
     const obj = try vm.heap.object(if (proto.isObject()) proto else fallback, .{ .worker = shell.workers.items.len });
-    try Object.from(obj).items.append(vm.heap.payloadAllocator(), V.undef);
+    try Object.from(obj).itemList().append(vm.heap.payloadAllocator(), V.undef);
     try vm.retain(obj);
     errdefer vm.release(obj);
     try shell.workers.ensureUnusedCapacity(vm.a, 1);
@@ -376,9 +376,9 @@ pub fn invoke(vm: *VM, n: mem.Native, callee: V, this: V, args: []const V, targe
     const obj = Object.from(this);
     const id = obj.data.worker;
     const ch = shell.workers.items[id].channel;
-    if (n.data.is(V.no)) return obj.items.items[0];
+    if (n.data.is(V.no)) return obj.itemSlice()[0];
     if (n.data.is(V.nil)) {
-        if (ops.callable(arg(args, 0))) obj.items.items[0] = args[0];
+        if (ops.callable(arg(args, 0))) obj.itemSlice()[0] = args[0];
     } else if (eq(n.name, "getMessage")) {
         while (try ch.receive(vm, true)) |packet| {
             defer packet.deinit();
@@ -427,7 +427,7 @@ pub fn pump(shell: *Shell, vm: *VM) Error!Pump {
     const n = shell.workers.items.len;
     for (0..n) |i| {
         const handle = shell.workers.items[i];
-        const cb = Object.from(handle.object).items.items[0];
+        const cb = Object.from(handle.object).itemSlice()[0];
         if (!ops.callable(cb)) continue;
         if (try handle.channel.receive(vm, false)) |packet| {
             defer packet.deinit();

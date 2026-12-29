@@ -3,6 +3,8 @@
 //! Both rules require the absence of inherited indexed properties.
 const std = @import("std");
 const rt = @import("vm.zig");
+const text = @import("text.zig");
+const String = @import("value.zig").String;
 const V = @import("value.zig").Value;
 const Object = @import("heap.zig").Object;
 const ops = @import("operations.zig");
@@ -19,7 +21,7 @@ pub const Mode = enum {
 };
 
 pub fn eligible(vm: *rt.Engine, array: *const Object) bool {
-    return array.data == .array and vm.options.fuel == 0 and vm.options.interrupt == null and
+    return array.data == .array and !vm.metered() and vm.options.parent_interrupt == null and
         @import("property_cache.zig").prototypesClear(vm, array);
 }
 
@@ -67,20 +69,76 @@ fn nanIndex(items: []const V) ?usize {
     return null;
 }
 
-fn sameText(item: V, needle: V, bytes: []const u8) bool {
-    if (item.is(needle)) return true;
-    if (!item.isString()) return false;
-    const s = item.bytes();
-    if (s.len != bytes.len) return false;
-    // Compare a prefix and suffix without going past either string.
-    // For short keys these two loads cover the entire value.
-    if (bytes.len >= 8) {
-        const end = bytes.len - 8;
-        if (std.mem.readInt(u64, s[0..8], .little) != std.mem.readInt(u64, bytes[0..8], .little) or
-            std.mem.readInt(u64, s[end..][0..8], .little) != std.mem.readInt(u64, bytes[end..][0..8], .little)) return false;
-        return end <= 8 or std.mem.eql(u8, s[8..end], bytes[8..end]);
+// Keep long scans of equal-sized string keys from repeatedly traversing
+// the same bytes. Share Map's cached hash without allocating an index.
+// Small arrays, short keys and very large strings favor direct comparison.
+// In particular, bound the cost of hashing a needle for an early hit.
+fn searchText(comptime reverse: bool, items: []const V, needle: V) ?usize {
+    const target = needle.ptr(String);
+    const bytes = target.data;
+    if (items.len >= 16 and bytes.len >= 8 and bytes.len <= 8192) {
+        const first = if (reverse) items.len - 1 else 0;
+        if (items[first].is(needle)) return first;
+        const key = target.hash();
+        for (0..items.len) |k| {
+            const i = if (reverse) items.len - 1 - k else k;
+            const v = items[i];
+            if (!v.isString()) continue;
+            const other = v.ptr(String);
+            const cached = other.header.revision;
+            if (cached != 0 and cached != key) continue;
+            if (other.data.len != bytes.len) continue;
+            if (cached == 0 and other.hash() != key) continue;
+            if (v.is(needle) or text.equalBytes(other.data, bytes)) return i;
+        }
+        return null;
     }
-    return std.mem.eql(u8, s, bytes);
+
+    // Dispatch on the width once per scan. Two overlapping words cover
+    // every byte of keys two to seven bytes long, at any alignment.
+    if (bytes.len >= 4 and bytes.len < 8) return searchShort(u32, reverse, items, bytes);
+    if (bytes.len >= 2 and bytes.len < 4) return searchShort(u16, reverse, items, bytes);
+    for (0..items.len) |k| {
+        const i = if (reverse) items.len - 1 - k else k;
+        const v = items[i];
+        if (v.is(needle)) return i;
+        if (v.isString() and text.eq(v.bytes(), bytes)) return i;
+    }
+    return null;
+}
+
+fn searchShort(comptime T: type, comptime reverse: bool, items: []const V, bytes: []const u8) ?usize {
+    const width_bytes = @sizeOf(T);
+    const last = bytes.len - width_bytes;
+    const head = std.mem.readInt(T, bytes[0..width_bytes], .little);
+    const tail = std.mem.readInt(T, bytes[last..][0..width_bytes], .little);
+    for (0..items.len) |k| {
+        const i = if (reverse) items.len - 1 - k else k;
+        const v = items[i];
+        if (!v.isString()) continue;
+        const span = v.bytes();
+        if (span.len != bytes.len) continue;
+        const front = std.mem.readInt(T, span[0..width_bytes], .little) ^ head;
+        const back = std.mem.readInt(T, span[last..][0..width_bytes], .little) ^ tail;
+        if (front | back == 0) return i;
+    }
+    return null;
+}
+
+test "array search verifies bytes after a hash collision and preserves literals" {
+    var target: String = .{ .header = .{ .kind = .string }, .data = "search key" };
+    var mismatch: String = .{ .header = .{ .kind = .substring }, .data = "search KEY" };
+    var literal: String = .{ .header = .{ .kind = .literal }, .data = "search key" };
+    mismatch.header.revision = target.hash();
+    try std.testing.expect(mismatch.header.revision != 0);
+    const needle = V.ref(.string, &target);
+    var items: [20]V = @splat(V.ref(.string, &mismatch));
+    try std.testing.expect(searchText(false, &items, needle) == null);
+    items[7] = V.ref(.string, &literal);
+    items[12] = items[7];
+    try std.testing.expectEqual(7, searchText(false, &items, needle).?);
+    try std.testing.expectEqual(12, searchText(true, &items, needle).?);
+    try std.testing.expectEqual(0, literal.header.revision);
 }
 
 fn find(comptime reverse: bool, items: []const V, needle: V, includes: bool) ?usize {
@@ -94,14 +152,7 @@ fn find(comptime reverse: bool, items: []const V, needle: V, includes: bool) ?us
                 return if (includes) nanIndex(items) else null;
             }
         },
-        .string => {
-            const bytes = needle.bytes();
-            for (0..items.len) |k| {
-                const i = if (reverse) items.len - 1 - k else k;
-                if (sameText(items[i], needle, bytes)) return i;
-            }
-            return null;
-        },
+        .string => return searchText(reverse, items, needle),
         .bigint => {
             for (0..items.len) |k| {
                 const i = if (reverse) items.len - 1 - k else k;
@@ -142,7 +193,7 @@ fn storedIndex(array: *const Object, name: []const u8, lo: usize, hi: usize) ?us
     const i = @import("objects.zig").arrayIndex(name) orelse return null;
     if (i < lo or i >= hi) return null;
     // Use the same precedence as the ordinary own-property lookup.
-    if (i < array.items.items.len and !array.items.items[i].is(V.empty)) return null;
+    if (i < array.itemSlice().len and !array.itemSlice()[i].is(V.empty)) return null;
     return i;
 }
 
@@ -154,7 +205,7 @@ fn storedIndex(array: *const Object, name: []const u8, lo: usize, hi: usize) ?us
 pub fn search(array: *const Object, mode: Mode, needle: V, start: usize, count: usize) Step {
     if (count == 0) return .{ .result = mode.absent() };
     const reverse = mode == .last_index_of;
-    const items = array.items.items;
+    const items = array.itemSlice();
     const lo = if (reverse) 0 else start;
     const hi = lo + count;
     if (!array.array_flags.sparse_indices and hi <= items.len)
@@ -164,7 +215,21 @@ pub fn search(array: *const Object, mode: Mode, needle: V, start: usize, count: 
     // or a getter can end this read-only segment of the search.
     var candidate: ?usize = null;
     var accessor = false;
-    if (array.array_flags.sparse_indices) {
+    // Shared layouts only contain plain data. Test the value before
+    // parsing a name as an array index. A getter in dictionary storage
+    // must stay in index order even when its value is still unknown.
+    if (array.array_flags.sparse_indices and array.props.layout != null) {
+        const match_nan = mode == .includes and needle.isNumber() and std.math.isNan(needle.asNum());
+        for (array.props.keys(), 0..) |key, slot| {
+            const value = array.props.storage.slots[slot];
+            if (needle.isNumber()) {
+                if (!value.isNumber()) continue;
+                if (needle.asNum() != value.asNum() and !(match_nan and std.math.isNan(value.asNum()))) continue;
+            } else if (!ops.strictEqual(needle, value)) continue;
+            const i = storedIndex(array, key, lo, hi) orelse continue;
+            if (candidate == null or earlier(reverse, i, candidate.?)) candidate = i;
+        }
+    } else if (array.array_flags.sparse_indices) {
         for (array.props.keys(), 0..) |key, slot| {
             const i = storedIndex(array, key, lo, hi) orelse continue;
             if (candidate) |prev| if (!earlier(reverse, i, prev)) continue;
@@ -202,6 +267,65 @@ pub fn search(array: *const Object, mode: Mode, needle: V, start: usize, count: 
     return .{ .result = if (mode == .includes) V.yes else V.int(i) };
 }
 
+const Answer = union(enum) { result: V, wide, fallback };
+
+// An omitted fromIndex uses V.empty. Passing undefined explicitly
+// starts lastIndexOf at zero, even when the array has several elements.
+// Until we have a result, no reads below can run JavaScript.
+inline fn runSearch(comptime mode: Mode, arr: *const Object, needle: V, arg: V) Answer {
+    const len: usize = arr.indexedLength();
+    if (len == 0) return .{ .result = mode.absent() };
+    var start: usize = if (mode == .last_index_of and arg.is(V.empty)) len - 1 else 0;
+    var before = false;
+    if (!arg.is(V.undef) and !arg.is(V.empty)) {
+        if (!arg.isNumber()) return .fallback;
+        const n = ops.integer(arg.asNum());
+        if (!(n >= std.math.minInt(i32) and n <= std.math.maxInt(i32))) return .wide;
+        const offset: i32 = @intFromFloat(n);
+        if (offset < 0) {
+            before = @abs(offset) > len;
+            start = len -| @abs(offset);
+        } else start = @min(len, @as(usize, @intCast(offset)));
+    }
+    const count = switch (mode) {
+        .last_index_of => if (before) 0 else @min(len - 1, start) + 1,
+        else => len - start,
+    };
+    if (!arr.array_flags.sparse_indices) {
+        const items = arr.itemSlice();
+        if (count == 0) return .{ .result = mode.absent() };
+        if (mode != .last_index_of and start >= items.len)
+            return .{ .result = if (mode == .includes and needle.is(V.undef)) V.yes else mode.absent() };
+        if (len <= items.len) {
+            // Avoid SIMD setup for short numeric ranges. Compare as
+            // doubles so either sign of zero can match.
+            if (needle.isNumber() and !std.math.isNan(needle.asNum()) and count <= 16) {
+                for (0..count) |step| {
+                    const i = if (mode == .last_index_of) count - 1 - step else start + step;
+                    if (items[i].isNumber() and items[i].asNum() == needle.asNum())
+                        return .{ .result = if (mode == .includes) V.yes else V.int(i) };
+                }
+                return .{ .result = mode.absent() };
+            }
+            return .{ .result = scan(items, mode, needle, start, count) };
+        }
+    }
+    return switch (search(arr, mode, needle, start, count)) {
+        .result => |value| .{ .result = value },
+        .accessor => .fallback,
+    };
+}
+
+pub inline fn read(vm: *rt.Engine, comptime mode: Mode, receiver: V, needle: V, from: V) V {
+    if (!receiver.isObject() or !vm.canSkipBuiltin()) return V.empty;
+    const arr = Object.from(receiver);
+    if (!eligible(vm, arr)) return V.empty;
+    return switch (runSearch(mode, arr, needle, from)) {
+        .result => |value| value,
+        .wide, .fallback => V.empty,
+    };
+}
+
 // The native call uses signed 32-bit offsets. Large offsets and implicit
 // conversions retry through the full ToIntegerOrInfinity operation.
 pub fn stub(comptime mode: Mode) @import("jit.zig").Stub {
@@ -216,39 +340,19 @@ pub fn stub(comptime mode: Mode) @import("jit.zig").Stub {
                 Object.from(method).header.revision != ins.builtinCall().revision or Object.from(method).realm != f.vm.realm)
                 return @import("execution.zig").callFallback(ptr, pc);
             const arr = Object.from(receiver);
-            const len: usize = arr.length;
             if (!eligible(f.vm, arr)) return @import("execution.zig").callFallback(ptr, pc);
-            var result = mode.absent();
-            if (len != 0) {
-                const needle = if (ins.e > 0) regs[ins.d] else V.undef;
-                const arg = if (ins.e > 1) regs[ins.d + 1] else V.undef;
-                var start: usize = if (mode == .last_index_of and ins.e < 2) len - 1 else 0;
-                var before = false;
-                if (!arg.is(V.undef)) {
-                    if (!arg.isNumber()) return @import("execution.zig").callFallback(ptr, pc);
-                    const n = ops.integer(arg.asNum());
-                    if (!(n >= std.math.minInt(i32) and n <= std.math.maxInt(i32))) {
-                        ins.feedback = .generic;
-                        f.pc = pc;
-                        f.code.tiering.invalidated = true;
-                        return .deopt;
-                    }
-                    const offset: i32 = @intFromFloat(n);
-                    if (offset < 0) {
-                        before = @abs(offset) > len;
-                        start = len -| @abs(offset);
-                    } else start = @min(len, @as(usize, @intCast(offset)));
-                }
-                const count = switch (mode) {
-                    .last_index_of => if (before) 0 else @min(len - 1, start) + 1,
-                    else => len - start,
-                };
-                result = switch (search(arr, mode, needle, start, count)) {
-                    .result => |answer| answer,
-                    .accessor => return @import("execution.zig").callFallback(ptr, pc),
-                };
-            }
-            regs[ins.a] = result;
+            const needle = if (ins.e > 0) regs[ins.d] else V.undef;
+            const arg = if (ins.e > 1) regs[ins.d + 1] else V.empty;
+            regs[ins.a] = switch (runSearch(mode, arr, needle, arg)) {
+                .result => |value| value,
+                .fallback => return @import("execution.zig").callFallback(ptr, pc),
+                .wide => {
+                    ins.feedback = .generic;
+                    f.pc = pc;
+                    f.code.tiering.invalidated = true;
+                    return .deopt;
+                },
+            };
             f.vm.stats.inline_hits += 1;
             return .done;
         }

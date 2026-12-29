@@ -189,13 +189,13 @@ const Encoder = struct {
         return count;
     }
     fn array(e: *Encoder, v: V, obj: *Object) Error!void {
-        const len = obj.length;
-        if (len == obj.items.items.len and obj.props.count() == 0) {
+        const len = obj.indexedLength();
+        if (len == obj.itemSlice().len and obj.props.count() == 0) {
             try e.byte('A');
             try e.uint(len);
             for (0..len) |i| {
                 // A nested getter can mutate the source array.
-                const items = obj.items.items;
+                const items = obj.itemSlice();
                 if (i < items.len and !items[i].is(V.empty)) {
                     try e.write(items[i]);
                 } else if (obj.array_flags.sparse_indices) {
@@ -223,7 +223,7 @@ const Encoder = struct {
     fn collection(e: *Encoder, obj: *Object) Error!void {
         const map = obj.data == .map;
         try e.byte(if (map) ';' else '\'');
-        const items = try e.vm.temp().dupe(V, obj.items.items);
+        const items = try e.vm.temp().dupe(V, obj.itemSlice());
         var n: usize = 0;
         var i: usize = 0;
         while (i < items.len) : (i += 2) {
@@ -480,13 +480,13 @@ const Decoder = struct {
             for (0..len) |_| {
                 if (try d.peek() == '-') {
                     d.i += 1;
-                    obj.items.appendAssumeCapacity(V.empty);
-                } else obj.items.appendAssumeCapacity(try d.value());
+                    obj.itemList().appendAssumeCapacity(V.empty);
+                } else obj.itemList().appendAssumeCapacity(try d.value());
             }
         }
-        obj.length = len;
+        obj.data.array.length = len;
         try d.properties(arr, if (dense) '$' else '@');
-        if (try d.uint() != len or obj.length != len) return d.bad();
+        if (try d.uint() != len or obj.indexedLength() != len) return d.bad();
         return arr;
     }
     fn collection(d: *Decoder, map: bool) Error!V {
@@ -517,7 +517,7 @@ const Decoder = struct {
             switch (field) {
                 '.' => return obj,
                 'm' => try d.vm.builtin(obj, "message", try d.string(try d.tag())),
-                's' => try Object.from(obj).items.append(d.vm.heap.payloadAllocator(), try d.string(try d.tag())),
+                's' => try Object.from(obj).itemList().append(d.vm.heap.payloadAllocator(), try d.string(try d.tag())),
                 'c' => try d.vm.builtin(obj, "cause", try d.value()),
                 else => return d.bad(),
             }
@@ -552,7 +552,7 @@ const Decoder = struct {
                 b.resizable = flags & 2 != 0;
                 if (!b.resizable) b.maximum = len;
                 b.wasm_memory = try d.vm.object(.wasm_memory, .{ .wasm_memory = .{ .limits = limits, .buffer = v } });
-                Object.from(v).extensible = false;
+                Object.from(v).flags.extensible = false;
             }
             return d.record(v);
         }

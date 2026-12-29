@@ -26,7 +26,7 @@ pub fn classify(vm: *rt.Engine, value: V, count: usize) ?Math {
 
 pub fn observeBound(f: *rt.Frame, site: *bc.Inst, callee: *Object) void {
     const target = callee.data.bound.target;
-    const op = classify(f.vm, target, callee.items.items.len + site.e) orelse return;
+    const op = classify(f.vm, target, callee.itemSlice().len + site.e) orelse return;
     // The stub can accept fresh wrappers around this target. An SSA
     // caller can additionally guard the exact wrapper before directly
     // loading the private prefix. Neither revision keeps an object alive.
@@ -55,7 +55,7 @@ fn invoke(f: *rt.Frame, site: bc.Inst) ?V {
         if (obj.data != .bound) return null;
         const target = obj.data.bound.target;
         if (!target.isObject() or Object.from(target).header.revision != info.revision) return null;
-        return compute(info.math_op, obj.items.items, args);
+        return compute(info.math_op, obj.itemSlice(), args);
     }
     if (obj.header.revision != info.revision) return null;
     const method = native(f.vm, f.registers[site.c]) orelse return null;

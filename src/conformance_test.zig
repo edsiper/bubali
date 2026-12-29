@@ -1004,7 +1004,7 @@ test "microtask checkpoints keep FIFO order and detach invalidates live views" {
         \\log.join();
     , "checkpoints.js");
     try std.testing.expectEqualStrings("3,first,inner,TypeError,promise,last,0", result.bytes());
-    try std.testing.expect(vm.jobs.items.len == 0);
+    try std.testing.expect(vm.jobs.len == 0);
     try std.testing.expect(vm.exception.is(bubali.Value.undef));
     try std.testing.expectError(error.SyntaxError, vm.eval("%PerformMicrotaskCheckpoint(1)", "arity.js"));
 }

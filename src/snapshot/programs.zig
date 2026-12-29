@@ -1,5 +1,5 @@
 //! Code is indexed by compilation unit and then breadth-first within a
-//! unit. The front end is also the verifier for v1. It rebuilds auxiliary
+//! unit. The front end is also the verifier. It rebuilds auxiliary
 //! tables (scope bindings, source locations, patterns, class plans) without
 //! executing any JS. An instruction must match the verified register graph
 //! before it is installed. No inline cache or JIT image crosses this boundary.
@@ -103,6 +103,7 @@ pub fn save(p: *Programs, vm: *VM, w: *Writer) Error!void {
         const unit = root.owner.?;
         const mode = modeOf(root);
         try w.write(mode);
+        try w.write(root.register_layout);
         try w.bytes(root.filename);
         try w.bytes(root.source);
         try w.write(unit.pinned);
@@ -181,6 +182,7 @@ fn verify(r: *Reader, code: *bc.Code) Error!void {
 
 fn loadUnit(p: *Programs, vm: *VM, r: *Reader) Error!void {
     const mode = try r.read(Mode);
+    const layout: bc.Code.Layout = if (r.format == 2) .v2 else try r.read(bc.Code.Layout);
     const persistent = vm.storage.allocator();
     const filename = try persistent.dupe(u8, try r.bytes());
     var arena: std.heap.ArenaAllocator = .init(vm.heap.programAllocator());
@@ -199,11 +201,11 @@ fn loadUnit(p: *Programs, vm: *VM, r: *Reader) Error!void {
     var site: ?*bc.EvalScope = null;
     var params_end: ?usize = null;
     const code = switch (mode) {
-        .script, .repl => try compiler.compileScript(syntax, a, source, filename, &vm.diagnostic, mode == .script and vm.options.strict, dialect, mode == .repl),
+        .script, .repl => try compiler.compileScript(syntax, a, source, filename, &vm.diagnostic, mode == .script and vm.options.strict, dialect, mode == .repl, layout),
         .dynamic => blk: {
             params_end = try r.int(u32);
             if (params_end.? > source.len or !std.mem.eql(u8, filename, "<Function>")) return error.InvalidSnapshot;
-            break :blk try compiler.compileDynamic(syntax, a, source, params_end.?, &vm.diagnostic, dialect);
+            break :blk try compiler.compileDynamic(syntax, a, source, params_end.?, &vm.diagnostic, dialect, layout);
         },
         .direct_eval, .indirect_eval => blk: {
             if (mode == .direct_eval) {
@@ -212,14 +214,14 @@ fn loadUnit(p: *Programs, vm: *VM, r: *Reader) Error!void {
                 site = ins.evalScope() orelse return error.InvalidSnapshot;
             }
             const scope = site orelse &global;
-            break :blk try compiler.compileEval(syntax, a, source, filename, &vm.diagnostic, scope.strict, scope, dialect);
+            break :blk try compiler.compileEval(syntax, a, source, filename, &vm.diagnostic, scope.strict, scope, dialect, layout);
         },
         .module => blk: {
             if (!pinned or vm.realm.modules.contains(filename)) return error.InvalidSnapshot;
             const m = try persistent.create(Module);
             m.* = .{ .filename = filename };
             try vm.realm.modules.put(persistent, filename, m);
-            break :blk try compiler.compileModule(syntax, a, source, m, &vm.diagnostic, dialect);
+            break :blk try compiler.compileModule(syntax, a, source, m, &vm.diagnostic, dialect, layout);
         },
     };
     try vm.adopt(&arena, code, parent);

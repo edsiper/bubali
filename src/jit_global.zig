@@ -162,7 +162,7 @@ pub fn attach(vm: *rt.Engine, code: *bc.Code, image: *bc.Image) void {
         publish(w, realm, code);
     }
     if (image.global_call_sites) for (code.insts, 0..) |ins, pc| {
-        const conversion = ins.op == .call and ins.builtinCall().intrinsic == .to_bigint;
+        const conversion = ins.op == .call and ins.builtinCall().intrinsic.globalConversion();
         if (!conversion and !direct(ins)) continue;
         const key = source(code, pc, ins.b) orelse continue;
         const local = realm.lexical.get(key);
@@ -172,7 +172,7 @@ pub fn attach(vm: *rt.Engine, code: *bc.Code, image: *bc.Image) void {
         if (obj.realm != realm) continue;
         if (conversion) {
             if (obj.header.revision == 0 or obj.header.revision != ins.builtinCall().revision) continue;
-        } else if (obj.function_code != ins.callTarget()) continue;
+        } else if (obj.functionCode() != ins.callTarget()) continue;
         const lexical = local != null;
         var prior = image.binding_guard;
         while (prior) |w| : (prior = w.owned) {

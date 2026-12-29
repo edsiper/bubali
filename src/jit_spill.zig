@@ -127,6 +127,28 @@ pub const Op = struct {
         return op;
     }
 
+    /// Test the invariant independently of the carried sum. Only bypass
+    /// multiplication by exactly +1. Preserve operand order for every
+    /// other factor and use the normal spill path for either result.
+    pub fn scalar(op: *const Op, p: *const Plan, as: anytype) !void {
+        if (op.node.op == .mul and p.num_regions != 0 and p.comparison != none) {
+            const left = op.left.op == .read_local;
+            const factor = if (left) op.left else op.right;
+            if (factor.op == .read_local and factor.next == none and
+                p.runningSum(if (left) op.node.right else op.node.left))
+            {
+                const multiply = try as.nonUnit(factor.slot);
+                try as.moveFloat(op.node.slot, if (left) op.right.slot else op.left.slot);
+                const done = try as.decisionJump();
+                as.resolveCall(multiply);
+                try as.scalar(op.node, op.left, op.right);
+                as.resolveCall(done);
+                return;
+            }
+        }
+        try as.scalar(op.node, op.left, op.right);
+    }
+
     pub fn save(op: *const Op, p: *const Plan, as: anytype, i: usize) !void {
         if (p.spilled and p.nodes[i].slot == none and op.node.last != 0)
             try as.spillSave(@intCast(i), op.node.slot);

@@ -18,17 +18,17 @@ const Kind = @FieldType(bc.ClassElement, "kind");
 
 fn list(vm: *VM, initial: []const V) Err!V {
     const value = try vm.heap.object(V.nil, .ordinary);
-    try Object.from(value).items.appendSlice(vm.heap.payloadAllocator(), initial);
+    try Object.from(value).itemList().appendSlice(vm.heap.payloadAllocator(), initial);
     return value;
 }
 
 fn items(value: V) []V {
-    return Object.from(value).items.items;
+    return Object.from(value).itemSlice();
 }
 
 fn append(vm: *VM, dst: V, entry: V) Err!void {
     Object.from(dst).remember();
-    try Object.from(dst).items.append(vm.heap.payloadAllocator(), entry);
+    try Object.from(dst).itemList().append(vm.heap.payloadAllocator(), entry);
 }
 
 fn callable(vm: *VM, fn_value: V) Err!void {
@@ -177,9 +177,10 @@ pub fn initialize(vm: *VM, receiver: V, key: V, record_value: V) Err!void {
     const dest = if (parts[3].is(V.undef)) key else parts[3];
     if (objects.private(dest.bytes())) {
         const obj = Object.from(receiver);
-        if (!obj.extensible or obj.props.contains(dest.bytes())) return vm.typeError("Cannot add private field");
+        try obj.materializeFields(vm);
+        if (!obj.flags.extensible or obj.props.contains(dest.bytes())) return vm.typeError("Cannot add private field");
         try obj.put(vm.a, dest.bytes(), .{ .symbol = dest, .enumerable = false, .configurable = false, .value = value });
-    } else _ = try objects.define(vm, receiver, dest.bytes(), .{ .value = value, .symbol = objects.keySymbol(dest) }, true);
+    } else try exec.defineField(vm, receiver, dest, value);
     try extras(vm, receiver, parts[2]);
 }
 
@@ -192,7 +193,7 @@ pub fn apply(vm: *VM, frame: *rt.Frame, ins: bc.Inst) Err!V {
     const regs = frame.registers;
     const ctor = regs[ins.a];
     const proto = regs[ins.b];
-    const elements = frame.code.class_plans[ins.c];
+    const elements = frame.code.tables().class_plans[ins.c];
     const inherited = try vm.get(Object.from(ctor).proto, vm.sym(.metadata).bytes());
     const metadata = try vm.heap.object(if (inherited.isObject()) inherited else V.nil, .ordinary);
     const static_extra = try list(vm, &.{});

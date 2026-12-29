@@ -25,7 +25,7 @@ pub const State = struct {
     pub fn region(s: State, vm: *rt.Engine, slot: u8) @import("jit.zig").ArrayRegion {
         if (slot > 1 and s.plan.extra_count != 0) {
             const dst = vm.output_extra[slot - 2];
-            return .{ .address = @intFromPtr(dst.items.items.ptr), .length = s.end };
+            return .{ .address = @intFromPtr(dst.itemSlice().ptr), .length = s.end };
         }
         const column = (slot - 1) * @as(usize, s.end - s.first);
         const base = @intFromPtr(s.columns.ptr + column);
@@ -38,7 +38,7 @@ fn length(v: V) ?usize {
     if (!v.isObject()) return null;
     const obj = Object.from(v);
     return switch (obj.data) {
-        .array => @min(obj.items.items.len, obj.length),
+        .array => @min(obj.itemSlice().len, obj.indexedLength()),
         .view => |view| if (view.backing().shared or view.kind == .data) null else view.length(),
         else => null,
     };
@@ -54,7 +54,7 @@ fn pushMethod(vm: *rt.Engine, dst: *Object) bool {
 }
 
 fn canBuild(vm: *rt.Engine, dst: *Object) bool {
-    return dst.data == .array and dst.extensible and dst.array_flags.length_writable and !dst.array_flags.sparse_indices and
+    return dst.data == .array and dst.flags.extensible and dst.array_flags.length_writable and !dst.array_flags.sparse_indices and
         @import("property_cache.zig").prototypesClear(vm, dst);
 }
 
@@ -73,7 +73,7 @@ pub fn prepare(ptr: *anyopaque, plan: *const Output) callconv(.c) bc.Status {
         } else if (!check(vm, dst, "add", .set)) return .failed;
     } else {
         if (!canBuild(vm, dst)) return .failed;
-        if (plan.push and (dst.items.items.len != dst.length or !pushMethod(vm, dst))) return .failed;
+        if (plan.push and (dst.itemSlice().len != dst.indexedLength() or !pushMethod(vm, dst))) return .failed;
     }
 
     var source = V.undef;
@@ -93,7 +93,7 @@ pub fn prepare(ptr: *anyopaque, plan: *const Output) callconv(.c) bc.Status {
         const v = load(f, reg) orelse return .failed;
         if (!v.isObject() or v.is(value)) return .failed;
         const target = Object.from(v);
-        if (!canBuild(vm, target) or start > target.items.items.len) return .failed;
+        if (!canBuild(vm, target) or start > target.itemSlice().len) return .failed;
         for (vm.output_extra[0..i]) |other| if (target == other) return .failed;
         vm.output_extra[i] = target;
     }
@@ -111,31 +111,44 @@ pub fn prepare(ptr: *anyopaque, plan: *const Output) callconv(.c) bc.Status {
     const end = bound + @as(usize, @intFromBool(plan.inclusive));
     if (end <= start or end > std.math.maxInt(u32)) return .failed;
     const n = end - start;
-    const initialized = if (collection) dst.items.items.len / 2 else dst.items.items.len;
+    const initialized = if (collection) dst.itemSlice().len / 2 else dst.itemSlice().len;
     var origin: i32 = 0;
     var keys: ?[*]const V = null;
     const offset: usize = if (plan.key_source != bc.none) blk: {
         const key_input = if (plan.key_source == plan.iterator) source else load(f, plan.key_source) orelse return .failed;
         if (!key_input.isObject()) return .failed;
         const array = Object.from(key_input);
-        if (array.data != .array or end > @min(array.items.items.len, array.length)) return .failed;
-        keys = array.items.items.ptr + start;
+        if (array.data != .array or end > @min(array.itemSlice().len, array.indexedLength())) return .failed;
+        keys = array.itemSlice().ptr + start;
         break :blk initialized;
     } else if (collection) blk: {
         const first_key = @import("execution.zig").regionStart(f, plan.key) orelse return .failed;
         origin = if (initialized == 0) std.math.cast(i32, first_key) orelse return .failed else dst.collection().origin;
         break :blk std.math.cast(usize, first_key - origin) orelse return .failed;
-    } else if (plan.push) dst.length else start;
-    if (offset > initialized or offset + n > std.math.maxInt(u32)) return .failed;
+    } else if (plan.stride) |pattern| blk: {
+        if (vm.heap.budget != null or vm.options.dialect.native_syntax or vm.options.gc_interval != 0 or
+            vm.metered() or vm.options.parent_interrupt != null) return .failed;
+        const base: usize = if (pattern.local == bc.none) pattern.offset else @intCast(index(f.registers[pattern.local]) orelse return .failed);
+        const offset = base + start * pattern.scale;
+        if (offset >= std.math.maxInt(u32) or !dst.denseIndex(@intCast(offset)) or offset > initialized + 1023) return .failed;
+        break :blk offset;
+    } else if (plan.push) dst.indexedLength() else start;
+    const extent = if (plan.stride) |pattern| offset + (n - 1) * pattern.scale + 1 else offset + n;
+    if (extent > std.math.maxInt(u32) or (plan.stride == null and offset > initialized)) return .failed;
     // Bound speculative reservations. Larger loops will use their usual
     // iteration until the remaining prefix fits the allocation budget.
-    if (n * (1 + plan.extra_count) > 1024 * 1024 or (plan.literal != bc.none and n > 32768)) return .failed;
+    if ((extent - offset) * (1 + plan.extra_count) > 1024 * 1024 or (plan.literal != bc.none and n > 32768)) return .failed;
     for (vm.output_extra[0..plan.extra_count]) |target| target.writableElements(&vm.heap, end) catch return .failed;
     if (plan.affix) |a| if (n > 32768 or a.literal.bytes().len + 64 > (8 * 1024 * 1024) / n) return .failed;
-    const scratch = plan.literal != bc.none or plan.affix != null or collection;
+    const scratch = plan.literal != bc.none or plan.affix != null or collection or plan.stride != null;
     if (scratch) vm.output_scratch.ensureTotalCapacity(vm.a, n * plan.width) catch return .failed;
-    if (collection) dst.ensureItems(&vm.heap, (offset + n) * 2) catch return .failed else dst.writableElements(&vm.heap, offset + n) catch return .failed;
-    const slots = if (scratch) vm.output_scratch.items.ptr[0 .. n * plan.width] else dst.items.items.ptr[offset..][0..n];
+    if (collection) {
+        // Both the indexed batch and the positional store write pairs
+        // directly. An old map may receive a freshly built record.
+        dst.remember();
+        dst.ensureItems(&vm.heap, (offset + n) * 2) catch return .failed;
+    } else dst.writableElements(&vm.heap, extent) catch return .failed;
+    const slots = if (scratch) vm.output_scratch.items.ptr[0 .. n * plan.width] else dst.itemSlice().ptr[offset..][0..n];
     f.scratch.output = .{
         .plan = plan,
         .destination = dst,
@@ -154,7 +167,7 @@ fn materialize(vm: *rt.Engine, site: *bc.Literal, columns: []const V, stride: us
     for (output, 0..) |*value, i| {
         var fields: [@import("shapes.zig").inline_count]V = undefined;
         for (0..width) |k| fields[k] = columns[k * stride + i];
-        const v = try vm.heap.plain(vm.proto(.object), .ordinary);
+        const v = try vm.heap.plainRecord(vm.proto(.object));
         try Object.from(v).initLiteral(vm.a, site, fields[0..width]);
         value.* = v;
     }
@@ -205,13 +218,13 @@ fn publish(f: *Frame) rt.Error!void {
             const value = s.columns[i];
             const number = @import("text.zig").number(&buf, value.asNum());
             const result = if (affix.prefix) try vm.heap.concatenate(affix.literal, literal, number) else try vm.heap.concatenate(value, number, literal);
-            if (plan.sink == .array) dst.items.items.ptr[s.offset + i] = result else s.columns[i] = result;
+            if (plan.sink == .array) dst.itemSlice().ptr[s.offset + i] = result else s.columns[i] = result;
         }
     }
     if (plan.literal != bc.none) {
-        const site = &f.code.literals[plan.literal];
+        const site = &f.code.tables().literals[plan.literal];
         const stride = s.end - s.first;
-        const output = if (plan.sink == .array) dst.items.items.ptr[s.offset..][0..n] else s.columns[0..n];
+        const output = if (plan.sink == .array) dst.itemSlice().ptr[s.offset..][0..n] else s.columns[0..n];
         const ready = if (site.layout) |shape| @import("shapes.zig").inlineSlots(shape.id) and shape.names.len == plan.width else false;
         if (ready) {
             try vm.heap.literalBatch(vm.proto(.object), site, s.columns, stride, output);
@@ -222,20 +235,29 @@ fn publish(f: *Frame) rt.Error!void {
         vm.stats.collection_writes += n;
         vm.stats.collection_key_writes += n;
     } else if (plan.sink != .array) {
-        const pairs = dst.items.items.ptr[2 * @as(usize, s.offset) ..][0 .. 2 * @as(usize, n)];
+        const pairs = dst.itemSlice().ptr[2 * @as(usize, s.offset) ..][0 .. 2 * @as(usize, n)];
         const first = @as(i64, s.origin) + s.offset;
         if (plan.sink == .map) writePairs(pairs, first, s.columns, true) else writePairs(pairs, first, s.columns, false);
         const table = dst.collection();
         table.origin = s.origin;
         table.size = @max(table.size, s.offset + n);
-        dst.items.items.len = 2 * @as(usize, table.size);
+        dst.itemList().items.len = 2 * @as(usize, table.size);
         vm.stats.collection_writes += n;
     } else {
-        dst.items.items.len = @max(dst.items.items.len, s.offset + n);
-        dst.length = @max(dst.length, s.offset + n);
+        const extent = if (plan.stride) |pattern| s.offset + (n - 1) * pattern.scale + 1 else s.offset + n;
+        if (plan.stride) |pattern| {
+            // Only the newly exposed tail contains fresh holes. Preserve
+            // skipped elements inside the previous initialized prefix.
+            const items = dst.itemSlice();
+            if (extent > items.len) @memset(items.ptr[items.len..extent], V.empty);
+            for (s.columns[0..n], 0..) |v, i| items.ptr[s.offset + i * pattern.scale] = v;
+            if (s.offset > dst.indexedLength() or (n > 1 and extent > dst.indexedLength() +| 1)) dst.array_flags.had_holes = true;
+        }
+        dst.itemList().items.len = @max(dst.itemSlice().len, extent);
+        dst.data.array.length = @max(dst.indexedLength(), extent);
         for (vm.output_extra[0..plan.extra_count]) |target| {
-            target.items.items.len = @max(target.items.items.len, cursor);
-            target.length = @max(target.length, cursor);
+            target.itemList().items.len = @max(target.itemSlice().len, cursor);
+            target.data.array.length = @max(target.indexedLength(), cursor);
         }
         vm.stats.array_builds += 1 + plan.extra_count;
         vm.stats.array_appends += n * (1 + plan.extra_count);

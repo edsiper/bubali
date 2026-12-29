@@ -561,7 +561,7 @@ fn integer(v: V) ?i32 {
 inline fn setupView(state: *State, slot: usize, v: V, kind: bc.Indexed) bool {
     if (!v.isObject()) return false;
     const obj = mem.Object.from(v);
-    if (obj.direct_kind != kind) return false;
+    if (obj.directKind() != kind) return false;
     const view = obj.data.view;
     const buffer = view.direct_buffer;
     if (buffer.detached or buffer.immutable) return false;
@@ -612,7 +612,7 @@ fn prepare(f: *rt.Frame, p: *const Program, state: *State, targets: *[max_roots]
             .function => |expected| {
                 if (!v.isObject()) return false;
                 const callee = mem.Object.from(v);
-                if (callee.function_code != expected or callee.realm != f.vm.realm or expected.tiering.request != .normal) return false;
+                if (callee.functionCode() != expected or callee.realm != f.vm.realm or expected.tiering.request != .normal) return false;
             },
             .view => |kind| if (!setupView(state, i, v, kind)) return false,
         }

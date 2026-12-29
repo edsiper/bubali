@@ -176,6 +176,7 @@ pub const Op = enum(u8) {
     coverage,
     number_hint,
     eval_env,
+    // Copy c + 1 consecutive binding cells from capture b to register a.
     eval_binding,
     eval_declare,
     constant,
@@ -290,6 +291,14 @@ pub const Op = enum(u8) {
     generator_start,
     yield,
     await_value,
+    argument_get,
+
+    pub fn bitwise(op: Op) bool {
+        return switch (op) {
+            .band, .bor, .bxor, .shl, .shr, .ushr, .bnot => true,
+            else => false,
+        };
+    }
 };
 
 /// ECMAScript typeof results. No value has the sentinel type.
@@ -371,6 +380,8 @@ pub const Intrinsic = enum(u8) {
     math,
     sum_precise,
     to_bigint,
+    string_call,
+    string_replace,
     is_array,
     object_keys,
     object_assign,
@@ -382,10 +393,13 @@ pub const Intrinsic = enum(u8) {
     function_call,
     math_call,
     math_bound,
+    bound_next,
+    array_values,
     regexp_test,
     regexp_exec,
     promise_resolve,
     promise_then,
+    queue_microtask,
     collator_compare,
     localeCompare,
     slice,
@@ -445,6 +459,13 @@ pub const Intrinsic = enum(u8) {
     json_stringify,
     data_get,
     data_set,
+    function_bind,
+    number_call,
+    boolean_call,
+
+    pub fn globalConversion(kind: Intrinsic) bool {
+        return kind == .to_bigint or kind == .number_call or kind == .boolean_call;
+    }
 
     pub fn stringSearch(kind: Intrinsic) bool {
         return switch (kind) {
@@ -519,7 +540,7 @@ pub const PropertyEntry = extern struct {
     pub fn embedded(entry: PropertyEntry) ?u32 {
         const shapes = @import("shapes.zig");
         if (!shapes.inlineSlots(entry.shape)) return null;
-        std.debug.assert(entry.offset < shapes.inline_count * @sizeOf(Value));
+        std.debug.assert(entry.offset < shapes.record_capacity * @sizeOf(Value));
         return @import("heap.zig").Object.payloadOffset(.ordinary) + entry.offset;
     }
 };
@@ -572,15 +593,83 @@ pub const PrimitiveCache = extern struct {
         return @offsetOf(@import("vm.zig").Realm, "prototypes") + @as(u32, @backingInt(proto(k))) * @sizeOf(Value);
     }
 };
+/// One immutable field name, many receiver layouts. A collision evicts
+/// one hint. Every hit compares the full ID and loads the current storage.
+/// Both native backends use the low 24 bits for the shape and the high
+/// byte for the field number. See the allocation limits in shapes.zig.
+pub const ShapeTable = struct {
+    pub const initial = 64;
+    pub const limit = 512;
+    pub const collision_limit = 512;
+    const Slot = packed struct(u32) { shape: u24 = std.math.maxInt(u24), index: u8 = 0 };
+    small: [initial]Slot = @splat(.{}),
+    data: [*]Slot,
+    mask: u32 = initial - 1,
+    remaining: u16 = collision_limit,
+
+    // Initialize in final storage. Generated code reads data and mask
+    // from this address so a resize needs no recompilation.
+    pub fn init(table: *ShapeTable) void {
+        table.* = .{ .data = &table.small };
+    }
+
+    // A bytecode site owns its allocations. An inlined read allocates
+    // both the table and any additional slots in the image's arena.
+    pub fn destroy(table: *ShapeTable, a: std.mem.Allocator) void {
+        if (table.mask == limit - 1) a.free(table.data[0..limit]);
+        a.destroy(table);
+    }
+
+    fn bucket(table: *const ShapeTable, shape: u32) usize {
+        // The low bit selects inline or external storage.
+        return (shape >> 1) & table.mask;
+    }
+
+    pub fn get(table: *const ShapeTable, shape: u32) ?usize {
+        const slot = table.data[table.bucket(shape)];
+        return if (slot.shape == shape) slot.index else null;
+    }
+
+    pub fn put(table: *ShapeTable, shape: u32, index: usize, a: ?std.mem.Allocator) void {
+        if (shape <= @import("shapes.zig").array) return;
+        const slot = &table.data[table.bucket(shape)];
+        const previous = slot.shape;
+        slot.* = .{ .shape = @intCast(shape), .index = @intCast(index) };
+        const allocator = a orelse return;
+        if (table.remaining == 0 or previous == std.math.maxInt(u24) or previous == shape) return;
+        table.remaining -= 1;
+        if (table.remaining == 0) table.grow(allocator);
+    }
+
+    // Try once, only after repeated collisions. A failed allocation
+    // leaves the short table usable, including the most recent fill.
+    fn grow(table: *ShapeTable, a: std.mem.Allocator) void {
+        const slots = a.alloc(Slot, limit) catch return;
+        @memset(slots, .{});
+        table.data = slots.ptr;
+        table.mask = limit - 1;
+        for (table.small) |old| if (old.shape != std.math.maxInt(u24)) {
+            slots[table.bucket(old.shape)] = old;
+        };
+    }
+
+    pub fn learn(table: *ShapeTable, entry: PropertyEntry) void {
+        table.put(entry.shape, entry.offset / @sizeOf(Value), null);
+    }
+};
+
 pub const PropertyCache = extern struct {
     pub const ways = 4;
     primitive: PrimitiveCache = .{},
     entries: [ways]PropertyEntry = @splat(.{}),
     prototype: PrototypeCache = .{},
-    // A dynamic lookup can specialize on a single observed literal or
-    // symbol. Keep a literal alive even if the regular IC entries rotate.
-    // Symbol keys are weak and always require a live descriptor guard.
-    guarded_key: Value = Value.undef,
+    // Inst.e selects the active member for the lifetime of this cache.
+    // Computed sites (e == 0) retain their guarded literal even if the
+    // entries rotate. Symbols stay weak. Fixed sites store only IDs.
+    key: extern union {
+        computed: Value,
+        fixed: ?*ShapeTable,
+    } = .{ .fixed = null },
     paths: ?*@import("access_path.zig").Cache = null,
     // One-based last verified slot. Zero means no successful access yet.
     dictionary_hint: u32 = 0,
@@ -598,6 +687,20 @@ pub const PropertyCache = extern struct {
     // Candidate distance to a caller with the same receiver as the
     // observed field value. Never retains an object or a frame.
     receiver_distance: u8 = 0,
+    // The site has inserted an own array element at least once.
+    dense_insert: bool = false,
+
+    pub fn fixedTable(site: *PropertyCache, a: std.mem.Allocator) ?*ShapeTable {
+        // Keep the special array length guard and fall back to ordinary
+        // comparisons if the optional table cannot be allocated.
+        for (site.entries) |entry| if (entry.shape <= @import("shapes.zig").array) return null;
+        if (site.key.fixed) |table| return table;
+        const table = a.create(ShapeTable) catch return null;
+        table.init();
+        for (site.entries) |entry| table.learn(entry);
+        site.key.fixed = table;
+        return table;
+    }
 
     pub fn specializeKey(site: *PropertyCache) bool {
         if (site.mixed_keys) return false;
@@ -610,7 +713,7 @@ pub const PropertyCache = extern struct {
             if (entry.key != key) return false;
         }
         // The next optimized image may only replace a retired one.
-        site.guarded_key = .{ .bits = key };
+        site.key.computed = .{ .bits = key };
         return true;
     }
 
@@ -664,7 +767,7 @@ pub const Inst = struct {
     // compiler marks an entirely numeric range with .number feedback.
     c: Index = 0,
     d: Index = 0,
-    // For get/set/remove, zero denotes a dynamic key. Otherwise e-1 is
+    // For get/set/remove/argument_get, zero denotes a dynamic key. Otherwise e-1 is
     // the constant index for the immutable name at this site.
     // For local and captured binding accesses with a name, e is its byte length.
     // For yield and await_value, bit 0 requests a delegated iterator
@@ -696,7 +799,10 @@ pub const Inst = struct {
         // Maximum sign and biased exponent seen on the left of '&'.
         // All negative encodings exceed every finite positive exponent.
         mask_exponent: u16,
+        deferred: *const @import("lazy.zig").Deferred,
         property: *PropertyCache,
+        // A constant array and its enclosing object share this literal site.
+        literal_store: *@import("heap.zig").Properties.Store,
         binding: [*]const u8,
         eval: *EvalScope,
         target: *Code,
@@ -726,9 +832,23 @@ pub const Inst = struct {
         return ins.e >> 1;
     }
 
+    pub fn argumentsLength(ins: *const Inst, code: *const Code) bool {
+        std.debug.assert(ins.op == .argument_get);
+        if (ins.e == 0) return false;
+        const key = code.constants[ins.e - 1];
+        return key.isString() and std.mem.eql(u8, key.bytes(), "length");
+    }
+
     pub inline fn cache(ins: *const Inst) ?*PropertyCache {
         return if (ins.slot == .property) ins.payload.property else null;
     }
+
+    // A literal super read can reuse a data slot on its lookup base.
+    // Indexed operations and writes also depend on the actual receiver.
+    fn cacheableProperty(ins: *const Inst) bool {
+        return ins.d == none or (ins.op == .get and ins.e != 0);
+    }
+
     /// Compact overwrites and property creation can share a write
     /// site. Only transitions carry a successor layout.
     pub fn hasTransition(ins: *const Inst) bool {
@@ -866,16 +986,43 @@ pub const TierState = packed struct(u8) {
 };
 
 pub const Code = struct {
+    // Resuming a saved frame requires the exact register allocation used by
+    // its compiler. An engine can hold code restored from several versions.
+    pub const Layout = enum { v2, v3 };
+    /// Owned by the same program as the instructions. Most functions,
+    /// including every deferred one, can share the empty defaults.
+    pub const Tables = struct {
+        class_plans: []const []const ClassElement = &.{},
+        patterns: []const *const @import("pattern.zig").Program = &.{},
+        constructor_source: []const u8 = "",
+        field_range: [2]u32 = .{ 0, 0 },
+        debug_name: []const u8 = "",
+        mapped_args: ?[]const Index = null,
+        generator_layout: ?*const @import("generator_scopes.zig").Layout = null,
+        literals: []Literal = &.{},
+    };
+
+    pub fn tables(code: *const Code) *const Tables {
+        return code.extra_tables orelse &.{};
+    }
+
+    pub fn ensureTables(code: *Code, a: std.mem.Allocator) !*Tables {
+        if (code.extra_tables) |data| return data;
+        const data = try a.create(Tables);
+        data.* = .{};
+        code.extra_tables = data;
+        return data;
+    }
+
+    register_layout: Layout = .v3,
+    extra_tables: ?*Tables = null,
     field_family: ?*@import("shapes.zig").Family = null,
     sealed_layout: ?*@import("shapes.zig").Layout = null,
     profile: ?*@import("profile.zig").Entry = null,
     inline_retry: ?*@import("jit_resume.zig").Retry = null,
     callbacks: ?*Callbacks = null,
-    literals: []Literal = &.{},
     owner: ?*Program = null,
-    class_plans: []const []const ClassElement = &.{},
     name: []const u8,
-    debug_name: []const u8 = "",
     source: []const u8 = "",
     filename: []const u8 = "<eval>",
     kind: Kind = .function,
@@ -883,27 +1030,19 @@ pub const Code = struct {
     strict: bool = false,
     generator: bool = false,
     coverage: ?*@import("coverage.zig").Function = null,
-    generator_layout: ?*const @import("generator_scopes.zig").Layout = null,
     default_ctor: bool = false,
-    constructor_source: []const u8 = "",
     params_offset: u32 = 0,
-    field_range: [2]u32 = .{ 0, 0 },
     field_init: bool = false,
     async_fn: bool = false,
     length: Index = 0,
     regs: Index,
     insts: []Inst,
-    /// The body has not been compiled. Until then insts holds a placeholder
-    /// that no compiler accepts, and only activate() may run the function.
-    deferred: ?*const @import("lazy.zig").Deferred = null,
     positions: @import("positions.zig").Positions = .{},
-    patterns: []const *const @import("pattern.zig").Program = &.{},
     constants: []const Value = &.{},
     keys: []const []const u8 = &.{},
     globals: []GlobalCache = &.{},
     children: []const *Code = &.{},
     captures: []const Capture = &.{},
-    mapped_args: ?[]const Index = null,
     simple_parameters: bool = false,
     opaque_source: bool = false,
     forward_pc: Index = none,
@@ -923,11 +1062,29 @@ pub const Code = struct {
     inline_budget: u8 = 0,
     // Structural count collected once during feedback activation.
     call_sites: u8 = 0,
+    // Reusable argument and literal selectors. Derived entirely from
+    // prepared bytecode, with no references to values or other programs.
+    leaf: @import("jit_leaf.zig") = .{},
     baseline: ?*Image = null,
     optimized: ?*Image = null,
     optimized_depth: u32 = 0,
     tiering: TierState = .{},
     jit_failed: bool = false,
+    interpreted_feedback: bool = false,
+
+    /// A deferred function has a single placeholder instruction. Its
+    /// payload belongs to the program arena. Successful materialization
+    /// replaces the entire instruction slice, dropping the placeholder.
+    pub fn deferred(code: *const Code) ?*const @import("lazy.zig").Deferred {
+        if (code.insts.len != 1 or code.insts[0].slot != .deferred) return null;
+        return code.insts[0].payload.deferred;
+    }
+
+    /// The interpreter can collect the same feedback as baseline code
+    /// before automatic optimization of a large script.
+    pub fn hasFeedback(code: *const Code) bool {
+        return code.interpreted_feedback or code.baseline != null;
+    }
 
     /// Inline caches have stable addresses for the lifetime of native code.
     /// Only functions entered by this program need storage or GC visitation.
@@ -941,10 +1098,10 @@ pub const Code = struct {
         var calls: usize = 0;
         var globals_needed = false;
         for (code.insts) |ins| switch (ins.op) {
-            .get, .set => properties += @intFromBool(ins.d == none),
+            .get, .set => properties += @intFromBool(ins.cacheableProperty()),
             .call, .construct => calls += 1,
             .iterator => calls += @intFromBool(ins.c == 0),
-            .read_global, .write_global, .resolve_global => globals_needed = true,
+            .read_global, .typeof_global, .write_global, .resolve_global => globals_needed = true,
             else => {},
         };
         code.call_sites = @intCast(@min(calls, std.math.maxInt(u8)));
@@ -964,7 +1121,8 @@ pub const Code = struct {
         code.activated = true;
         var i: usize = 0;
         for (code.insts) |*ins| switch (ins.op) {
-            .get, .set => if (ins.d == none) {
+            .get, .set => if (ins.cacheableProperty()) {
+                if (ins.e == 0) caches[i].key = .{ .computed = Value.undef };
                 ins.record(.property, &caches[i]);
                 i += 1;
                 unit.references.appendAssumeCapacity(ins);
@@ -980,14 +1138,14 @@ pub const Code = struct {
     /// The register count and argument layout of a deferred function are
     /// unknown. Call this before allocating a frame or inspecting the body.
     pub inline fn prepare(code: *Code, vm: *@import("vm.zig").Engine) error{OutOfMemory}!void {
-        if (code.deferred != null) try vm.materialize(code);
+        if (code.deferred() != null) try vm.materialize(code);
     }
 
     /// Consecutive argument / init_local pairs for legacy reflection.
     /// The runtime and deopt liveness must agree on which local registers
     /// can still be read through Function.arguments in the d8 dialect.
     pub fn reflectedParameters(code: *const Code) []const Inst {
-        if (!code.simple_parameters or code.length == 0 or code.mapped_args != null) return &.{};
+        if (!code.simple_parameters or code.length == 0 or code.tables().mapped_args != null) return &.{};
         for (code.insts, 0..) |ins, pc| {
             if (ins.op != .argument or ins.b + 1 != code.length) continue;
             const end = pc + 2;
@@ -1016,11 +1174,17 @@ pub const Code = struct {
             for (cache.images) |entry| if (entry) |img| img.deinit(a);
             a.destroy(cache);
         }
-        for (code.insts) |ins| if (ins.cache()) |site| if (site.paths) |paths| {
-            a.destroy(paths);
-            site.paths = null;
+        for (code.insts) |ins| if (ins.cache()) |site| {
+            if (site.paths) |paths| {
+                paths.destroy(a);
+                site.paths = null;
+            }
+            if (ins.e != 0) if (site.key.fixed) |table| {
+                table.destroy(a);
+                site.key.fixed = null;
+            };
         };
-        for (code.patterns) |pattern| pattern.cache.deinit();
+        for (code.tables().patterns) |pattern| pattern.cache.deinit();
         if (code.baseline) |img| img.destroy(a);
         if (code.optimized) |img| img.destroy(a);
         for (code.children) |child| child.release(a);

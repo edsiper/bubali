@@ -43,17 +43,18 @@ pub fn compare(a: std.mem.Allocator, x: *const bc.Code, y: *const bc.Code, outer
     const map = try captures(a, x, y, outer);
     inline for (.{ "regs", "kind", "strict", "generator", "async_fn", "length", "params_offset", "simple_parameters", "forward_pc", "forward_slot", "has_templates", "has_tail_calls", "field_init", "default_ctor", "opaque_source" }) |field|
         try same(field, x, @field(x, field) == @field(y, field));
-    inline for (.{ "name", "source", "filename", "constructor_source" }) |field| try same(field, x, std.mem.eql(u8, @field(x, field), @field(y, field)));
+    inline for (.{ "name", "source", "filename" }) |field| try same(field, x, std.mem.eql(u8, @field(x, field), @field(y, field)));
+    try same("constructor source", x, std.mem.eql(u8, x.tables().constructor_source, y.tables().constructor_source));
     try same("boxed", x, std.mem.eql(bool, x.boxed, y.boxed));
-    try same("mapped", x, (x.mapped_args == null) == (y.mapped_args == null));
-    if (x.mapped_args) |slots| try same("mapped", x, std.mem.eql(u32, slots, y.mapped_args.?));
+    try same("mapped", x, (x.tables().mapped_args == null) == (y.tables().mapped_args == null));
+    if (x.tables().mapped_args) |slots| try same("mapped", x, std.mem.eql(u32, slots, y.tables().mapped_args.?));
     try same("keys", x, x.keys.len == y.keys.len);
     for (x.keys, y.keys) |k, l| try same("key", x, std.mem.eql(u8, k, l));
     try same("constants", x, x.constants.len == y.constants.len);
     for (x.constants, y.constants) |v, w| try same("constant", x, equalValue(v, w));
-    try same("patterns", x, x.patterns.len == y.patterns.len);
-    try same("plans", x, x.class_plans.len == y.class_plans.len);
-    try same("literals", x, x.literals.len == y.literals.len);
+    try same("patterns", x, x.tables().patterns.len == y.tables().patterns.len);
+    try same("plans", x, x.tables().class_plans.len == y.tables().class_plans.len);
+    try same("literals", x, x.tables().literals.len == y.tables().literals.len);
     try same("positions", x, std.mem.eql(u8, x.positions.changes, y.positions.changes));
     try same("instruction count", x, x.insts.len == y.insts.len);
     for (x.insts, y.insts) |i, j| {
@@ -81,7 +82,7 @@ fn compileAs(a: std.mem.Allocator, source: []const u8, goal: Goal, diag: *lex.Di
     if (goal != .module) return compiler.compileIn(a, a, source, "x.js", diag, goal == .strict, dialect);
     const m = try a.create(@import("module_record.zig").Module);
     m.* = .{ .filename = "x.js" };
-    return compiler.compileModule(a, a, source, m, diag, dialect);
+    return compiler.compileModule(a, a, source, m, diag, dialect, .v3);
 }
 
 pub fn check(gpa: std.mem.Allocator, source: []const u8, goal: Goal) !Counts {
@@ -106,7 +107,7 @@ pub fn check(gpa: std.mem.Allocator, source: []const u8, goal: Goal) !Counts {
 
 fn expand(a: std.mem.Allocator, code: *bc.Code, diag: *lex.Diagnostic, counts: *Counts, inside: bool) !void {
     counts.functions += 1;
-    const deferred = code.deferred != null;
+    const deferred = code.deferred() != null;
     if (deferred) {
         counts.deferred += 1;
         counts.nested += @intFromBool(inside);
@@ -181,6 +182,22 @@ test "deferred functions compile to the same code" {
     try testing.expect(counts.deferred >= 4 and counts.nested >= 3);
 }
 
+test "switch labels and statements reuse the same scratch registers" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var source: std.ArrayList(u8) = .empty;
+    try source.appendSlice(a, "function f(x) { switch (x) {");
+    for (0..256) |i| {
+        try source.print(a, "case {d}: var a = x + 1, b = a * x; if (b) return b; break;\n", .{i});
+    }
+    try source.appendSlice(a, "} return x }");
+    var diag: lex.Diagnostic = .{};
+    const root = try compiler.compileIn(a, a, source.items, "x.js", &diag, false, .{ .lazy = false });
+    try testing.expect(root.children[0].regs < 32);
+    _ = try check(testing.allocator, source.items, .script);
+}
+
 test "parsing gives back the trees of functions that compile later" {
     // Without releasing them, each repetition adds about 5 KB of nodes.
     var source: std.ArrayList(u8) = .empty;
@@ -200,6 +217,34 @@ test "parsing gives back the trees of functions that compile later" {
     try testing.expect(used[0] * 5 < used[1]);
 }
 
+test "deferred functions acquire optional tables in the program arena" {
+    const source =
+        \\function f(a) {
+        \\    class Child { constructor(v) { this.v = v } }
+        \\    return { instance: new Child(arguments[0]), pattern: /test/i };
+        \\}
+    ;
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var diag: lex.Diagnostic = .{};
+    const root = try compiler.compileIn(a, a, source, "x.js", &diag, false, .{});
+    const code = root.children[0];
+    try testing.expect(code.deferred() != null and code.extra_tables == null);
+    try testing.expectEqual(0, code.tables().patterns.len);
+    {
+        var scratch = std.heap.ArenaAllocator.init(testing.allocator);
+        defer scratch.deinit();
+        try compiler.materialize(scratch.allocator(), a, code, &diag, .{});
+    }
+    try testing.expect(code.deferred() == null);
+    try testing.expectEqual(1, code.tables().mapped_args.?.len);
+    try testing.expectEqual(1, code.tables().patterns.len);
+    try testing.expectEqual(1, code.tables().literals.len);
+    try testing.expectEqualStrings("instance", code.tables().literals[0].names[0]);
+    try testing.expect(code.children[0].tables().constructor_source.len != 0);
+}
+
 test "a failed allocation leaves a deferred function ready for another try" {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
@@ -208,7 +253,7 @@ test "a failed allocation leaves a deferred function ready for another try" {
     const root = try compiler.compileIn(a, a, samples[0], "x.js", &diag, false, .{});
     const code = root.children[0];
     var attempts: usize = 0;
-    while (code.deferred != null) : (attempts += 1) {
+    while (code.deferred() != null) : (attempts += 1) {
         var fail = testing.FailingAllocator.init(testing.allocator, .{ .fail_index = attempts });
         var scratch = std.heap.ArenaAllocator.init(fail.allocator());
         defer scratch.deinit();
@@ -243,10 +288,170 @@ test "deferred functions run the first time through every kind of call" {
         _ = result;
         try vm.drainJobs();
         try testing.expectEqualStrings("true,1,012,79,123,144,5,8,0,90,5/125/47", (try vm.eval("done", "done.js")).bytes());
-        const code = Object.from(try vm.eval("never", "never.js")).function_code.?;
-        try testing.expect(code.deferred != null);
+        const code = Object.from(try vm.eval("never", "never.js")).functionCode().?;
+        try testing.expect(code.deferred() != null);
         try testing.expectError(error.Exception, vm.eval("never()", "throw.js"));
-        try testing.expect(code.deferred == null);
+        try testing.expect(code.deferred() == null);
     }
 }
 const Object = @import("heap.zig").Object;
+
+test "dynamic functions collect feedback before compiling unless native entry was requested" {
+    if (!bubali.jit_supported) return error.SkipZigTest;
+    for ([_]bubali.Options{ .{}, .{ .baseline_first = true }, .{ .adaptive_osr = false }, .{ .threshold = 8 } }, 0..) |options, i| {
+        var vm = try Engine.init(testing.allocator, options);
+        defer vm.deinit();
+        const functions = try vm.eval(
+            \\function make(x,y) {
+            \\  const z = 2;
+            \\  return eval("(function(n) { return n + x + y + z; })");
+            \\}
+            \\const callbacks = [new Function("n", "return n+7"), make(1,4),
+            \\                   (0,eval)("(function(n) { return n+7; })")];
+            \\callbacks
+        , "dynamic.js");
+        for (Object.from(functions).itemSlice()) |fun| {
+            const code = Object.from(fun).functionCode().?;
+            try testing.expectEqual(10, (try vm.call(fun, V.undef, &.{V.int(3)})).asNum());
+            try testing.expectEqual(i == 0, code.interpreted_feedback);
+            try testing.expectEqual(i == 0, code.baseline == null);
+            try vm.collect();
+            for (0..48) |_| {
+                try testing.expectEqual(12, (try vm.call(fun, V.undef, &.{V.int(5)})).asNum());
+            }
+            try testing.expect(code.optimized != null);
+        }
+    }
+}
+
+test "small scripts avoid new baseline mappings when many source units remain live" {
+    if (!bubali.jit_supported) return error.SkipZigTest;
+    var vm = try Engine.init(testing.allocator, .{});
+    defer vm.deinit();
+    var scripts: [128]*bc.Code = undefined;
+    for (&scripts) |*slot| slot.* = try vm.compile("42", "unit.js");
+    const last = scripts[scripts.len - 1];
+    try testing.expectEqual(42, (try vm.run(last)).asNum());
+    try testing.expect(last.interpreted_feedback and last.baseline == null);
+    for (scripts) |unit| vm.releaseCode(unit);
+    try vm.collect();
+    const next = try vm.compile("41", "next.js");
+    defer vm.releaseCode(next);
+    try testing.expectEqual(41, (try vm.run(next)).asNum());
+    try testing.expect(next.baseline != null);
+}
+
+test "indirect eval owns its source metadata across collection of the creator" {
+    var vm = try Engine.init(testing.allocator, .{});
+    defer vm.deinit();
+    const file = "library/component/renderer/loaders/indirect.js";
+    const fun = try vm.eval(
+        \\(0, eval)("(function kept(x) { return x + 1 })")
+    , file);
+    try vm.retain(fun);
+    defer vm.release(fun);
+    try vm.collect();
+    const code = Object.from(fun).functionCode().?;
+    try testing.expectEqualStrings(file, code.filename);
+    try testing.expectEqualStrings(file, code.importBase());
+    try testing.expect(std.mem.find(u8, code.owner.?.script.origin.?, file) != null);
+    try testing.expectEqual(9, (try vm.call(fun, V.undef, &.{V.int(8)})).asNum());
+}
+
+test "a large script trains deferred functions before optimization and keeps side exits precise" {
+    if (!bubali.jit_supported) return error.SkipZigTest;
+    const source = "let visits=0; function plus(x) { /*" ++ @as([8192]u8, @splat(' ')) ++
+        "*/ visits++; return x+1 } plus;" ++ @as([64 * 1024]u8, @splat(' '));
+    for ([_]bubali.Options{ .{}, .{ .adaptive_osr = false }, .{ .baseline_first = true } }) |options| {
+        const adaptive = options.adaptive_osr and !options.baseline_first;
+        var vm = try Engine.init(testing.allocator, options);
+        defer vm.deinit();
+        const fun = try vm.eval(source, "library.js");
+        const code = Object.from(fun).functionCode().?;
+        try testing.expect(code.deferred() != null);
+        try testing.expectEqual(@as(f64, 4), (try vm.call(fun, V.undef, &.{V.int(3)})).asNum());
+        try testing.expect(code.deferred() == null and code.hasFeedback());
+        try testing.expectEqual(adaptive, code.baseline == null);
+        try testing.expectEqual(adaptive, code.interpreted_feedback);
+        for (0..48) |_| _ = try vm.call(fun, V.undef, &.{V.int(5)});
+        try testing.expect(code.optimized != null);
+        try vm.collect();
+        const changed = try vm.eval("plus('a') + '/' + visits", "change.js");
+        try testing.expectEqualStrings("a1/50", changed.bytes());
+        try testing.expect(code.baseline != null);
+        try testing.expect(vm.stats.deoptimizations > 0);
+        try testing.expectEqual(0, vm.stats.fallbacks);
+    }
+}
+
+test "the first optimized image of a large interpreted body earns its compile cost" {
+    if (!bubali.jit_supported) return error.SkipZigTest;
+    const a = testing.allocator;
+    var source: std.ArrayList(u8) = .empty;
+    defer source.deinit(a);
+    try source.appendSlice(a, "function large(x){");
+    for (0..220) |_| try source.appendSlice(a, "x+=1;");
+    try source.appendSlice(a, "return x} large");
+    try source.appendNTimes(a, ' ', 64 * 1024);
+    for ([_]bubali.Options{ .{}, .{ .adaptive_osr = false }, .{ .threshold = 8 }, .{ .baseline_first = true } }, 0..) |options, variant| {
+        var vm = try Engine.init(a, options);
+        defer vm.deinit();
+        const fun = try vm.eval(source.items, "large-library.js");
+        const code = Object.from(fun).functionCode().?;
+        const threshold = if (variant == 0) 4 * options.threshold else options.threshold;
+        for (1..threshold) |_| {
+            _ = try vm.call(fun, V.undef, &.{V.int(5)});
+        }
+        try testing.expect(code.insts.len >= 768);
+        try testing.expectEqual(variant == 0, code.interpreted_feedback);
+        try testing.expect(code.optimized == null);
+        try testing.expectEqual(@as(f64, 225), (try vm.call(fun, V.undef, &.{V.int(5)})).asNum());
+        try testing.expect(code.optimized != null);
+    }
+}
+
+test "polymorphic calls can reuse guarded return expressions without installing an image" {
+    if (!bubali.jit_supported) return error.SkipZigTest;
+    const program =
+        \\const group = [];
+        \\for (let i = 0; i < 16; i++) {
+        \\    group.push(Function("x", "return x + " + i));
+        \\    group.push(Function("x", "return (x - " + i + ") * 3 < 0 ? x : 0"));
+        \\    group.push(Function("x", "return Math.abs(x - " + i + ")"));
+        \\    group.push(Function("x", "return String(x + " + i + ").length"));
+        \\}
+        \\function dispatch(f, x) {
+        \\    const result = f(x);
+        \\    return result;
+        \\}
+        \\for (let k = 0; k < 72; k++) {
+        \\    for (let i = 0; i < 16; i++) {
+        \\        if (dispatch(group[4*i], k) !== k+i ||
+        \\            dispatch(group[4*i+1], k) !== (k < i ? k : 0) ||
+        \\            dispatch(group[4*i+2], k) !== Math.abs(k-i) ||
+        \\            dispatch(group[4*i+3], k+1200) !== 4) throw "wrong result";
+        \\    }
+        \\}
+        \\group[63]
+    ;
+    for ([_]bubali.Options{
+        .{},
+        .{ .baseline_first = true },
+        .{ .threshold = 4 },
+        .{ .fuel = 4_000_000 },
+        .{ .max_heap_bytes = 32 * 1024 * 1024 },
+        .{ .profile = true },
+    }, 0..) |options, i| {
+        var vm = try Engine.init(testing.allocator, options);
+        defer vm.deinit();
+        const fun = try vm.eval(program, "changing-targets.js");
+        const code = Object.from(fun).functionCode().?;
+        if (i == 0) {
+            try testing.expect(vm.stats.leaf_calls > 3000);
+            try testing.expect(code.interpreted_feedback and code.optimized == null);
+            // Entry outside the polymorphic call site still gets a normal tier.
+            for (0..48) |_| try testing.expectEqual(4, (try vm.call(fun, V.undef, &.{V.int(2000)})).asNum());
+            try testing.expect(code.optimized != null);
+        } else try testing.expectEqual(0, vm.stats.leaf_calls);
+    }
+}

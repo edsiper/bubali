@@ -47,7 +47,7 @@ pub fn install(vm: *VM) Error!void {
     const obj = Object.from(thrower);
     try obj.put(vm.a, "name", .constant(try vm.str("")));
     try obj.put(vm.a, "length", .constant(V.zero));
-    obj.extensible = false;
+    obj.flags.extensible = false;
     // V8 exposes distinct inherited accessors. The original thrower
     // remains available for restricted arguments objects in either mode.
     inline for (.{ "arguments", "caller" }) |property_name| {
@@ -155,9 +155,9 @@ pub fn dynamicFunction(vm: *VM, args: []const V, name: mem.Name, target: V) Erro
     var arena = std.heap.ArenaAllocator.init(vm.heap.payloadAllocator());
     defer arena.deinit();
     const storage = arena.allocator();
-    const source = try storage.dupe(u8, try text.wtf8(a, src.items));
+    const source = try vm.dynamicSource(storage, try text.wtf8(a, src.items), false);
     vm.freshDiagnostic();
-    const code = @import("compiler.zig").compileDynamic(vm.syntax.allocator(), storage, source, params_end, &vm.diagnostic, vm.options.dialect) catch |err| {
+    const code = @import("compiler.zig").compileDynamic(vm.syntax.allocator(), storage, source, params_end, &vm.diagnostic, vm.options.dialect, .v3) catch |err| {
         try vm.keepDiagnostic();
         if (err == error.SyntaxError) return vm.fail(.syntax_error, vm.diagnostic.message);
         return err;

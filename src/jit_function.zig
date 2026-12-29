@@ -2,6 +2,8 @@
 //! convention. Guards run once at the outer invocation. Every path in the
 //! body must be free of observable effects and must return a number. A depth
 //! failure can therefore unwind to the ordinary entry without replaying JS.
+//! Proper tail calls branch between bodies in the same image. Both sides
+//! must accept the same number of numeric arguments in the same slots.
 const std = @import("std");
 const bc = @import("bytecode.zig");
 const Index = bc.Index;
@@ -14,22 +16,46 @@ const invalid = 255;
 /// The analyzed body reads at most one self binding. Check it against
 /// the evaluated closure on both direct recursion and a cached return.
 pub fn bound(vm: *@import("vm.zig").Engine, code: *const bc.Code, callee: bc.Value, pc: Index) bool {
-    if (pc == bc.none) return true;
+    return bindingValue(vm, code, callee, pc).is(callee);
+}
+
+fn bindingValue(vm: *@import("vm.zig").Engine, code: *const bc.Code, callee: bc.Value, pc: Index) bc.Value {
+    if (pc == bc.none) return callee;
     const Object = @import("heap.zig").Object;
     const ins = code.insts[pc];
-    const binding = switch (ins.op) {
-        .read_up => Object.from(callee).data.function.captures[ins.b].ptr(@import("value.zig").Cell).value,
+    return switch (ins.op) {
+        .read_up => Object.from(callee).data.function.context.captures[ins.b].ptr(@import("value.zig").Cell).value,
         .read_global => blk: {
             const key = code.keys[ins.b];
             if (vm.realm.lexical.get(key)) |b| break :blk b.value;
-            const d = Object.from(vm.realm.bindings()).props.get(key) orelse return false;
-            if (d.accessor) return false;
+            const d = Object.from(vm.realm.bindings()).props.get(key) orelse return bc.Value.empty;
+            if (d.accessor or d.metadata.bound_prefixes != 0) return bc.Value.empty;
             break :blk d.value;
         },
         else => unreachable,
     };
-    return binding.is(callee);
 }
+
+/// The fixed point of a pair of calls is a pair of closures. Two
+/// instances of the same function can have different captured bindings.
+/// Check the reverse edge against the actual caller before entering.
+pub const TailGuard = struct {
+    binding: Index,
+    partner: ?*const bc.Code = null,
+    back: Index = bc.none,
+
+    pub fn check(f: *@import("vm.zig").Frame, proof: *const TailGuard) callconv(.c) u32 {
+        const vm = f.vm;
+        if (!f.inline_allowed or f.deopt_requested or !f.callee.isObject() or f.tail == null or !vm.canSkipBuiltin() or
+            vm.needsSafepoint() or vm.options.parent_interrupt != null or vm.options.dialect.coverage != .off) return 0;
+        const other = bindingValue(vm, f.code, f.callee, proof.binding);
+        const partner = proof.partner orelse return @intFromBool(other.is(f.callee));
+        if (!other.isObject()) return 0;
+        const obj = @import("heap.zig").Object.from(other);
+        if (obj.realm != vm.realm or obj.functionCode() != partner or !partner.tiering.stable()) return 0;
+        return @intFromBool(bindingValue(vm, partner, other, proof.back).is(f.callee));
+    }
+};
 
 // Branching recursion often recomputes the same input in different
 // subtrees. A direct-mapped table belongs to one compiled function image.
@@ -96,10 +122,12 @@ fn merge(dest: *?Types, state: *const Types) void {
 pub const Plan = struct {
     code: *const bc.Code,
     steps: [max_insts]Step = @splat(.skip),
-    // The guard verifies that this binding resolves to the current closure.
+    // The guard verifies the callee resolved by this binding.
     binding: Index = bc.none,
     params: u8 = 0,
     calls: u8 = 0,
+    partner: ?*Plan = null,
+    tail_guard: ?*TailGuard = null,
     slots: [max_regs]u8 = @splat(invalid),
     first: [max_regs]u8 = @splat(invalid),
     last: [max_regs]u8 = @splat(0),
@@ -108,7 +136,7 @@ pub const Plan = struct {
         p.first[reg] = @min(p.first[reg], pc);
         p.last[reg] = pc;
     }
-    fn eligible(code: *const bc.Code) bool {
+    fn eligible(code: *const bc.Code, next_code: ?*const bc.Code) bool {
         if (code.generator or code.async_fn or code.eval_mode or code.regs > max_regs or code.insts.len > max_insts) return false;
         switch (code.kind) {
             .function, .arrow, .method => {},
@@ -116,14 +144,50 @@ pub const Plan = struct {
         }
         var calls: usize = 0;
         for (code.insts) |ins| if (ins.op == .call) {
-            if (ins.evalScope() != null or ins.tail or ins.e == bc.none or ins.c != bc.none) return false;
-            if (ins.callTarget()) |t| if (t != code) return false;
+            if (ins.evalScope() != null or ins.tail != (next_code != null) or ins.e == bc.none or ins.c != bc.none) return false;
+            if (ins.callTarget()) |t| if (t != (next_code orelse code)) return false;
             calls += 1;
         };
         return calls != 0;
     }
-    pub fn analyze(a: std.mem.Allocator, code: *const bc.Code) !?Plan {
-        if (!eligible(code)) return null;
+    // Each call in a strict body must lead to the same prepared target.
+    // A shared program keeps both code objects alive for the image.
+    fn destination(code: *const bc.Code) ?*const bc.Code {
+        if (!code.has_tail_calls or !code.strict or code.owner == null or code.insts.len > max_insts or code.forward_pc != bc.none) return null;
+        var next: ?*const bc.Code = null;
+        for (code.insts) |*ins| {
+            if (ins.handler != bc.none or (ins.op == .read_global and ins.c != bc.none)) return null;
+            if (ins.op != .call) continue;
+            if (!ins.tail) return null;
+            const target = ins.callTarget() orelse return null;
+            if (target.owner != code.owner or (next != null and next != target)) return null;
+            next = target;
+        }
+        return next;
+    }
+
+    pub fn analyzeTail(a: std.mem.Allocator, code: *const bc.Code, owner: std.mem.Allocator, storage: *?*@import("jit_resume.zig").Storage) !?Plan {
+        const target = destination(code) orelse return null;
+        var p = try analyze(a, code, target) orelse return null;
+        var proof = TailGuard{ .binding = p.binding };
+        if (target != code) {
+            if (destination(target) != code) return null;
+            const q = try analyze(a, target, code) orelse return null;
+            if (p.binding == bc.none or q.binding == bc.none or p.params != q.params) return null;
+            p.partner = try a.create(Plan);
+            p.partner.?.* = q;
+            proof.partner = target;
+            proof.back = q.binding;
+        }
+        // The emitted guard outlives the compiler's temporary plans.
+        const data = try @import("jit_resume.zig").Storage.ensure(owner, storage);
+        p.tail_guard = try data.arena.allocator().create(TailGuard);
+        p.tail_guard.?.* = proof;
+        return p;
+    }
+
+    pub fn analyze(a: std.mem.Allocator, code: *const bc.Code, next_code: ?*const bc.Code) !?Plan {
+        if (!eligible(code, next_code)) return null;
         const states = try a.alloc(?Types, code.insts.len);
         defer a.free(states);
         @memset(states, null);
@@ -153,7 +217,10 @@ pub const Plan = struct {
                         s[d] = s[x];
                     }
                 },
-                .callee => s[d] = .callee,
+                .callee => {
+                    if (next_code != null and next_code != code) return null;
+                    s[d] = .callee;
+                },
                 .read_global, .read_up => {
                     if (p.binding == bc.none) p.binding = i;
                     const prior = code.insts[p.binding];
@@ -208,8 +275,11 @@ pub const Plan = struct {
                         p.touch(arg, i);
                     }
                     p.calls += 1;
-                    p.touch(d, i);
                     p.steps[i] = .call;
+                    // Like the ordinary tail transfer, skip any moves
+                    // or jumps that only forward the result to a return.
+                    if (ins.tail) continue;
+                    p.touch(d, i);
                     s[d] = .number;
                 },
                 .ret => {
@@ -269,11 +339,20 @@ pub const Plan = struct {
     pub fn emit(p: *const Plan, backend: anytype, memo: ?*Memo) !void {
         var guards: std.ArrayList(u32) = .empty;
         try backend.recursiveStart(p, &guards, memo);
-        var labels: [max_insts]u32 = undefined;
-        var fixups: [max_insts]?u32 = @splat(null);
         const head = backend.position();
         try backend.recursiveEnter();
         if (memo != null) try backend.recursiveProbe();
+        const entry = backend.position();
+        // Keep the root call and its return address. A tail edge
+        // bypasses both the depth check and the caller's continuation.
+        try p.emitBody(backend, head, memo, entry);
+        if (p.partner) |other| try other.emitBody(backend, head, null, entry);
+        for (guards.items) |at| backend.recursivePatch(at, backend.position());
+    }
+
+    fn emitBody(p: *const Plan, backend: anytype, head: u32, memo: ?*Memo, entry: u32) !void {
+        var labels: [max_insts]u32 = undefined;
+        var fixups: [max_insts]?u32 = @splat(null);
         for (p.code.insts, 0..) |ins, pc| {
             labels[pc] = backend.position();
             switch (p.steps[pc]) {
@@ -285,9 +364,14 @@ pub const Plan = struct {
                 .branch => fixups[pc] = try backend.recursiveBranch(ins.op, p.slots[ins.b], p.slots[ins.c], p.code.insts[pc + 1].op == .if_true),
                 .jump => fixups[pc] = try backend.recursiveJump(),
                 .call => {
-                    const mask = p.live(pc);
-                    try backend.recursiveSave(mask);
+                    const mask = if (ins.tail) 0 else p.live(pc);
+                    if (!ins.tail) try backend.recursiveSave(mask);
                     for (0..p.params) |j| try backend.moveFloat(@intCast(j), p.slots[ins.d + j]);
+                    if (ins.tail) {
+                        try backend.recursiveTail();
+                        fixups[pc] = try backend.recursiveJump();
+                        continue;
+                    }
                     try backend.recursiveCall(head, mask, memo != null);
                     try backend.moveFloat(p.slots[ins.a], 0);
                 },
@@ -295,9 +379,12 @@ pub const Plan = struct {
             }
         }
         for (fixups, 0..) |f, pc| if (f) |at| {
-            const target = if (p.steps[pc] == .jump) p.code.insts[pc].a else p.code.insts[pc + 1].b;
-            backend.recursivePatch(at, labels[target]);
+            backend.recursivePatch(at, switch (p.steps[pc]) {
+                .call => if (p.partner != null) backend.position() else entry,
+                .jump => labels[p.code.insts[pc].a],
+                .branch => labels[p.code.insts[pc + 1].b],
+                else => unreachable,
+            });
         };
-        for (guards.items) |at| backend.recursivePatch(at, backend.position());
     }
 };

@@ -8,13 +8,14 @@ const Object = memory.Object;
 const Name = memory.Name;
 const bc = @import("bytecode.zig");
 const V = bc.Value;
+const String = @import("value.zig").String;
 const text = @import("text.zig");
 const bigint = @import("bigint.zig");
 const objects = @import("objects.zig");
 const arithmetic = @import("arithmetic.zig");
 
 pub fn isHTMLDDA(v: V) bool {
-    return v.isObject() and Object.from(v).html_dda;
+    return v.isObject() and Object.from(v).flags.html_dda;
 }
 
 pub fn truthy(v: V) bool {
@@ -72,7 +73,7 @@ pub fn typeValue(v: V) V {
         inline else => |kind| {
             const data = @tagName(kind);
             const fixed = struct {
-                const string = @import("value.zig").String{
+                const string = String{
                     .header = .{ .kind = .literal },
                     .data = data,
                     .length = data.len,
@@ -107,28 +108,36 @@ pub fn sameValueZero(a: V, b: V) bool {
 
 pub const Hint = enum { default, number, string };
 pub fn primitive(vm: *VM, v: V, hint: Hint) Error!V {
+    return primitiveFrom(.native, vm, v, hint);
+}
+
+fn primitiveFrom(access: objects.Access, vm: *VM, v: V, hint: Hint) Error!V {
     if (!v.isObject()) return v;
     if (hint != .string and vm.protectors.string_wrapper) {
         const obj = Object.from(v);
         if (obj.data == .boxed and obj.data.boxed.isString() and obj.realm == vm.realm and
             obj.proto.is(vm.proto(.string)) and vm.canSkipBuiltin()) return obj.data.boxed;
     }
-    const custom = try vm.get(v, vm.sym(.toPrimitive).bytes());
+    const custom = objects.getFrom(access, vm, v, vm.sym(.toPrimitive).bytes(), v) catch |err| return vm.allocationError(err);
     if (!custom.nullish()) {
-        const result = try vm.call(custom, v, &.{try vm.str(@tagName(hint))});
+        const result = try access.invoke(vm, v, custom, v, &.{try vm.str(@tagName(hint))});
         if (result.isObject()) return vm.typeError("Cannot convert object to primitive value");
         return result;
     }
-    return ordinaryPrimitive(vm, v, hint);
+    return ordinaryFrom(access, vm, v, hint);
 }
 
 pub fn ordinaryPrimitive(vm: *VM, v: V, hint: Hint) Error!V {
+    return ordinaryFrom(.native, vm, v, hint);
+}
+
+fn ordinaryFrom(access: objects.Access, vm: *VM, v: V, hint: Hint) Error!V {
     const prefer_string = hint == .string;
     const methods = if (prefer_string) [_]Name{ "toString", "valueOf" } else [_]Name{ "valueOf", "toString" };
     for (methods) |name| {
-        const f = try vm.get(v, name);
+        const f = objects.getFrom(access, vm, v, name, v) catch |err| return vm.allocationError(err);
         if (!callable(f)) continue;
-        const result = try vm.call(f, v, &.{});
+        const result = try access.invoke(vm, v, f, v, &.{});
         if (!result.isObject()) return result;
     }
     return vm.typeError("Cannot convert object to primitive value");
@@ -144,12 +153,78 @@ pub fn symbolString(vm: *VM, v: V) Error!Name {
     return std.mem.concat(vm.temp(), u8, &.{ "Symbol(", symbolDescription(v) orelse "", ")" });
 }
 
+// Read-only literals have no owning program, heap or cached hash.
+// Their bytes remain valid across calls and collections.
+const decimal_strings = table: {
+    @setEvalBranchQuota(400000);
+    var entries: [512]String = undefined;
+    for (&entries, 0..) |*entry, i| {
+        const digits = comptime_digits: {
+            var buf: [11]u8 = undefined;
+            const bytes = text.shortInteger(&buf, @intCast(i));
+            break :comptime_digits bytes[0..bytes.len].*;
+        };
+        entry.* = .{ .header = .{ .kind = .literal }, .data = &digits, .length = digits.len };
+    }
+    break :table entries;
+};
+
+pub inline fn integerString(i: i32) ?V {
+    return indexLiteral(@as(u32, @bitCast(i)));
+}
+
+pub inline fn indexLiteral(index: usize) ?V {
+    return if (index < decimal_strings.len) V.ref(.string, &decimal_strings[index]) else null;
+}
+
+pub inline fn numberLiteral(n: f64) ?V {
+    if (n >= 0 and n < decimal_strings.len and n == @trunc(n)) return V.ref(.string, &decimal_strings[@as(usize, @intFromFloat(n))]);
+    return null;
+}
+
+test "small decimal strings survive collection and preserve the conversion boundaries" {
+    var vm = try VM.init(std.testing.allocator, .{});
+    defer vm.deinit();
+    for (0..decimal_strings.len) |i| {
+        const expected = V.int(i);
+        const value = try stringValue(&vm, expected);
+        var buf: [64]u8 = undefined;
+        try std.testing.expectEqualStrings(text.number(&buf, expected.asNum()), value.bytes());
+        try std.testing.expectEqual(value.bytes().len, value.ptr(String).length);
+        try std.testing.expect(value.is(integerString(@intCast(i)).?));
+        try std.testing.expect(value.is(try toKey(&vm, expected)));
+    }
+    const last = try stringValue(&vm, V.int(decimal_strings.len - 1));
+    try vm.collect();
+    try std.testing.expect(last.is(try stringValue(&vm, V.int(decimal_strings.len - 1))));
+    try std.testing.expect(numberLiteral(-0.0).?.is(integerString(0).?));
+    try std.testing.expect((try toKey(&vm, V.num(-0.0))).is(integerString(0).?));
+    try std.testing.expect(integerString(-1) == null);
+    try std.testing.expect(integerString(decimal_strings.len) == null);
+    for ([_]f64{ -1, 0.1, @floatFromInt(decimal_strings.len), text.nan, text.inf, -text.inf }) |n|
+        try std.testing.expect(numberLiteral(n) == null);
+}
+
+/// When the result is a JS string, an existing immutable value can be
+/// returned directly. A formatted number only needs storage until str
+/// copies it, so it need not live in the VM's temporary arena.
+pub fn stringValue(vm: *VM, v: V) Error!V {
+    if (v.isString()) return v;
+    if (v.isNumber()) {
+        var buf: [64]u8 = undefined;
+        if (numberLiteral(v.asNum())) |hit| return hit;
+        return vm.str(text.number(&buf, v.asNum()));
+    }
+    return vm.str(try vm.string(v));
+}
+
 pub fn toString(vm: *VM, v: V) Error!Name {
     return switch (v.tag()) {
         .string => v.bytes(),
         .symbol => vm.typeError("Cannot convert a Symbol to a string"),
         .number => blk: {
             var buf: [64]u8 = undefined;
+            if (numberLiteral(v.asNum())) |hit| break :blk hit.bytes();
             break :blk vm.temp().dupe(u8, text.number(&buf, v.asNum()));
         },
         .bigint => bigint.format(vm, v, 10),
@@ -187,10 +262,12 @@ pub fn relative(n: f64, len: usize) usize {
     return @intFromFloat(if (i < 0) @max(0, size + i) else @min(size, i));
 }
 
-pub fn toKey(vm: *VM, value: V) Error!V {
+pub inline fn toKey(vm: *VM, value: V) Error!V {
     const key = try primitive(vm, value, .string);
     if (key.tag() == .symbol or key.isString()) return key;
-    return vm.str(try toString(vm, key));
+    // Numeric keys can reuse a decimal literal. Other numbers go straight
+    // from the formatting buffer to a heap string.
+    return stringValue(vm, key);
 }
 
 pub fn numeric(vm: *VM, v: V) Error!V {
@@ -257,15 +334,43 @@ pub const max_string_bytes = 128 * 1024 * 1024;
 
 /// Inlined callers must first reconstruct the JS frame to raise RangeError.
 pub fn tryAddStrings(vm: *VM, a: V, b: V) error{OutOfMemory}!?V {
-    const s = a.bytes();
-    const t = b.bytes();
-    if (s.len + t.len > max_string_bytes) return null;
-    if (s.len == 0) return b;
-    return try vm.heap.concatenate(a, s, t);
+    const left = a.ptr(String);
+    const right = b.ptr(String);
+    if (left.data.len + right.data.len > max_string_bytes) return null;
+    if (left.data.len == 0) return b;
+    return try vm.heap.joinStrings(a, left.data, right.data, left.length + right.length);
 }
 
 pub fn addStrings(vm: *VM, a: V, b: V) Error!V {
     return try tryAddStrings(vm, a, b) orelse vm.rangeError("Invalid string length");
+}
+
+// The original operands occupy traced registers. A call to the right
+// operand's conversion hook can collect a freshly converted left string
+// or BigInt, so keep that intermediate alive until both are primitive.
+pub fn frameBinary(vm: *VM, op: bc.Op, left: V, right: V) Error!V {
+    if (!left.isObject() and !right.isObject()) return binary(vm, op, left, right);
+    const hint: Hint = switch (op) {
+        .strict_eq, .strict_ne, .instance, .has => return binary(vm, op, left, right),
+        .eq, .ne => if (left.nullish() or right.nullish() or left.isObject() == right.isObject())
+            return binary(vm, op, left, right)
+        else
+            .default,
+        .add => .default,
+        else => .number,
+    };
+    var a = try primitiveFrom(.frame, vm, left, hint);
+    if (!right.isObject()) return binary(vm, op, a, right);
+    // Arithmetic completes ToNumeric on the left before touching the
+    // right. A relational comparison first converts both to primitives.
+    switch (op) {
+        .eq, .ne, .add, .lt, .le, .gt, .ge => {},
+        else => a = try numeric(vm, a),
+    }
+    var roots = runtime.NativeRoots{ .values = &.{a} };
+    roots.link(vm);
+    defer roots.unlink(vm);
+    return binary(vm, op, a, try primitiveFrom(.frame, vm, right, hint));
 }
 
 pub fn binary(vm: *VM, op: bc.Op, left: V, right: V) Error!V {
@@ -319,11 +424,17 @@ pub fn binary(vm: *VM, op: bc.Op, left: V, right: V) Error!V {
     return arithmetic.binary(op, a.asNum(), b.asNum());
 }
 
+pub fn frameUnary(vm: *VM, op: bc.Op, value: V) Error!V {
+    if (!value.isObject() or op == .typeof or op == .not) return unary(vm, op, value);
+    const hint: Hint = if (op == .to_key or op == .to_string) .string else .number;
+    return unary(vm, op, try primitiveFrom(.frame, vm, value, hint));
+}
+
 pub fn unary(vm: *VM, op: bc.Op, value: V) Error!V {
     switch (op) {
         .not => return V.boolean(!truthy(value)),
         .typeof => return typeValue(value),
-        .to_string => return vm.str(try toString(vm, value)),
+        .to_string => return stringValue(vm, value),
         .to_numeric => return numeric(vm, value),
         .to_key => return toKey(vm, value),
         .pos => return V.num(try toNumber(vm, value)),
@@ -331,7 +442,11 @@ pub fn unary(vm: *VM, op: bc.Op, value: V) Error!V {
     }
     const n = try numeric(vm, value);
     if (n.tag() == .bigint) return bigint.unary(vm, op, n);
-    const x = n.asNum();
+    return numberUnary(op, n.asNum());
+}
+
+/// The operand has already passed ToNumeric and is a Number.
+pub inline fn numberUnary(op: bc.Op, x: f64) V {
     return switch (op) {
         .neg => V.num(-x),
         .bnot => V.int(~text.toInt32(x)),

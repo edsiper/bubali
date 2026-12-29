@@ -124,8 +124,8 @@ pub fn measureMemory(vm: *VM, _: V, args: []const V) Error!V {
         switch (h.kind) {
             .object => {
                 const obj: *Object = @alignCast(@fieldParentPtr("header", h));
-                var size = @sizeOf(Object) +| obj.props.count() *| (@sizeOf(mem.Descriptor) + @sizeOf(mem.Name));
-                size +|= obj.items.items.len *| @sizeOf(V);
+                var size = obj.allocationSize() +| obj.props.count() *| (@sizeOf(mem.Descriptor) + @sizeOf(mem.Name));
+                if (obj.elementStorage() == .dynamic and !obj.isRecord()) size +|= obj.itemList().capacity *| @sizeOf(V);
                 switch (obj.data) {
                     .buffer => |buf| size +|= buf.length(),
                     .wasm_module => |m| {

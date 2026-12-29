@@ -47,7 +47,7 @@ fn inheritedIndices(obj: *Object, count: usize) bool {
         const i = @import("objects.zig").arrayIndex(name) orelse continue;
         if (i < count) return true;
     };
-    const items = obj.items.items;
+    const items = obj.itemSlice();
     for (items[0..@min(items.len, count)]) |value| if (!value.is(V.empty)) return true;
     return false;
 }
@@ -241,7 +241,7 @@ pub const Plan = struct {
                     if (ins.e == 0 or ins.d != bc.none or regs[ins.b] != record or out.literal == bc.none) return false;
                     const key = code.constants[ins.e - 1];
                     if (!key.isString()) return false;
-                    for (code.literals[out.literal].names, 0..) |name, j| {
+                    for (code.tables().literals[out.literal].names, 0..) |name, j| {
                         if (std.mem.eql(u8, name, key.bytes())) break :blk columns[j];
                     }
                     return false;

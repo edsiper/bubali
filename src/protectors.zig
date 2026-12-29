@@ -12,6 +12,7 @@ pub const Guard = enum {
     function_apply,
     array_iterator,
     no_html_dda,
+    no_elements,
 
     pub fn offset(which: Guard) u32 {
         return switch (which) {

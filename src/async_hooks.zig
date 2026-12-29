@@ -31,7 +31,7 @@ pub fn install(vm: *VM) Error!void {
     try obj.put(vm.a, "prototype", .{ .value = proto, .enumerable = false, .configurable = false });
     try vm.builtin(proto, "constructor", ctor);
     for ([_]mem.Name{ "enable", "disable" }) |name|
-        try obj.items.append(vm.heap.payloadAllocator(), try b.native(vm, .async_hooks, name, 0, V.undef));
+        try obj.itemList().append(vm.heap.payloadAllocator(), try b.native(vm, .async_hooks, name, 0, V.undef));
     for ([_]mem.Name{ "createHook", "executionAsyncId", "triggerAsyncId" }) |name|
         try vm.put(api, name, try b.native(vm, .async_hooks, name, 0, ctor));
     try vm.put(vm.realm.global, "async_hooks", api);
@@ -41,13 +41,13 @@ fn create(vm: *VM, ctor: V, handlers: V) Error!V {
     const constructor = Object.from(ctor);
     const hook = try vm.heap.object(constructor.data.native.data, .{ .async_hook = .{ .order = vm.async_hooks.next_hook } });
     vm.async_hooks.next_hook += 1;
-    try vm.put(hook, "enable", constructor.items.items[0]);
-    try vm.put(hook, "disable", constructor.items.items[1]);
+    try vm.put(hook, "enable", constructor.itemSlice()[0]);
+    try vm.put(hook, "disable", constructor.itemSlice()[1]);
     // Read the observer once, in callback order, and keep the captured
     // functions in private traced slots independent of later mutations.
     inline for (@typeInfo(Event).@"enum".field_names) |name| {
         const fn_value = if (handlers.isObject()) try vm.get(handlers, name) else V.undef;
-        try Object.from(hook).items.append(vm.heap.payloadAllocator(), if (ops.callable(fn_value)) fn_value else V.undef);
+        try Object.from(hook).itemList().append(vm.heap.payloadAllocator(), if (ops.callable(fn_value)) fn_value else V.undef);
     }
     return hook;
 }
@@ -96,7 +96,7 @@ fn notify(vm: *VM, event: Event, args: []const V) Error!void {
             continue;
         }
         start = order + 1;
-        const callback = obj.items.items[@backingInt(event)];
+        const callback = obj.itemSlice()[@backingInt(event)];
         if (callback.is(V.undef)) {
             index += 1;
             continue;

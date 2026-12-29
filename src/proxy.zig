@@ -77,16 +77,26 @@ pub fn prevent(vm: *VM, p: Proxy) Error!bool {
     return ok;
 }
 
-pub fn get(vm: *VM, p: Proxy, key: Name, receiver: V) Error!V {
+pub fn get(access: objects.Access, vm: *VM, p: Proxy, key: Name, receiver: V) Error!V {
     try enter(vm);
     defer vm.proxy_depth -= 1;
-    const trap = try method(vm, p, "get") orelse return objects.get(vm, p.target, key, receiver);
-    const result = try vm.call(trap, p.handler, &.{ p.target, try vm.keyValue(key), receiver });
-    if (try objects.own(vm, p.target, key)) |d| {
+    // A host read may have no JS caller. Both method lookup and the
+    // target's descriptor check can re-enter JS and collect.
+    var live = [_]V{ p.target, p.handler, receiver, V.undef, V.undef };
+    var roots = rt.NativeRoots{ .values = &live };
+    roots.link(vm);
+    defer roots.unlink(vm);
+    const trap = try method(vm, p, "get") orelse return objects.getFrom(access, vm, p.target, key, receiver);
+    // A computed key may come from a temporary conversion. Its original
+    // byte slice need not survive the trap.
+    live[4] = try vm.keyValue(key);
+    const result = try access.invoke(vm, p.target, trap, p.handler, &.{ p.target, live[4], receiver });
+    live[3] = result;
+    if (try objects.own(vm, p.target, live[4].bytes())) |d| {
         if (!d.configurable) {
             if (d.accessor and d.get.is(V.undef) and !result.is(V.undef)) return invariant(vm);
             if (!d.accessor and !d.writable and !ops.sameValue(result, d.value)) {
-                const name = try vm.describe(try vm.keyValue(key));
+                const name = try vm.describe(live[4]);
                 return vm.typeError(try std.mem.concat(vm.temp(), u8, &.{
                     "'get' on proxy: property '",                                                                                                        name,
                     "' is a read-only and non-configurable data property on the proxy target but the proxy did not return its actual value (expected '", try vm.describe(d.value),

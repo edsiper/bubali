@@ -448,7 +448,7 @@ const Recovery = struct {
             break :blk values;
         };
         const obj = Object.from(callee);
-        std.debug.assert(obj.function_code == code and obj.realm == vm.realm);
+        std.debug.assert(obj.functionCode() == code and obj.realm == vm.realm);
         std.debug.assert(code.regs <= max_frame and code.activated);
         std.debug.assert(vm.call_depth < vm.options.max_call_depth);
 
@@ -470,7 +470,7 @@ const Recovery = struct {
             .callee = callee,
             .registers = &slots,
             .args = args,
-            .captures = obj.data.function.captures.ptr,
+            .captures = obj.data.function.context.captures.ptr,
             .pc = state.pc,
             .deoptimized = true,
             .recovering_inline = true,
@@ -519,23 +519,57 @@ const Recovery = struct {
     }
 };
 
+/// Bind register locations once while lowering the wrapper. The normal
+/// transfer reads fresh values on every invocation. Only recovery and
+/// native calls need the complete virtual frame in point.
+pub const Transfer = struct {
+    point: *const Point,
+    receiver: Source,
+    callee: Source,
+    args: []const Source,
+
+    fn source(point: *const Point, reg: bc.Index) Source {
+        const id = point.leaf.value(reg);
+        return if (id == 0) .{ .literal = V.undef } else point.sources[id];
+    }
+
+    pub fn init(a: std.mem.Allocator, point: *const Point) !*const Transfer {
+        const state = point.leaf;
+        const ins = state.code.insts[state.pc];
+        std.debug.assert(ins.tail and state.parent == null and !state.via_call and ins.e <= max_regs);
+        const call = try a.create(Transfer);
+        const args = try a.alloc(Source, ins.e);
+        for (args, ins.d..) |*src, reg| src.* = source(point, @intCast(reg));
+        call.* = .{
+            .point = point,
+            .receiver = source(point, ins.c),
+            .callee = source(point, ins.b),
+            .args = args,
+        };
+        return call;
+    }
+};
+
 /// A JavaScript tail call discards the last virtual frame. A native
 /// call keeps the wrapper visible to callbacks and stack inspection.
 /// Its operands are already evaluated, so restore that frame at the
 /// call itself, then return directly to the physical caller.
 /// With no intervening safepoint, the VM links the callee and its
 /// actual arguments before collection can run.
-pub fn tailInvoke(ptr: *anyopaque, point: *const Point, spills: [*]const V) callconv(.c) bc.Status {
+pub fn tailInvoke(ptr: *anyopaque, call: *const Transfer, spills: [*]const V) callconv(.c) bc.Status {
     const root: *rt.Frame = @ptrCast(@alignCast(ptr));
     const vm = root.vm;
-    const state = point.leaf;
-    const ins = state.code.insts[state.pc];
-    std.debug.assert(ins.tail and state.parent == null and !root.code.insts[point.root_pc].tail and !state.via_call);
-    const callee = operand(root, point, spills, ins.b);
+    const point = call.point;
+    std.debug.assert(!root.code.insts[point.root_pc].tail);
+    const callee = call.callee.read(root, spills);
     if (!callee.isObject() or vm.needsSafepoint() or root.failure != null)
         return bailout(ptr, point, spills);
     const obj = Object.from(callee);
-    if (obj.data == .native and ins.builtinCall().intrinsic == .unsupported) {
+    if (obj.data != .function) {
+        @branchHint(.unlikely);
+        const state = point.leaf;
+        if (obj.data != .native or state.code.insts[state.pc].builtinCall().intrinsic != .unsupported)
+            return bailout(ptr, point, spills);
         const recovery = Recovery{ .root = root, .sources = point.sources, .spills = spills };
         root.pc = point.root_pc;
         root.needs_poll = true;
@@ -546,14 +580,14 @@ pub fn tailInvoke(ptr: *anyopaque, point: *const Point, spills: [*]const V) call
         vm.stats.ssa_hits += 1;
         return execution.finishFastCall(root, root.code.insts[point.root_pc].a, value);
     }
-    if (obj.data != .function) return bailout(ptr, point, spills);
-    const receiver = execution.resolveReceiver(operand(root, point, spills, ins.c));
+    const receiver = execution.resolveReceiver(call.receiver.read(root, spills));
     var values: [max_regs]V = undefined;
-    for (values[0..ins.e], ins.d..) |*arg, i| arg.* = operand(root, point, spills, @intCast(i));
+    const live = values[0..call.args.len];
+    for (live, call.args) |*arg, src| arg.* = src.read(root, spills);
     root.pc = point.root_pc;
     root.needs_poll = true;
     vm.stats.tail_calls += 1;
-    const result = execution.transferTail(root, callee, receiver, values[0..ins.e]) catch |err| {
+    const result = execution.transferTail(root, callee, receiver, live) catch |err| {
         root.failure = err;
         return .failed;
     };
@@ -561,9 +595,15 @@ pub fn tailInvoke(ptr: *anyopaque, point: *const Point, spills: [*]const V) call
     return execution.finishFastCall(root, root.code.insts[point.root_pc].a, result);
 }
 
-fn operand(root: *rt.Frame, point: *const Point, spills: [*]const V, reg: bc.Index) V {
-    const id = point.leaf.value(reg);
-    return if (id == 0) V.undef else point.sources[id].read(root, spills);
+/// An unsuccessful allocation at the end of a pure call chain never
+/// publishes a result. Resume before the first call with its original inputs.
+pub fn restart(ptr: *anyopaque, pc: bc.Index) callconv(.c) bc.Status {
+    const root: *rt.Frame = @ptrCast(@alignCast(ptr));
+    root.pc = pc;
+    root.needs_poll = true;
+    if (root.failure != null) return .failed;
+    root.vm.stats.inline_bailouts += 1;
+    return .deopt;
 }
 
 /// A value return completes the outer call. A throw instead belongs to the
@@ -634,9 +674,9 @@ test "nested reconstruction resumes once with linked frames through collection a
     const root = try vm.get(vm.globalObject(), "root");
     const outer = try vm.get(holder, "outer");
     const leaf = try vm.get(holder, "leaf");
-    const caller_code = Object.from(root).function_code.?;
-    const outer_code = Object.from(outer).function_code.?;
-    const leaf_code = Object.from(leaf).function_code.?;
+    const caller_code = Object.from(root).functionCode().?;
+    const outer_code = Object.from(outer).functionCode().?;
+    const leaf_code = Object.from(leaf).functionCode().?;
     for ([_]*bc.Code{ caller_code, outer_code, leaf_code }) |code| try code.activate(&vm);
     const pc = findPC(caller_code, .call);
     const call = caller_code.insts[pc];

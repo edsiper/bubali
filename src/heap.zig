@@ -163,6 +163,9 @@ pub const Iterator = struct {
     target: V,
     kind: enum { enumerate, values, keys, entries, string, map_keys, map_values, map_entries, set_values, set_entries, regexp, custom },
     index: usize = 0,
+    // Custom iterators capture next. A private for-in record can use
+    // this traced slot for its receiver when the other holder is the
+    // realm's intrinsic Object.prototype.
     next_method: V = V.undef,
     extra: V = V.undef,
     global: bool = false,
@@ -352,48 +355,116 @@ pub const Data = union(enum) {
 pub const DataKind = std.meta.Tag(Data);
 fn extended(kind: DataKind) bool {
     return switch (kind) {
-        .buffer, .view, .async_array, .function, .native, .iterator, .helper, .generator, .regexp, .intl, .wasm_global, .wasm_table, .wasm_memory, .wasm_tag, .wasm_exception, .wasm_aggregate => true,
+        .buffer, .view, .async_array, .native, .iterator, .helper, .generator, .regexp, .intl, .wasm_global, .wasm_table, .wasm_memory, .wasm_tag, .wasm_exception, .wasm_aggregate, .map, .set, .weak_map, .weak_set, .promise, .capability => true,
         else => false,
     };
 }
-const ArrayStorage = extern union {
-    local: [shapes.inline_count]V,
-    owner: *bc.Program,
+// All objects share the header through the two-word payload.
+// Two-field record literals fit entirely in that prefix. The common
+// seven-field representation adds five adjacent values. Ordinary objects
+// with private state also carry an indexed list after those fields.
+const Pair = struct { object: Object };
+const Wide = struct { object: Object, rest: [shapes.record_capacity - shapes.pair_count]V };
+const Internal = struct { base: Wide, vector: List = .empty };
+
+// Arrays and internal builtins share the list offset. An array keeps
+// its logical length even when a sparse tail has no dense slots.
+const List = std.ArrayList(V);
+const ArrayStorage = struct {
+    owner: *bc.Program = undefined,
+    length: u32 = 0,
+    elements: Object.Elements = .dynamic,
 };
+const Indexed = struct { object: Object, vector: List = .empty };
+const ShortArray = struct { base: Indexed, local: [shapes.inline_count]V };
 const Storage = storage: {
     const info = @typeInfo(Data).@"union";
     var fields: [info.field_names.len]type = undefined;
     for (info.field_names, info.field_types, &fields) |name, T, *field| {
         const kind = @field(DataKind, name);
-        field.* = if (kind == .ordinary) [shapes.inline_count]V else if (kind == .array) ArrayStorage else if (extended(kind)) *T else T;
+        field.* = switch (kind) {
+            .ordinary => [shapes.pair_count]V,
+            .array => ArrayStorage,
+            .arguments => u32,
+            .function => FunctionData,
+            else => if (extended(kind)) *T else T,
+        };
     }
+    // The last byte before an aligned payload holds the discriminant.
+    // Giving the union natural alignment would leave seven unused bytes
+    // beside that tag on 64-bit hosts. Object provides the alignment.
+    if (@sizeOf(usize) == 8)
+        break :storage @Union(.auto, DataKind, info.field_names, &fields, &@splat(.{ .@"align" = 1 }));
     break :storage @Union(.auto, DataKind, info.field_names, &fields, &@splat(.{}));
 };
-const Extended = struct { object: Object, extra: Data };
+const Extended = struct { base: Indexed, extra: Data };
+// Collections and promise records are larger than the payload but
+// much smaller than the largest native state in Extended.
+const Extra = union {
+    map: Collection,
+    set: Collection,
+    weak_map: Collection,
+    weak_set: Collection,
+    promise: @FieldType(Data, "promise"),
+    capability: @FieldType(Data, "capability"),
+};
+const Auxiliary = struct { base: Indexed, extra: Extra };
+
+fn auxiliary(kind: DataKind) bool {
+    return switch (kind) {
+        .map, .set, .weak_map, .weak_set, .promise, .capability => true,
+        else => false,
+    };
+}
+const IteratorRecord = struct { base: Indexed, iterator: Iterator };
+
+test "object storage preserves natural payload alignment" {
+    const info = @typeInfo(Storage).@"union";
+    inline for (info.field_names, info.field_types) |name, T| {
+        if (@sizeOf(T) > 0) {
+            const offset = Object.payloadOffset(@field(DataKind, name));
+            try std.testing.expect(@alignOf(Object) >= @alignOf(T));
+            try std.testing.expectEqual(0, offset % @alignOf(T));
+        }
+    }
+}
+
+/// Bound functions keep their target and receiver in the normal payload.
+/// The argument vector stays at the same offset used by both JIT backends.
+const BoundRecord = struct {
+    base: Indexed,
+    initial: Properties.Store,
+    fields: [2]V,
+};
 
 /// Native callbacks have no lexical environment. Keep their two default
 /// properties with the callback, including on short-lived promise handlers.
 const NativeRecord = struct {
-    object: Object,
+    base: Indexed,
     native: Native,
     initial: Properties.Store,
     fields: [2]V,
 };
+
+// Put the code and capture slice directly in the object. The remaining
+// fields live in the same non-moving allocation as the closure.
+pub const ClosureContext = struct { captures: []V = undefined, lexical_this: V, lexical_target: V, super_owner: V, home: V };
+const FunctionData = struct { code: *bc.Code, context: *ClosureContext };
 
 /// A closure and its initial properties live for the same lifetime. Most
 /// closures never change them, so keep one word for the length, name and
 /// prototype, and attribute bytes in the store. The names are constants.
 /// A later structural edit migrates to a normal dictionary of descriptors.
 const FunctionRecord = struct {
-    object: Object,
-    closure: Closure,
+    base: Indexed,
+    context: ClosureContext,
     initial: Properties.Store,
     fields: [3]V,
     local: [4]V,
 
     fn from(obj: *Object) *FunctionRecord {
         std.debug.assert(obj.data == .function);
-        return @fieldParentPtr("object", obj);
+        return @fieldParentPtr("base", obj.indexed());
     }
 };
 
@@ -423,12 +494,15 @@ pub const Properties = struct {
         }
     };
 
-    /// The initial data properties of a closure or native function.
+    /// Every compact callable starts with two data properties in order,
+    /// length and name. An accessor or key change ends this representation.
     pub const Callable = struct {
         names: [*]const Name,
         fields: [*]V,
         attributes: [5]Descriptor.Attributes,
         count: u8,
+        // Only the name slot can have a pending prefix.
+        bound_prefixes: u31 = 0,
 
         // Sloppy functions also own two null constants. Nothing can change
         // a non-configurable, read-only property, so all of them share one.
@@ -447,7 +521,7 @@ pub const Properties = struct {
                 .writable = bits.writable,
                 .enumerable = bits.enumerable,
                 .configurable = bits.configurable,
-                .metadata = .{ .changed = bits.changed },
+                .metadata = .{ .changed = bits.changed, .bound_prefixes = if (i == 1) record.bound_prefixes else 0 },
             };
         }
 
@@ -457,6 +531,7 @@ pub const Properties = struct {
             if (place == &restricted) {
                 if (!desc.value.is(V.nil) or desc.writable or desc.configurable) return false;
             } else place.* = desc.value;
+            if (i == 1) record.bound_prefixes = 0;
             record.attributes[i] = bits;
             return true;
         }
@@ -466,9 +541,21 @@ pub const Properties = struct {
         }
     };
 
-    const Store = union(enum) {
+    /// Shared by the two literal instructions and every unread record
+    /// they produce. Once a record needs the array, create subsequent
+    /// arrays eagerly. Earlier records still have independent identities.
+    pub const ArrayField = struct {
+        pc: bc.Index,
+        index: u8,
+        code: ?*bc.Code = null,
+        layout: *shapes.Layout = undefined,
+        accessed: bool = false,
+    };
+
+    pub const Store = union(enum) {
         single: struct { record: *Single, owned: bool },
         function: Callable,
+        array_field: ArrayField,
         described: struct { keys: *shapes.Layout, fields: []Descriptor },
         /// Fixed descriptors whose names outlive the object. The fields
         /// follow this store in the same allocation.
@@ -480,17 +567,19 @@ pub const Properties = struct {
             return switch (s.*) {
                 .single => |one| one.record.names,
                 .function => |record| record.names[0..record.count],
+                .array_field => |field| field.layout.names,
                 .described => |record| record.keys.names,
                 .record => |record| record.names,
                 .compact => |record| record.items(.key),
                 .map => |*map| map.keys(),
             };
         }
-        /// Callables have no descriptors in memory. Use Properties.at.
+        /// Callables and deferred literals keep their values in the
+        /// object. Use Properties.at to inspect their descriptors.
         pub fn values(s: *Store) []Descriptor {
             return switch (s.*) {
                 .single => |one| @as(*[1]Descriptor, @ptrCast(&one.record.desc)),
-                .function => unreachable,
+                .function, .array_field => unreachable,
                 .described => |record| record.fields,
                 .record => |record| record.fields[0..record.names.len],
                 .compact => |record| record.items(.descriptor),
@@ -505,13 +594,14 @@ pub const Properties = struct {
                     break :blk null;
                 },
                 .described => |record| record.keys.find(name),
+                .array_field => |field| field.layout.find(name),
                 .map => |*map| map.getIndex(name),
             };
         }
         fn getPtr(s: *Store, name: Name) ?*Descriptor {
             return switch (s.*) {
                 .single => |one| if (std.mem.eql(u8, one.record.names[0], name)) &one.record.desc else null,
-                .function => null,
+                .function, .array_field => null,
                 .described => |record| &record.fields[record.keys.find(name) orelse return null],
                 .record => |record| &record.fields[s.getIndex(name) orelse return null],
                 .compact => |record| &record.items(.descriptor)[s.getIndex(name) orelse return null],
@@ -585,9 +675,11 @@ pub const Properties = struct {
             const i = layout.find(name) orelse return null;
             return .{ .value = p.storage.slots[i] };
         }
-        if (p.callable()) |record| return record.at(p.getIndex(name) orelse return null);
-        const d = p.descriptorPtr(name) orelse return null;
-        return d.*;
+        const store = p.storage.dict orelse return null;
+        return switch (store.*) {
+            .function, .array_field => p.at(store.getIndex(name) orelse return null),
+            else => (store.getPtr(name) orelse return null).*,
+        };
     }
     pub fn callable(p: *const Properties) ?*Callable {
         if (p.layout != null) return null;
@@ -604,8 +696,17 @@ pub const Properties = struct {
     }
     pub fn at(p: *const Properties, i: usize) Descriptor {
         if (p.layout != null) return .{ .value = p.storage.slots[i] };
-        if (p.callable()) |record| return record.at(i);
-        return p.storage.dict.?.values()[i];
+        const store = p.storage.dict.?;
+        return switch (store.*) {
+            .function => |*record| record.at(i),
+            .array_field => blk: {
+                // Only an embedded property store can have this tag.
+                // objects.own resolves V.empty before exposing a value.
+                const obj: *Object = @fieldParentPtr("props", @constCast(p));
+                break :blk .{ .value = obj.inlineSlots()[i] };
+            },
+            else => store.values()[i],
+        };
     }
     /// Compact slots, including a callable's, have no mutable descriptor.
     pub fn descriptorPtr(p: *const Properties, name: Name) ?*Descriptor {
@@ -616,20 +717,25 @@ pub const Properties = struct {
         if (p.layout) |layout| return &p.storage.slots[layout.find(name) orelse return null];
         if (p.callable()) |record| {
             const i = p.getIndex(name) orelse return null;
-            return if (write and !record.attributes[i].writable) null else record.slot(i);
+            if (i == 1 and record.bound_prefixes != 0) return null;
+            const slot = record.slot(i);
+            // The constructor fast paths only accept initialized fields.
+            return if ((write and !record.attributes[i].writable) or slot.is(V.empty)) null else slot;
         }
         const d = p.descriptorPtr(name) orelse return null;
-        return if (d.accessor or (write and !d.writable)) null else &d.value;
+        return if (d.accessor or (write and !d.writable) or d.value.is(V.empty)) null else &d.value;
     }
 
     fn addSlot(p: *Properties, a: Allocator, next: *shapes.Layout, value: V) !void {
         const layout = p.layout.?;
         const i = layout.names.len;
+        // In-object additions always have space until the inline slots
+        // fill up. External layouts can start at zero capacity.
         if (i == layout.capacity()) {
             const expanded = try a.alloc(V, next.capacity());
             if (i != 0) {
                 @memcpy(expanded[0..i], p.storage.slots[0..i]);
-                if (layout.external or i > shapes.inline_count) a.free(p.storage.slots[0..i]);
+                if (!shapes.inlineSlots(layout.id)) a.free(p.storage.slots[0..i]);
             }
             p.storage.slots = expanded.ptr;
         }
@@ -642,17 +748,26 @@ pub const Properties = struct {
         return record_fields + n * @sizeOf(Descriptor);
     }
 
+    // Both a fixed-name record and a described layout know their exact
+    // width. Keep the descriptors adjacent to their owner until an edit
+    // moves them to a dictionary.
+    fn allocateFields(a: Allocator, n: usize) !struct { *Store, []Descriptor } {
+        const bytes = try a.alignedAlloc(u8, .of(Store), recordBytes(n));
+        const fields: [*]Descriptor = @ptrCast(@alignCast(bytes.ptr + record_fields));
+        return .{ @ptrCast(bytes.ptr), fields[0..n] };
+    }
+
     fn freeDict(store: *Store, a: Allocator) void {
         switch (store.*) {
             .single => |one| {
                 if (one.owned) a.destroy(one.record);
                 return;
             },
-            .function => return,
-            .described => |record| a.free(record.fields),
-            .record => |record| {
+            .function, .array_field => return,
+            .described, .record => {
+                const n = store.keys().len;
                 const start: [*]align(@alignOf(Store)) u8 = @ptrCast(store);
-                a.free(start[0..recordBytes(record.names.len)]);
+                a.free(start[0..recordBytes(n)]);
                 return;
             },
             .compact => |*record| {
@@ -668,7 +783,7 @@ pub const Properties = struct {
     }
     fn deinit(p: *Properties, a: Allocator) void {
         if (p.layout) |layout| {
-            if (layout.names.len > shapes.inline_count or (layout.external and layout.names.len != 0))
+            if (!shapes.inlineSlots(layout.id) and layout.names.len != 0)
                 a.free(p.storage.slots[0..layout.capacity()]);
         } else if (p.storage.dict) |dict| freeDict(dict, a);
     }
@@ -710,6 +825,50 @@ pub const Remembered = struct {
     owners: std.ArrayList(*Object) = .empty,
     overflow: bool = false,
 
+    // A few writes to a very large vector should not require a scan
+    // of its entire initialized prefix. Keep half-open ranges of indices
+    // so growth can move the vector and sequential writes share an entry.
+    // No entry keeps an array alive across a major collection.
+    indices: std.ArrayList(IndexWrite) = .empty,
+
+    const IndexWrite = struct { array: *Object, first: u32, end: u32 };
+    const max_indices = 512;
+
+    fn recordIndex(set: *Remembered, array: *Object, index: u32) bool {
+        std.debug.assert(index < std.math.maxInt(u32));
+        if (set.indices.items.len != 0) {
+            const last = &set.indices.items[set.indices.items.len - 1];
+            if (last.array == array and index <= last.end and index + 1 >= last.first) {
+                last.first = @min(last.first, index);
+                last.end = @max(last.end, index + 1);
+                return true;
+            }
+        }
+        if (set.overflow or set.indices.items.len >= max_indices) return false;
+        set.indices.append(set.allocator, .{ .array = array, .first = index, .end = index + 1 }) catch return false;
+        return true;
+    }
+
+    fn traceIndices(set: *Remembered, heap: *Heap) !void {
+        var keep: usize = 0;
+        for (set.indices.items) |entry| {
+            const array = entry.array;
+            // A structural change or a full list upgrades the owner to
+            // a regular scan. Do this before rescanOwner resets clean.
+            if (!array.flags.clean) continue;
+            std.debug.assert(array.header.old and array.data == .array);
+            const items = array.itemSlice();
+            if (entry.first >= items.len) continue;
+            try heap.markAll(items[entry.first..@min(entry.end, items.len)]);
+            // An aging collection may leave a child in the nursery.
+            if (heap.age_survivors) {
+                set.indices.items[keep] = entry;
+                keep += 1;
+            }
+        }
+        set.indices.items.len = keep;
+    }
+
     fn record(set: *Remembered, obj: *Object) void {
         if (set.overflow) return;
         set.owners.append(set.allocator, obj) catch {
@@ -719,6 +878,7 @@ pub const Remembered = struct {
 
     pub fn deinit(set: *Remembered) void {
         set.owners.deinit(set.allocator);
+        set.indices.deinit(set.allocator);
     }
 };
 
@@ -728,20 +888,9 @@ pub const Object = struct {
     proto: V,
     // Old objects with untracked internal state stay in the scan list.
     // Old plain records and arrays join on the first write.
-    clean: bool = false,
-    html_dda: bool = false,
-    /// Loadable by native call guards without inspecting the tagged union.
-    function_code: ?*bc.Code = null,
-    direct_kind: bc.Indexed = .dense,
+    flags: Flags = .{},
     shape: u32 = shapes.dictionary,
-    /// Dense array storage, bound arguments, class field definitions, or
-    /// collection entries. A missing array element is V.empty, never undefined.
-    items: std.ArrayList(V) = .empty,
     props: Properties = .{},
-    // Keep the shape guard and the in-object values it protects together.
-    data: Storage,
-    extensible: bool = true,
-    // Keep flags read directly by generated code in separate bytes.
     // Native property guards read the watched bit from the first byte.
     array_flags: packed struct(u16) {
         length_writable: bool = true,
@@ -757,13 +906,53 @@ pub const Object = struct {
         had_holes: bool = false,
         console: enum(u2) { none, root, context } = .none,
         initial_dense: bool = false,
-        reserved: u3 = 0,
+        fresh_batch: bool = false,
+        // Frozen, shared and guarded numeric arrays require a runtime write.
+        store_barrier: bool = false,
+        reserved: u1 = 0,
     } = .{},
-    /// Native element stores must enter the runtime for frozen or shared arrays.
-    store_barrier: bool = false,
-    elements: Elements = .dynamic,
-    /// Logical array length, or the initial indexed range of an arguments object.
-    length: u32 = 0,
+    // Keep the tag at the end of the byte fields and the payload aligned.
+    data: Storage,
+
+    pub const Flags = packed struct(u8) {
+        html_dda: bool = false,
+        clean: bool = false,
+        extensible: bool = true,
+        reserved: u1 = 0,
+        direct_kind: u4 = @backingInt(bc.Indexed.dense),
+    };
+    pub const kind_shift = @bitOffsetOf(Flags, "direct_kind");
+    pub fn flagMask(comptime field: []const u8) u8 {
+        comptime std.debug.assert(@FieldType(Flags, field) == bool);
+        return 1 << @bitOffsetOf(Flags, field);
+    }
+
+    pub inline fn lengthOffset() u32 {
+        return payloadOffset(.array) + @offsetOf(ArrayStorage, "length");
+    }
+
+    pub inline fn elementsOffset() u32 {
+        return payloadOffset(.array) + @offsetOf(ArrayStorage, "elements");
+    }
+
+    pub inline fn directKind(self: *const Object) bc.Indexed {
+        return @fromBackingInt(@intCast(self.flags.direct_kind));
+    }
+
+    pub inline fn elementStorage(self: *const Object) Elements {
+        return if (self.data == .array) self.data.array.elements else .dynamic;
+    }
+
+    /// Only array and arguments objects have an indexed range. For
+    /// arguments this is the initial range, independent of later writes
+    /// to the ordinary length property.
+    pub inline fn indexedLength(self: *const Object) u32 {
+        return switch (self.data) {
+            .array => |array| array.length,
+            .arguments => |n| n,
+            else => 0,
+        };
+    }
 
     pub const Elements = enum(u8) { dynamic, embedded, constants, numeric_constants, numeric_inline };
 
@@ -813,18 +1002,18 @@ pub const Object = struct {
     }
 
     pub fn observeCapacity(self: *Object) void {
-        self.array_flags.initial_dense = self.length <= (1 << 25);
+        self.array_flags.initial_dense = self.indexedLength() <= (1 << 25);
     }
 
     pub fn inheritElements(self: *Object, source: *const Object) void {
         const kind = source.elementProfile();
         if (kind != .dictionary and @backingInt(kind) > @backingInt(self.array_flags.profile)) self.array_flags.profile = kind;
-        if (source.array_flags.had_holes or source.items.items.len < source.length) self.array_flags.had_holes = true;
+        if (source.array_flags.had_holes or source.itemSlice().len < source.indexedLength()) self.array_flags.had_holes = true;
     }
 
     pub fn elementProfile(self: *const Object) ElementProfile {
         std.debug.assert(self.data == .array);
-        return self.array_flags.profile.observe(self.items.items);
+        return self.array_flags.profile.observe(self.itemSlice());
     }
 
     /// Zig does not expose tagged union payload offsets via @offsetOf.
@@ -834,6 +1023,104 @@ pub const Object = struct {
         return @intCast(@intFromPtr(&@field(o.data, @tagName(kind))) - @intFromPtr(&o));
     }
 
+    // Native code must establish the storage kind before using these
+    // offsets. Private state follows all the inline fields.
+    pub const internal_items_offset = @offsetOf(Internal, "vector") - @offsetOf(Internal, "base") - @offsetOf(Wide, "object");
+    pub const items_offset = @offsetOf(Indexed, "vector") - @offsetOf(Indexed, "object");
+
+    // Use the enclosing allocation to span the payload and the
+    // adjacent tail. Never index a two-element array beyond its bound.
+    pub inline fn inlineSlots(self: *Object) []V {
+        std.debug.assert(self.data == .ordinary);
+        if (self.header.storage == .pair) return @alignCast(&self.data.ordinary);
+        std.debug.assert(self.header.storage == .record or self.header.storage == .normal);
+        const wide: *Wide = @fieldParentPtr("object", self);
+        const off = @offsetOf(Wide, "rest") - shapes.pair_count * @sizeOf(V);
+        comptime {
+            std.debug.assert(@offsetOf(Wide, "object") == 0);
+            std.debug.assert(@offsetOf(Wide, "rest") == @sizeOf(Object));
+            std.debug.assert(off + shapes.record_capacity * @sizeOf(V) == @sizeOf(Wide));
+        }
+        const bytes = std.mem.asBytes(wide);
+        const slots: *[shapes.record_capacity]V = @ptrCast(@alignCast(bytes[off..][0 .. shapes.record_capacity * @sizeOf(V)]));
+        std.debug.assert(@intFromPtr(slots) == @intFromPtr(&self.data.ordinary));
+        return slots;
+    }
+
+    pub inline fn isRecord(self: *const Object) bool {
+        return self.header.storage == .record or self.header.storage == .pair;
+    }
+
+    fn internal(self: *Object) *Internal {
+        std.debug.assert(self.data == .ordinary and self.header.storage == .normal);
+        const wide: *Wide = @fieldParentPtr("object", self);
+        return @fieldParentPtr("base", wide);
+    }
+
+    pub fn localSlots(self: *Object) *[shapes.inline_count]V {
+        std.debug.assert(self.header.storage == .small_array);
+        const array: *ShortArray = @fieldParentPtr("base", self.indexed());
+        return &array.local;
+    }
+    fn indexed(self: *Object) *Indexed {
+        std.debug.assert(!self.isRecord() and self.data != .ordinary);
+        return @fieldParentPtr("object", self);
+    }
+
+    pub fn allocationSize(self: *const Object) usize {
+        return switch (self.header.storage) {
+            .record => @sizeOf(Wide),
+            .pair => @sizeOf(Pair),
+            .large_array => @sizeOf(Indexed),
+            .small_array => @sizeOf(ShortArray),
+            .function => @sizeOf(FunctionRecord),
+            .normal => switch (self.data) {
+                .bound => @sizeOf(BoundRecord),
+                .iterator => @sizeOf(IteratorRecord),
+                .ordinary => @sizeOf(Internal),
+                .native => @sizeOf(NativeRecord),
+                .function => unreachable,
+                else => if (auxiliary(self.data)) @sizeOf(Auxiliary) else if (extended(self.data)) @sizeOf(Extended) else @sizeOf(Indexed),
+            },
+            .interned => unreachable,
+        };
+    }
+
+    /// Dense array elements or private state such as bound arguments, class
+    /// fields and collection entries. A missing element is V.empty.
+    /// Ordinary record literals store even numeric keys in named properties.
+    pub inline fn itemSlice(self: *const Object) []V {
+        if (self.data == .ordinary) {
+            if (self.header.storage != .normal) return &.{};
+            return @constCast(self).internal().vector.items;
+        }
+        const record: *const Indexed = @fieldParentPtr("object", self);
+        return record.vector.items;
+    }
+    /// Only arrays and objects allocated with private slots can resize this list.
+    pub inline fn itemList(self: *Object) *List {
+        if (self.data == .ordinary) return &self.internal().vector;
+        return &self.indexed().vector;
+    }
+
+    // Native code must test the immutable storage byte before reading
+    // any of these offsets. Other objects use the same bytes for JS data.
+    pub const storage_offset = @offsetOf(Object, "header") + @offsetOf(Header, "storage");
+    pub const function_tag = @backingInt(Header.Storage.function);
+
+    pub fn codeOffset() u32 {
+        return payloadOffset(.function) + @offsetOf(FunctionData, "code");
+    }
+    pub fn capturesOffset() u32 {
+        return @offsetOf(FunctionRecord, "context") + @offsetOf(ClosureContext, "captures") - @offsetOf(FunctionRecord, "base") - @offsetOf(Indexed, "object");
+    }
+    pub fn contextOffset() u32 {
+        return payloadOffset(.function) + @offsetOf(FunctionData, "context");
+    }
+    pub inline fn functionCode(self: *const Object) ?*bc.Code {
+        if (self.header.storage != .function) return null;
+        return self.data.function.code;
+    }
     pub const values_offset = @offsetOf(Object, "props") + @offsetOf(Properties, "storage");
     pub fn from(v: V) *Object {
         std.debug.assert(v.isObject());
@@ -856,16 +1143,33 @@ pub const Object = struct {
         if (view.fixed != null and !buf.shared and !buf.resizable and !buf.detached) {
             view.direct_buffer = buf;
             view.direct_len = @min(view.length(), std.math.maxInt(u32));
-            self.direct_kind = kind;
+            self.flags.direct_kind = @intCast(@backingInt(kind));
         }
     }
 
     // Some stores (including native helpers) have the receiver and the
     // embedding allocator, without a VM. Always use its owning heap for
     // property and element storage, including after a realm change.
-    fn storageAllocator(self: *const Object, fallback: Allocator) Allocator {
+    fn storageAllocator(self: *Object, fallback: Allocator) Allocator {
+        // An inline record can acquire backing storage or descriptors.
+        // Withdraw its page's bulk release before either can be installed.
+        self.leaveBatch();
         if (self.realm) |r| if (r.budget) |b| return b.allocator();
         return fallback;
+    }
+
+    inline fn batchPage(self: *Object) *Heap.FreshRecords {
+        std.debug.assert(self.isRecord() and self.array_flags.fresh_batch);
+        return if (self.header.storage == .pair)
+            Heap.Pairs.metadata(@fieldParentPtr("object", self))
+        else
+            Heap.Records.metadata(@fieldParentPtr("object", self));
+    }
+
+    inline fn leaveBatch(self: *Object) void {
+        if (!self.array_flags.fresh_batch) return;
+        self.batchPage().count = 0;
+        self.array_flags.fresh_batch = false;
     }
 
     fn trackable(self: *Object) bool {
@@ -874,21 +1178,23 @@ pub const Object = struct {
         // dictionary objects. A function's captures are immutable cell
         // references. Home objects and class fields have their own barriers.
         return switch (self.data) {
-            .array, .boxed, .view, .date, .bound, .function => true,
-            .native, .ordinary => self.items.items.len == 0,
+            // Strong collections have barriers in ordered_table and
+            // jit_output. Weak entries still need the ephemeron pass.
+            .array, .boxed, .view, .date, .bound, .function, .map, .set => true,
+            .native, .ordinary => self.itemSlice().len == 0,
             else => false,
         };
     }
 
     pub fn setHome(self: *Object, home: V) void {
         self.remember();
-        self.data.function.home = home;
+        self.data.function.context.home = home;
     }
 
     pub fn addField(self: *Object, parent: Allocator, key: V, value: V, flags: bc.Index) !void {
         const a = self.storageAllocator(parent);
         self.remember();
-        try self.items.appendSlice(a, &.{ key, value, V.int(flags) });
+        try self.itemList().appendSlice(a, &.{ key, value, V.int(flags) });
     }
 
     inline fn resetRevision(self: *Object) void {
@@ -899,10 +1205,10 @@ pub const Object = struct {
         self.header.revision = 0;
     }
 
-    fn installCallable(self: *Object, record: anytype, length: u32, name: V, names: []const Name, writable: bool) void {
+    fn installCallable(self: *Object, record: anytype, length: V, name: V, names: []const Name, writable: bool) void {
         std.debug.assert(self.props.layout == null and self.props.storage.dict == null);
         std.debug.assert(names.len >= 2 and names.len <= 5);
-        record.fields[0] = V.int(length);
+        record.fields[0] = length;
         record.fields[1] = name;
         var attributes: [5]Descriptor.Attributes = @splat(.{});
         attributes[0].configurable = true;
@@ -918,20 +1224,18 @@ pub const Object = struct {
     pub fn initRecord(self: *Object, parent: Allocator, names: []const Name) ![]Descriptor {
         std.debug.assert(self.props.count() == 0 and self.data != .array);
         const a = self.storageAllocator(parent);
-        const bytes = try a.alignedAlloc(u8, .of(Properties.Store), Properties.recordBytes(names.len));
-        const store: *Properties.Store = @ptrCast(bytes.ptr);
-        const fields: [*]Descriptor = @ptrCast(@alignCast(bytes.ptr + Properties.record_fields));
-        store.* = .{ .record = .{ .names = names, .fields = fields } };
+        const store, const fields = try Properties.allocateFields(a, names.len);
+        store.* = .{ .record = .{ .names = names, .fields = fields.ptr } };
         self.props.deinit(a);
         self.props = .{ .storage = .{ .dict = store } };
         self.shape = shapes.dictionary;
-        return fields[0..names.len];
+        return fields;
     }
 
     /// The unmapped element of an arguments object that still has its
     /// original properties. Element i has the i-th name.
     pub fn argument(self: *const Object, i: usize) ?V {
-        if (self.data != .arguments or self.items.items.len != 0 or self.props.layout != null) return null;
+        if (self.data != .arguments or self.itemSlice().len != 0 or self.props.layout != null) return null;
         const store = self.props.storage.dict orelse return null;
         if (store.* != .record or i + 3 >= store.record.names.len) return null;
         const d = &store.record.fields[i];
@@ -950,10 +1254,17 @@ pub const Object = struct {
         self.shape = shapes.dictionary;
     }
 
+    pub fn initBoundProperties(self: *Object, label: Descriptor, length: f64) void {
+        std.debug.assert(self.data == .bound);
+        const record: *BoundRecord = @fieldParentPtr("base", self.indexed());
+        self.installCallable(record, V.num(length), label.value, &.{ "length", "name" }, false);
+        record.initial.function.bound_prefixes = label.metadata.bound_prefixes;
+    }
+
     pub fn initNativeProperties(self: *Object, name: V, length: u32) void {
         std.debug.assert(self.data == .native);
-        const record: *NativeRecord = @fieldParentPtr("object", self);
-        self.installCallable(record, length, name, &.{ "length", "name" }, false);
+        const record: *NativeRecord = @fieldParentPtr("base", self.indexed());
+        self.installCallable(record, V.int(length), name, &.{ "length", "name" }, false);
     }
 
     /// Install the ECMAScript function keys in observable insertion order.
@@ -966,7 +1277,38 @@ pub const Object = struct {
         std.debug.assert(!legacy or !proto.is(V.undef));
         const constructor = !proto.is(V.undef);
         record.fields[2] = proto;
-        self.installCallable(record, code.length, name, names, constructor and (code.kind == .function or code.generator));
+        self.installCallable(record, V.int(code.length), name, names, constructor and (code.kind == .function or code.generator));
+    }
+
+    pub inline fn deferredArray(self: *const Object) bool {
+        if (self.props.layout != null) return false;
+        const store = self.props.storage.dict orelse return false;
+        return store.* == .array_field;
+    }
+
+    /// Acquire an ordinary layout before reading a field or changing the
+    /// property store. An allocation failure leaves the shared description
+    /// and every live field intact for a retry.
+    pub inline fn materializeFields(self: *Object, vm: *@import("vm.zig").Engine) error{OutOfMemory}!void {
+        if (self.deferredArray()) try self.finishArray(vm);
+    }
+
+    noinline fn finishArray(self: *Object, vm: *@import("vm.zig").Engine) error{OutOfMemory}!void {
+        const field = &self.props.storage.dict.?.array_field;
+        const code = field.code.?;
+        const ins = code.insts[field.pc];
+        std.debug.assert(self.isRecord() and self.inlineSlots()[field.index].is(V.empty));
+        const previous = vm.enterRealm(self.realm.?);
+        defer _ = vm.enterRealm(previous);
+        const values = code.constants[ins.b..][0..ins.c];
+        const array = try vm.heap.literalArray(vm.proto(.array), values, 0, code.owner, ins.feedback == .number);
+        self.remember();
+        self.resetRevision();
+        self.inlineSlots()[field.index] = array;
+        const layout = field.layout.observeInline(self.inlineSlots()[0..field.layout.names.len], 0);
+        self.props = .{ .layout = layout, .storage = .{ .slots = self.inlineSlots().ptr } };
+        self.shape = layout.id;
+        field.accessed = true;
     }
 
     pub fn replacePrototype(self: *Object, proto: V) void {
@@ -985,8 +1327,8 @@ pub const Object = struct {
     /// Infallible barrier. After the first write, both interpreter
     /// and generated stores can update this object until the next GC.
     pub inline fn remember(self: *Object) void {
-        if (!self.clean) return;
-        self.clean = false;
+        if (!self.flags.clean) return;
+        self.flags.clean = false;
         self.enqueue();
     }
 
@@ -1004,9 +1346,7 @@ pub const Object = struct {
         }
         const layout = self.props.layout orelse return null;
         if (layout.names.len == 0 or layout.external) return null;
-        const store = try a.create(Properties.Store);
-        errdefer a.destroy(store);
-        const fields = try a.alloc(Descriptor, layout.names.len);
+        const store, const fields = try Properties.allocateFields(a, layout.names.len);
         for (fields, 0..) |*desc, i| desc.* = .{ .value = self.props.storage.slots[i] };
         store.* = .{ .described = .{ .keys = layout, .fields = fields } };
         self.remember();
@@ -1029,6 +1369,7 @@ pub const Object = struct {
     }
 
     pub fn dictionaryStorage(self: *Object, parent: Allocator) !*Properties.Dictionary {
+        std.debug.assert(!self.deferredArray());
         const a = self.storageAllocator(parent);
         self.remember();
         self.resetRevision();
@@ -1073,6 +1414,7 @@ pub const Object = struct {
     }
 
     pub fn put(self: *Object, parent: Allocator, name: Name, desc: Descriptor) !void {
+        std.debug.assert(!self.deferredArray());
         const a = self.storageAllocator(parent);
         @import("protectors.zig").property(self, name);
         self.remember();
@@ -1101,7 +1443,7 @@ pub const Object = struct {
                     return;
                 }
             };
-            if (store.* == .compact) if (store.getPtr(name)) |slot| {
+            if (store.* == .compact or store.* == .single) if (store.getPtr(name)) |slot| {
                 self.resetRevision();
                 slot.* = desc;
                 slot.metadata.changed = true;
@@ -1161,7 +1503,7 @@ pub const Object = struct {
         const a = self.storageAllocator(parent);
         std.debug.assert(self.shape == shapes.initial and !layout.external);
         const n = layout.names.len;
-        const slots = if (n <= shapes.inline_count) self.props.storage.slots else (try a.alloc(V, layout.capacity())).ptr;
+        const slots = if (shapes.inlineSlots(layout.id)) self.props.storage.slots else (try a.alloc(V, layout.capacity())).ptr;
         self.props.storage.slots = slots;
         self.props.layout = layout;
         self.shape = layout.id;
@@ -1174,7 +1516,7 @@ pub const Object = struct {
     /// lay out their values in a table independent of the keys it contains.
     pub fn sameLayout(self: *const Object, other: *const Object) bool {
         if (self == other) return true;
-        if (!self.proto.is(other.proto) or self.realm != other.realm or self.extensible != other.extensible or
+        if (!self.proto.is(other.proto) or self.realm != other.realm or self.flags.extensible != other.flags.extensible or
             std.meta.activeTag(self.data) != std.meta.activeTag(other.data)) return false;
         const layout = self.props.sharedKeys();
         const rhs = other.props.sharedKeys();
@@ -1189,7 +1531,7 @@ pub const Object = struct {
                 if (self.array_flags.sealed != other.array_flags.sealed or self.array_flags.frozen != other.array_flags.frozen or
                     self.array_flags.length_writable != other.array_flags.length_writable) return false;
             },
-            .arguments => if ((self.items.items.len == 0) != (other.items.items.len == 0)) return false,
+            .arguments => if ((self.itemSlice().len == 0) != (other.itemSlice().len == 0)) return false,
             .view => if (self.data.view.kind != other.data.view.kind or
                 self.data.view.backing().resizable != other.data.view.backing().resizable) return false,
             .boxed => if (self.data.boxed.tag() != other.data.boxed.tag()) return false,
@@ -1210,14 +1552,14 @@ pub const Object = struct {
         }
         if (right.next() != null) return false;
         // The internal count is independent of the mutable "length" property.
-        if (self.data == .arguments) return (left.present < self.length) == (right.present < other.length);
+        if (self.data == .arguments) return (left.present < self.data.arguments) == (right.present < other.data.arguments);
         return left.sparse() == right.sparse();
     }
 
     fn hasAccessors(self: *const Object) bool {
         if (self.props.layout != null) return false;
         const store = self.props.storage.dict orelse return false;
-        if (store.* == .function) return false;
+        if (store.* == .function or store.* == .array_field) return false;
         for (store.values()) |d| if (d.accessor) return true;
         return false;
     }
@@ -1243,11 +1585,11 @@ pub const Object = struct {
                     if (@import("objects.zig").arrayIndex(keys[index])) |element| {
                         const d = obj.props.at(index);
                         if (!d.accessor and d.enumerable and
-                            ((d.writable and d.configurable) or (!obj.extensible and !d.configurable)))
+                            ((d.writable and d.configurable) or (!obj.flags.extensible and !d.configurable)))
                         {
                             cursor.used += 1;
                             cursor.limit = @max(cursor.limit, @as(usize, element) + 1);
-                            if (element < obj.length) cursor.present += 1;
+                            if (element < obj.indexedLength()) cursor.present += 1;
                             continue;
                         }
                     }
@@ -1288,7 +1630,7 @@ pub const Object = struct {
             return;
         }
         if (self.props.layout) |layout| {
-            if (origin == .literal and layout.table.inspect_fields and !site.sparse_indices and layout == &layout.table.root) {
+            if (origin == .literal and !site.sparse_indices and layout == &layout.table.root) {
                 const start = layout.table.literalRoot(site.names.len);
                 self.props.layout = start;
                 self.shape = start.id;
@@ -1299,36 +1641,64 @@ pub const Object = struct {
     }
 
     fn fromProgram(self: *const Object) bool {
-        return self.elements == .constants or self.elements == .numeric_constants;
+        return switch (self.elementStorage()) {
+            .constants, .numeric_constants => true,
+            else => false,
+        };
     }
 
-    /// Use the payload area of short arrays for mutable elements. Longer
+    /// Use the tail of short arrays for mutable elements. Longer
     /// constant literals can borrow read-only slots in their source unit.
     pub fn initElements(self: *Object, heap: *Heap, values: []const V, reserve: usize, owner: ?*bc.Program) !void {
         const n = @max(reserve, values.len);
         if (n <= shapes.inline_count) {
-            self.data.array = .{ .local = undefined };
-            self.items = .initBuffer(&self.data.array.local);
-            self.items.appendSliceAssumeCapacity(values);
-            self.elements = .embedded;
+            self.itemList().* = .initBuffer(self.localSlots());
+            self.itemList().appendSliceAssumeCapacity(values);
+            self.data.array.elements = .embedded;
         } else if (owner != null and n == values.len) {
-            self.items = .fromOwnedSlice(@constCast(values));
-            self.elements = .constants;
-            self.data.array = .{ .owner = owner.? };
-            self.store_barrier = true;
+            self.data.array.owner = owner.?;
+            self.itemList().* = .fromOwnedSlice(@constCast(values));
+            self.data.array.elements = .constants;
+            self.array_flags.store_barrier = true;
         } else {
-            try self.items.ensureTotalCapacityPrecise(heap.payloadAllocator(), n);
-            heap.external_since_gc +|= self.items.capacity * @sizeOf(V);
-            self.items.appendSliceAssumeCapacity(values);
+            try self.itemList().ensureTotalCapacityPrecise(heap.payloadAllocator(), n);
+            heap.external_since_gc +|= self.itemList().capacity * @sizeOf(V);
+            self.itemList().appendSliceAssumeCapacity(values);
         }
-        self.length = @intCast(values.len);
+        self.data.array.length = @intCast(values.len);
     }
 
     pub fn ensureItems(self: *Object, heap: *Heap, needed: usize) !void {
-        const before = self.items.capacity;
+        const before = self.itemList().capacity;
         if (needed <= before) return;
-        try self.items.ensureTotalCapacity(heap.payloadAllocator(), needed);
-        heap.external_since_gc +|= (self.items.capacity - before) * @sizeOf(V);
+        // A pre-sized array often stops growing at its declared length.
+        // Cap the allocator's normal growth there only if this still
+        // gives geometric growth. Scripts can advance length one slot
+        // at a time just before each write.
+        const capacity = List.growCapacity(needed);
+        const target = if (self.data == .array and self.indexedLength() >= needed and self.indexedLength() - before > before / 8)
+            @min(capacity, self.indexedLength())
+        else
+            capacity;
+        try self.itemList().ensureTotalCapacityPrecise(heap.payloadAllocator(), target);
+        heap.external_since_gc +|= (self.itemList().capacity - before) * @sizeOf(V);
+    }
+
+    /// Prepare one dense write. The caller has checked permissions and
+    /// will only fill holes between the old end and this index. Keep
+    /// clean set so every later write still executes its barrier. Bulk
+    /// moves, layout changes and failed bookkeeping go through the
+    /// regular owner barrier. Reserving space preserves all indices.
+    pub inline fn writableIndex(self: *Object, heap: *Heap, index: u32, input: V) !void {
+        const needed = index + 1;
+        if (self.flags.clean and self.elementStorage() == .dynamic and self.itemSlice().len >= 8192 and
+            !self.array_flags.intrinsic_prototype and !self.array_flags.watched)
+        {
+            try self.ensureItems(heap, needed);
+            if (input.bits < @as(u64, @backingInt(val.Tag.string)) << 48) return;
+            if (self.realm.?.remembered.recordIndex(self, index)) return;
+        }
+        return self.writableElements(heap, needed);
     }
 
     pub fn writableElements(self: *Object, heap: *Heap, needed: usize) !void {
@@ -1337,20 +1707,20 @@ pub const Object = struct {
         // inherited hole, even without a named property transition.
         if (self.array_flags.watched) self.resetRevision();
         self.remember();
-        if (self.elements == .dynamic) return self.ensureItems(heap, needed);
-        if (self.elements == .numeric_inline) {
-            self.elements = .embedded;
-            self.store_barrier = self.array_flags.frozen;
+        if (self.data != .array or self.data.array.elements == .dynamic) return self.ensureItems(heap, needed);
+        if (self.data.array.elements == .numeric_inline) {
+            self.data.array.elements = .embedded;
+            self.array_flags.store_barrier = self.array_flags.frozen;
         }
-        if (self.elements == .embedded and needed <= shapes.inline_count) return;
-        const n = @max(needed, self.items.items.len);
+        if (self.data.array.elements == .embedded and needed <= shapes.inline_count) return;
+        const n = @max(needed, self.itemSlice().len);
         var copy: std.ArrayList(V) = .empty;
         try copy.ensureTotalCapacityPrecise(heap.payloadAllocator(), @max(8, n));
         heap.external_since_gc +|= copy.capacity * @sizeOf(V);
-        copy.appendSliceAssumeCapacity(self.items.items);
-        self.items = copy;
-        self.elements = .dynamic;
-        self.store_barrier = self.array_flags.frozen;
+        copy.appendSliceAssumeCapacity(self.itemSlice());
+        self.itemList().* = copy;
+        self.data.array.elements = .dynamic;
+        self.array_flags.store_barrier = self.array_flags.frozen;
     }
 
     /// Small gaps can use the contiguous buffer. Larger gaps use named
@@ -1358,20 +1728,20 @@ pub const Object = struct {
     /// Keep the interpreter and optimized insertion threshold identical.
     pub fn denseIndex(self: *const Object, index: u32) bool {
         if (self.array_flags.profile == .dictionary) return false;
-        if (self.array_flags.initial_dense and index < self.length and self.length <= (1 << 25)) return true;
-        const len = self.items.items.len;
-        return index < len + 1024 or (index < self.length and index <= len + 4096);
+        if (self.array_flags.initial_dense and index < self.indexedLength() and self.indexedLength() <= (1 << 25)) return true;
+        const len = self.itemSlice().len;
+        return index < len + 1024 or (index < self.indexedLength() and index <= len + 4096);
     }
 
     pub fn append(self: *Object, heap: *Heap, value: V) !void {
-        try self.writableElements(heap, self.items.items.len + 1);
-        self.items.appendAssumeCapacity(value);
-        self.length = @max(self.length, @as(u32, @intCast(self.items.items.len)));
+        try self.writableElements(heap, self.itemSlice().len + 1);
+        self.itemList().appendAssumeCapacity(value);
+        self.data.array.length = @max(self.indexedLength(), @as(u32, @intCast(self.itemSlice().len)));
     }
 
     pub fn collection(self: *Object) *Collection {
         return switch (self.data) {
-            .map, .set, .weak_set, .weak_map => |*table| table,
+            .map, .set, .weak_set, .weak_map => |table| table,
             else => unreachable,
         };
     }
@@ -1379,7 +1749,7 @@ pub const Object = struct {
     fn deinit(self: *Object, heap: *Heap) void {
         const a = heap.payloadAllocator();
         self.props.deinit(a);
-        if (self.elements == .dynamic) self.items.deinit(a);
+        if (!self.isRecord() and self.elementStorage() == .dynamic) self.itemList().deinit(a);
         switch (self.data) {
             .wasm_module => |m| m.deinit(),
             .wasm_instance => |s| s.deinit(),
@@ -1387,7 +1757,7 @@ pub const Object = struct {
             .wasm_tag => |t| t.deinit(a),
             .wasm_aggregate => |o| a.free(o.fields),
             .wasm_exception => |e| a.free(e.values),
-            .function => |f| if (f.captures.len != 0 and f.captures.ptr != @as([*]V, &FunctionRecord.from(self).local)) a.free(f.captures),
+            .function => |f| if (f.context.captures.len != 0 and f.context.captures.ptr != @as([*]V, &FunctionRecord.from(self).local)) a.free(f.context.captures),
             .temporal => |record| a.destroy(record),
             .buffer => |buffer| {
                 if (buffer.block) |shared| {
@@ -1421,6 +1791,14 @@ pub const KeySlot = extern struct {
     offset: u32 = 0,
 
     pub const count = 256;
+    // Keep the last two distinct key/layout pairs in each set. The
+    // second way is a constant displacement from the first on both JITs.
+    pub const sets = count / 2;
+    pub const second = sets * @sizeOf(KeySlot);
+
+    pub fn index(key: V) usize {
+        return @intCast((key.bits >> key_shift) & (sets - 1));
+    }
 
     pub fn address() u32 {
         comptime {
@@ -1473,21 +1851,32 @@ pub const Heap = struct {
     // reclamation cannot fail half way through a batch.
     members: []*Header = &.{},
     old_count: usize = 0,
-    // The survivors of an explicit nursery collection stay in allocation
+    // When aging is enabled, first-time survivors stay in allocation
     // order between old_count and survivor_end. No per-object age byte.
     survivor_end: usize = 0,
     age_survivors: bool = false,
+    batch_records: usize = 0,
+    batch_nursery: bool = false,
     old_cells: ?*val.Cell = null,
     minor: bool = false,
     minor_collections: u64 = 0,
     minors_since_major: u8 = 0,
     major_limit: usize = 0,
+    promotion_limit: usize = 0,
+    external_in_minors: usize = 0,
     promoted: u64 = 0,
     rescanned: u64 = 0,
     pages: @import("pool.zig").Pages,
-    objects: Pool(Object) = .{},
+    objects: Records = .{},
+    pairs: Pairs = .{},
+    internal: Pool(Internal) = .{},
+    indexed: Pool(Indexed) = .{},
+    small_arrays: Pool(ShortArray) = .{},
     extended_objects: Pool(Extended) = .{},
+    auxiliary_objects: Pool(Auxiliary) = .{},
+    iterators: Pool(IteratorRecord) = .{},
     functions: Pool(FunctionRecord) = .{},
+    bound_functions: Pool(BoundRecord) = .{},
     natives: Pool(NativeRecord) = .{},
     strings: Pool(val.String) = .{},
     // Weak, direct-mapped caches. The first 256 entries are characters,
@@ -1498,6 +1887,10 @@ pub const Heap = struct {
     // released program. Every collection invalidates all weak keys.
     key_slots: [KeySlot.count]KeySlot = @splat(.{}),
     dictionary_slots: [DictionarySlot.count]DictionarySlot = @splat(.{}),
+    // Private, immutable arrays of own names, weak until an enumeration
+    // takes a reference. Shape IDs and object revisions are heap-local.
+    enumeration_keys: [32]struct { shape: u32 = shapes.dictionary, keys: V = V.undef } = @splat(.{}),
+    enumeration_parent: u32 = 0,
     cells: Pool(val.Cell) = .{},
     bigints: Pool(BigInt) = .{},
     last_revision: u32 = 0,
@@ -1510,16 +1903,18 @@ pub const Heap = struct {
     code_gray: ?*bc.Program = null,
     symbols: std.StringHashMapUnmanaged(V) = .empty,
     live: usize = 0,
-    threshold: usize = 4096,
+    threshold: usize = min_nursery,
     target_interval: usize = 0,
     external_since_gc: usize = 0,
+    byte_threshold: usize = min_nursery * bytes_per_entry,
     collections: u64 = 0,
     freed: u64 = 0,
 
     pub fn setBudget(self: *Heap, b: *Budget) void {
         std.debug.assert(self.live == 0);
         self.budget = b;
-        inline for (.{ "objects", "extended_objects", "functions", "natives", "strings", "cells", "bigints" }) |name| {
+        self.byte_threshold = max_external;
+        inline for (.{ "objects", "pairs", "internal", "indexed", "small_arrays", "auxiliary_objects", "extended_objects", "iterators", "functions", "bound_functions", "natives", "strings", "cells", "bigints" }) |name| {
             @field(self, name).budget = b;
         }
     }
@@ -1580,16 +1975,24 @@ pub const Heap = struct {
 
     pub fn deinit(self: *Heap) void {
         while (self.live != 0) {
-            self.live -= 1;
-            self.destroy(self.members[self.live]);
+            const i = self.live - 1;
+            self.prefetchSweep(0, i);
+            self.live -= self.releaseDead(self.members[i], 0, i, false);
         }
         std.debug.assert(self.shared_blocks.count() == 0);
         self.shared_blocks.deinit(self.a);
         self.a.free(self.members);
         self.objects.deinit(&self.pages);
+        self.pairs.deinit(&self.pages);
+        self.internal.deinit(&self.pages);
+        self.indexed.deinit(&self.pages);
+        self.small_arrays.deinit(&self.pages);
         self.extended_objects.deinit(&self.pages);
+        self.auxiliary_objects.deinit(&self.pages);
+        self.iterators.deinit(&self.pages);
         self.functions.deinit(&self.pages);
         self.natives.deinit(&self.pages);
+        self.bound_functions.deinit(&self.pages);
         self.strings.deinit(&self.pages);
         self.cells.deinit(&self.pages);
         self.bigints.deinit(&self.pages);
@@ -1645,24 +2048,85 @@ pub const Heap = struct {
         return obj.header.revision;
     }
 
-    /// A record or array has no variable-size payload at allocation
-    /// time. Its body can immediately hold fields or mutable elements.
+    /// Reserve inline slots only when initElements will use them.
+    pub inline fn arrayStorage(self: *Heap, proto: V, count: usize) !V {
+        return if (count > shapes.inline_count) self.plainObject(proto, .large_array) else self.plainObject(proto, .small_array);
+    }
+
+    pub inline fn literalArray(self: *Heap, proto: V, values: []const V, reserve_count: usize, owner: ?*bc.Program, numeric: bool) !V {
+        const result = try self.arrayStorage(proto, @max(values.len, reserve_count));
+        const array = Object.from(result);
+        try array.initElements(self, values, reserve_count, owner);
+        if (numeric and array.data.array.elements == .constants) array.data.array.elements = .numeric_constants;
+        return result;
+    }
+
+    /// Instances and object literals store all keys in properties. Internal
+    /// ordinary objects that also hold a list must use plain or object.
+    pub inline fn plainRecord(self: *Heap, proto: V) !V {
+        return self.plainObject(proto, .record);
+    }
+
     pub inline fn plain(self: *Heap, proto: V, comptime kind: DataKind) !V {
         comptime std.debug.assert(kind == .ordinary or kind == .array);
+        return self.plainObject(proto, if (kind == .array) .small_array else .normal);
+    }
+
+    inline fn plainObject(self: *Heap, proto: V, comptime storage: Header.Storage) !V {
         try self.reserve(1);
-        const o = try self.objects.create(&self.pages);
-        o.* = .{ .proto = proto, .data = @unionInit(Storage, @tagName(kind), undefined), .realm = self.realm };
-        if (kind == .array) o.shape = shapes.array;
+        const o = switch (storage) {
+            .normal => &(try self.internal.create(&self.pages)).base.object,
+            .small_array => &(try self.small_arrays.create(&self.pages)).base.object,
+            .large_array => &(try self.indexed.create(&self.pages)).object,
+            .record => &(try self.objects.create(&self.pages)).object,
+            .function, .interned, .pair => unreachable,
+        };
+        const array = storage == .small_array or storage == .large_array;
+        o.* = .{
+            .header = .{ .kind = .object, .storage = storage },
+            .proto = proto,
+            .data = if (array) .{ .array = .{} } else .{ .ordinary = undefined },
+            .realm = self.realm,
+        };
+        if (array) o.shape = shapes.array;
+        if (storage == .normal or array) o.itemList().* = .empty;
         if (self.shapes_table) |table| {
-            if (kind == .array) {
+            if (array) {
                 o.props.layout = &table.array_root;
-                o.props.storage = .{ .slots = @ptrCast(&o.data) };
+                o.props.storage = .{ .slots = @constCast(&[_]V{}) };
             } else {
                 o.shape = shapes.initial;
                 o.props.layout = &table.root;
-                o.props.storage = .{ .slots = &o.data.ordinary };
+                o.props.storage = .{ .slots = o.inlineSlots().ptr };
             }
         }
+        self.publish(&o.header);
+        return o.valueOf();
+    }
+
+    inline fn allocateRecord(self: *Heap, proto: V, cached: *const shapes.Layout) !*Object {
+        std.debug.assert(shapes.inlineSlots(cached.id));
+        try self.reserve(1);
+        const small = cached.inline_capacity == shapes.pair_count;
+        const o = if (small) &(try self.pairs.create(&self.pages)).object else &(try self.objects.create(&self.pages)).object;
+        o.* = .{
+            .header = .{ .kind = .object, .storage = if (small) .pair else .record },
+            .proto = proto,
+            .data = .{ .ordinary = undefined },
+            .realm = self.realm,
+        };
+        return o;
+    }
+
+    // A deferred array keeps its recipe in the property store, leaving
+    // the same in-object slots as the eventual materialized layout.
+    pub inline fn deferredRecord(self: *Heap, proto: V, store: *Properties.Store, values: []const V) !V {
+        const field = &store.array_field;
+        const o = try self.allocateRecord(proto, field.layout);
+        o.props.storage = .{ .dict = store };
+        const slots = o.inlineSlots()[0..values.len];
+        @memcpy(slots, values);
+        slots[field.index] = V.empty;
         self.publish(&o.header);
         return o.valueOf();
     }
@@ -1672,27 +2136,21 @@ pub const Heap = struct {
     /// sequence and the table owns all versions of the same layout.
     pub inline fn createRecord(self: *Heap, proto: V, site: *bc.Literal, values: []const V, comptime origin: Object.FieldOrigin, numbers: u8) !V {
         if (site.layout) |cached| if (shapes.inlineSlots(cached.id)) {
-            std.debug.assert(cached.names.len == values.len and values.len <= shapes.inline_count);
-            try self.reserve(1);
-            const o = try self.objects.create(&self.pages);
+            std.debug.assert(cached.names.len == values.len and values.len <= shapes.record_capacity);
+            const o = try self.allocateRecord(proto, cached);
             const layout = cached.observeInline(values, numbers);
-            o.* = .{
-                .proto = proto,
-                .data = .{ .ordinary = undefined },
-                .realm = self.realm,
-                .props = .{ .layout = layout },
-                .shape = layout.id,
-                .array_flags = .{ .sparse_indices = site.sparse_indices },
-            };
-            o.props.storage = .{ .slots = &o.data.ordinary };
-            inline for (0..shapes.inline_count) |i| {
-                if (i < values.len) o.data.ordinary[i] = values[i];
+            o.props.layout = layout;
+            o.shape = layout.id;
+            o.array_flags.sparse_indices = site.sparse_indices;
+            o.props.storage = .{ .slots = o.inlineSlots().ptr };
+            inline for (0..shapes.record_capacity) |i| {
+                if (i < values.len) o.inlineSlots()[i] = values[i];
             }
             self.publish(&o.header);
             site.layout = layout;
             return o.valueOf();
         };
-        const instance = try self.plain(proto, .ordinary);
+        const instance = try self.plainRecord(proto);
         try Object.from(instance).initFields(self.a, site, values, origin);
         return instance;
     }
@@ -1706,27 +2164,50 @@ pub const Heap = struct {
         std.debug.assert(out.len <= stride and columns.len >= stride * layout.names.len);
         const width = layout.names.len;
         std.debug.assert(width > 0 and width <= shapes.inline_count);
+        const record = Object{
+            .header = .{ .kind = .object, .storage = .record },
+            .proto = proto,
+            .data = .{ .ordinary = undefined },
+            .realm = self.realm,
+            .props = .{ .layout = layout },
+            .shape = layout.id,
+            .array_flags = .{ .sparse_indices = site.sparse_indices, .fresh_batch = true },
+        };
+        if (layout.inline_capacity == shapes.pair_count)
+            try self.fillRecords(.pair, &record, width, columns, stride, out)
+        else
+            try self.fillRecords(.record, &record, width, columns, stride, out);
+        self.batch_records +|= out.len;
+    }
+
+    // Keep the template intact for a block copy, then specialize the
+    // inner loop once per page. Read all columns before replacing column
+    // zero with the reference when the output aliases the input.
+    noinline fn fillRecords(self: *Heap, comptime storage: Header.Storage, record: *const Object, width: usize, columns: []const V, stride: usize, out: []V) !void {
+        const pool = if (storage == .pair) &self.pairs else &self.objects;
+        const capacity = if (storage == .pair) shapes.pair_count else shapes.inline_count;
         var index: usize = 0;
         try self.reserve(out.len);
         while (index < out.len) {
-            const block = try self.objects.createBatch(&self.pages, out.len - index);
-            for (block, self.live..) |*o, slot| {
-                o.* = .{
-                    .header = .{ .kind = .object },
-                    .proto = proto,
-                    .data = .{ .ordinary = undefined },
-                    .realm = self.realm,
-                    .props = .{ .layout = layout },
-                    .shape = layout.id,
-                    .array_flags = .{ .sparse_indices = site.sparse_indices },
-                };
-                o.props.storage = .{ .slots = &o.data.ordinary };
-                inline for (0..shapes.inline_count) |k| {
-                    if (k < width) o.data.ordinary[k] = columns[k * stride + index];
-                }
-                self.members[slot] = &o.header;
-                out[index] = o.valueOf();
-                index += 1;
+            const block = try pool.createBatch(&self.pages, out.len - index);
+            if (block.len >= 8) @TypeOf(pool.*).metadata(&block[0]).append(self.collections, self.live + block.len, block.len);
+            switch (width) {
+                inline 1...capacity => |fields| {
+                    const items = self.members[self.live..][0..block.len];
+                    const dst = out[index..][0..block.len];
+                    for (block, items, dst, 0..) |*rec, *slot, *result, j| {
+                        const o = &rec.object;
+                        o.* = record.*;
+                        o.header.storage = storage;
+                        const slots = o.inlineSlots();
+                        o.props.storage = .{ .slots = slots.ptr };
+                        inline for (0..fields) |k| slots[k] = columns[k * stride + index + j];
+                        slot.* = &o.header;
+                        result.* = o.valueOf();
+                    }
+                    index += block.len;
+                },
+                else => unreachable,
             }
             self.live += block.len;
         }
@@ -1739,19 +2220,27 @@ pub const Heap = struct {
         try self.reserve(1);
         const record = try self.functions.create(&self.pages);
         errdefer self.functions.destroy(&self.pages, record);
-        record.closure = closure;
+        record.base.vector = .empty;
+        record.context = .{
+            .lexical_this = closure.lexical_this,
+            .lexical_target = closure.lexical_target,
+            .super_owner = closure.super_owner,
+            .home = closure.home,
+        };
+        var captures = closure.captures;
         if (count) |n| {
             std.debug.assert(closure.captures.len == 0);
-            record.closure.captures = if (n <= record.local.len) record.local[0..n] else try self.payloadAllocator().alloc(V, n);
+            captures = if (n <= record.local.len) record.local[0..n] else try self.payloadAllocator().alloc(V, n);
         }
-        record.object = .{
+        record.context.captures = captures;
+        record.base.object = .{
             .proto = proto,
-            .data = .{ .function = &record.closure },
+            .data = .{ .function = .{ .code = closure.code, .context = &record.context } },
             .realm = self.realm,
-            .function_code = closure.code,
+            .header = .{ .kind = .object, .storage = .function },
         };
-        self.publish(&record.object.header);
-        return record.object.valueOf();
+        self.publish(&record.base.object.header);
+        return record.base.object.valueOf();
     }
 
     /// Native functions use a fixed record with the callable's own
@@ -1760,11 +2249,34 @@ pub const Heap = struct {
     pub fn nativeFunction(self: *Heap, proto: V, payload: Native, length: ?u32) !V {
         try self.reserve(1);
         const record = try self.natives.create(&self.pages);
+        record.base.vector = .empty;
         record.native = payload;
-        record.object = .{ .proto = proto, .data = .{ .native = &record.native }, .realm = self.realm };
-        self.publish(&record.object.header);
-        if (length) |len| record.object.initNativeProperties(try self.string(payload.name, false), len);
-        return record.object.valueOf();
+        record.base.object = .{ .proto = proto, .data = .{ .native = &record.native }, .realm = self.realm };
+        self.publish(&record.base.object.header);
+        if (length) |len| record.base.object.initNativeProperties(try self.string(payload.name, false), len);
+        return record.base.object.valueOf();
+    }
+
+    pub fn boundFunction(self: *Heap, proto: V, target: V, receiver: V) !V {
+        try self.reserve(1);
+        const record = try self.bound_functions.create(&self.pages);
+        record.base.vector = .empty;
+        record.base.object = .{ .proto = proto, .data = .{ .bound = .{ .target = target, .receiver = receiver } }, .realm = self.realm };
+        self.publish(&record.base.object.header);
+        return record.base.object.valueOf();
+    }
+
+    // Iterators need a traced list for arbitrary prototype chains, but
+    // their fixed state fits beside it without reserving a full Data union.
+    pub inline fn iteratorRecord(self: *Heap, proto: V, iter: Iterator) !V {
+        try self.reserve(1);
+        const allocation = try self.iterators.create(&self.pages);
+        allocation.iterator = iter;
+        const o = &allocation.base.object;
+        o.* = .{ .proto = proto, .data = .{ .iterator = &allocation.iterator }, .realm = self.realm };
+        allocation.base.vector = .empty;
+        self.publish(&o.header);
+        return o.valueOf();
     }
 
     pub fn object(self: *Heap, proto: V, data: Data) !V {
@@ -1785,17 +2297,25 @@ pub const Heap = struct {
             .ordinary => return self.plain(proto, .ordinary),
             .function => |f| return self.function(proto, f, null),
             .native => |payload| return self.nativeFunction(proto, payload, null),
+            .bound => |payload| return self.boundFunction(proto, payload.target, payload.receiver),
+            .iterator => |it| return self.iteratorRecord(proto, it),
             inline else => |payload, kind| blk: {
                 try self.reserve(1);
+                if (comptime auxiliary(kind)) {
+                    const allocation = try self.auxiliary_objects.create(&self.pages);
+                    allocation.extra = @unionInit(Extra, @tagName(kind), payload);
+                    break :blk .{ &allocation.base.object, @unionInit(Storage, @tagName(kind), &@field(allocation.extra, @tagName(kind))) };
+                }
                 if (comptime extended(kind)) {
                     const allocation = try self.extended_objects.create(&self.pages);
                     allocation.extra = data;
-                    break :blk .{ &allocation.object, @unionInit(Storage, @tagName(kind), &@field(allocation.extra, @tagName(kind))) };
+                    break :blk .{ &allocation.base.object, @unionInit(Storage, @tagName(kind), &@field(allocation.extra, @tagName(kind))) };
                 }
-                break :blk .{ try self.objects.create(&self.pages), @unionInit(Storage, @tagName(kind), payload) };
+                break :blk .{ &(try self.indexed.create(&self.pages)).object, @unionInit(Storage, @tagName(kind), if (kind == .arguments) 0 else payload) };
             },
         };
         o.* = .{ .proto = proto, .data = storage, .realm = self.realm };
+        o.indexed().vector = .empty;
         switch (data) {
             .weak_map, .weak_set => self.weak_tables.appendAssumeCapacity(o),
             .weak_ref, .registry => self.weak_references.appendAssumeCapacity(o),
@@ -1809,7 +2329,7 @@ pub const Heap = struct {
             // have ordinary descriptors and start in external storage.
             o.shape = shapes.out_of_line;
             o.props.layout = &self.shapes_table.?.external_root;
-            o.props.storage = .{ .slots = @ptrCast(&o.data) };
+            o.props.storage = .{ .slots = @constCast(&[_]V{}) };
         }
         if (data == .buffer) {
             if (shared == null) self.resized(0, data.buffer.bytes.len) else self.external_since_gc +|= data.buffer.bytes.len;
@@ -1831,11 +2351,86 @@ pub const Heap = struct {
         return 256 + ((mixed *% 0x9e3779b1) >> 22);
     }
 
+    // Decimal indices fit in the inline storage and use one byte per
+    // code unit. Format at the end, then move to the normal string base.
+    // A long sequence of distinct indices would evict other short strings.
+    inline fn initIndex(s: *val.String, i: usize) void {
+        s.* = .{ .header = .{ .kind = .string }, .storage = .{ .small = undefined }, .data = undefined };
+        const buf = s.storage.small[0..20];
+        const digits = @import("text.zig").indexBytes(buf, i);
+        std.mem.copyForwards(u8, buf[0..digits.len], digits);
+        s.data = buf[0..digits.len];
+        s.length = digits.len;
+    }
+
+    pub fn decimalString(self: *Heap, i: usize) !V {
+        try self.reserve(1);
+        const s = try self.strings.create(&self.pages);
+        initIndex(s, i);
+        self.publish(&s.header);
+        return V.ref(.string, s);
+    }
+
+    /// Complete a fresh, preallocated list in index order. Each batch
+    /// publishes only initialized strings, including on an allocation
+    /// failure partway through the list.
+    pub fn appendIndexStrings(self: *Heap, list: *List, n: usize) !void {
+        std.debug.assert(list.items.len <= n and n <= list.capacity);
+        try self.reserve(n - list.items.len);
+        while (list.items.len < n) {
+            const block = try self.strings.createBatch(&self.pages, n - list.items.len);
+            for (block, self.live.., list.items.len..) |*s, slot, i| {
+                initIndex(s, i);
+                self.members[slot] = &s.header;
+                list.appendAssumeCapacity(V.ref(.string, s));
+            }
+            self.live += block.len;
+        }
+    }
+
     pub fn string(self: *Heap, bytes: Name, comptime symbol: bool) !V {
-        const bucket = if (!symbol and bytes.len <= 24) &self.small_strings[shortKey(bytes)] else null;
-        if (bucket) |entry| if (entry.*) |hit| {
-            if (std.mem.eql(u8, bytes, hit.data)) return V.ref(.string, hit);
-        };
+        if (!symbol and bytes.len <= val.String.inline_capacity) return self.shortString(bytes, null);
+        return self.freshString(bytes, symbol);
+    }
+
+    fn shortString(self: *Heap, bytes: Name, units: ?usize) !V {
+        const id = shortKey(bytes);
+        const entry = &self.small_strings[id];
+        if (entry.*) |hit| {
+            // The character and empty buckets have exactly one encoding.
+            // Other keys can collide. Compare both words used by shortKey
+            // when they cover the input, including any overlapping bytes.
+            if (id < 256 or id == empty_slot) return V.ref(.string, hit);
+            if (hit.data.len == bytes.len) {
+                const saved = hit.storage.small[0..bytes.len];
+                const same = if (bytes.len >= 4 and bytes.len <= 8)
+                    std.mem.eql(u8, bytes[0..4], saved[0..4]) and
+                        std.mem.eql(u8, bytes[bytes.len - 4 ..][0..4], saved[bytes.len - 4 ..][0..4])
+                else
+                    std.mem.eql(u8, bytes, saved);
+                if (same) return V.ref(.string, hit);
+            }
+        }
+        return self.saveShort(entry, bytes, "", units);
+    }
+
+    // The storage belongs to the new string. Even when one of the inputs
+    // is a literal, the result can outlive the program that owns it.
+    inline fn saveShort(self: *Heap, entry: *?*val.String, a: Name, b: Name, units: ?usize) !V {
+        try self.reserve(1);
+        const s = try self.strings.create(&self.pages);
+        s.* = .{ .header = .{ .kind = .string }, .storage = .{ .small = undefined }, .data = undefined };
+        const data = s.storage.small[0 .. a.len + b.len];
+        @memcpy(data[0..a.len], a);
+        @memcpy(data[a.len..], b);
+        s.data = data;
+        s.length = units orelse @import("text.zig").len(data);
+        self.publish(&s.header);
+        entry.* = s;
+        return V.ref(.string, s);
+    }
+
+    noinline fn freshString(self: *Heap, bytes: Name, comptime symbol: bool) !V {
         try self.reserve(1);
         const s = try self.strings.create(&self.pages);
         errdefer self.strings.destroy(&self.pages, s);
@@ -1845,7 +2440,6 @@ pub const Heap = struct {
         if (!s.isInline()) self.external_since_gc +|= bytes.len;
         if (symbol) try self.symbols.putNoClobber(self.a, s.data, V.ref(.symbol, s)) else try s.index(self.payloadAllocator());
         self.publish(&s.header);
-        if (bucket) |entry| entry.* = s;
         return V.ref(if (symbol) .symbol else .string, s);
     }
 
@@ -1897,28 +2491,140 @@ pub const Heap = struct {
         return V.ref(.string, s);
     }
 
-    /// Produce a flat string directly in its final storage. The producer
-    /// cannot run JS or trigger GC before the string has been published.
-    pub fn fillString(self: *Heap, bytes: usize, ascii: bool, producer: anytype) !V {
+    /// Write a flat string directly into its final storage. The producer
+    /// knows the encoded byte count and UTF-16 length. It cannot run JS
+    /// or trigger GC before publication.
+    pub fn fillString(self: *Heap, bytes: usize, units: usize, producer: anytype) !V {
+        std.debug.assert(units <= bytes);
         try self.reserve(1);
         const s = try self.strings.create(&self.pages);
         errdefer self.strings.destroy(&self.pages, s);
         const data = try s.allocate(self.payloadAllocator(), bytes, false);
         errdefer s.deinit(self.payloadAllocator());
         producer.fill(data);
-        if (ascii) s.length = bytes else try s.index(self.payloadAllocator());
+        try s.indexLength(self.payloadAllocator(), units);
         if (!s.isInline()) self.external_since_gc +|= bytes;
         self.publish(&s.header);
         return V.ref(.string, s);
     }
 
+    /// The first append makes an uncached copy. Only the activation
+    /// that created it can extend it, while the JIT proves no other
+    /// code can observe a prefix. Long strings use the same amortized
+    /// growth and UTF-16 index as ordinary concatenation.
+    pub inline fn appendPrivate(self: *Heap, left: V, right: V, reuse: bool) !V {
+        const s = left.ptr(val.String);
+        const tail = right.ptr(val.String);
+        const before = s.data.len;
+        const n = before + tail.data.len;
+        const units = s.length + tail.length;
+        std.debug.assert(self.budget == null);
+        const alloc = self.payloadAllocator();
+        if (!reuse) {
+            if (n >= 128) {
+                std.debug.assert(before != 0 and tail.data.len != 0);
+                return self.joinStrings(left, s.data, tail.data, units);
+            }
+            try self.reserve(1);
+            const fresh = try self.strings.create(&self.pages);
+            errdefer self.strings.destroy(&self.pages, fresh);
+            const data = try fresh.allocate(alloc, n, false);
+            @memcpy(data[0..before], s.data);
+            @memcpy(data[before..], tail.data);
+            fresh.length = units;
+            if (!fresh.isInline()) self.external_since_gc +|= n;
+            self.publish(&fresh.header);
+            return V.ref(.string, fresh);
+        }
+
+        std.debug.assert(s != tail and s.header.kind == .string and s.header.revision == 0);
+        if (n >= 128) {
+            self.external_since_gc +|= try s.extend(alloc, tail.data, units);
+            return left;
+        }
+        if (n <= val.String.inline_capacity) {
+            @memcpy(s.storage.small[before..n], tail.data);
+            s.data = s.storage.small[0..n];
+        } else {
+            const data = if (s.isInline()) blk: {
+                const fresh = try alloc.alloc(u8, n);
+                @memcpy(fresh[0..before], s.data);
+                s.storage = .{ .large = .{} };
+                self.external_since_gc +|= n;
+                break :blk fresh;
+            } else blk: {
+                std.debug.assert(s.storage.large.source.buffer == null);
+                const grown = try alloc.realloc(@constCast(s.data), n);
+                self.external_since_gc +|= tail.data.len;
+                break :blk grown;
+            };
+            @memcpy(data[before..], tail.data);
+            s.data = data;
+        }
+        s.length = units;
+        return left;
+    }
+
     pub fn concatenate(self: *Heap, left: V, prefix: Name, suffix: Name) !V {
+        return self.joinStrings(left, prefix, suffix, null);
+    }
+
+    /// A sequence of consecutive integers visits consecutive cache slots.
+    /// Check both spans on a hit. Neither the operand order nor the full
+    /// string is encoded in the slot number.
+    pub fn joinInteger(self: *Heap, left: V, operand: *const val.String, i: i32, digits: Name) !V {
+        const bytes = operand.data;
+        const head = if (left.isString()) bytes else digits;
+        const tail = if (left.isString()) digits else bytes;
+        const units = operand.length + digits.len;
+        const size = bytes.len + digits.len;
+        if (size > val.String.inline_capacity or bytes.len == 0)
+            return self.joinStrings(left, head, tail, units);
+        const key = @as(u32, @bitCast(i)) +% (@as(u32, bytes[0]) * 75 + @as(u32, @intCast(bytes.len)) * 37);
+        const entry = &self.small_strings[256 + (key & 1023)];
+        if (entry.*) |hit| if (hit.data.len == size and std.mem.eql(u8, hit.data[0..head.len], head) and
+            std.mem.eql(u8, hit.data[head.len..], tail)) return V.ref(.string, hit);
+        return self.saveShort(entry, head, tail, units);
+    }
+
+    /// Two consecutive additions can produce one short flat string.
+    /// Preserve the normal short-string cache and let long strings use
+    /// append buffers so repeated growth stays amortized linear.
+    pub fn joinThree(self: *Heap, a: *const val.String, b: *const val.String, c: *const val.String) !?V {
+        const size = a.data.len + b.data.len + c.data.len;
+        if (size > 128) return null;
+        if (size <= val.String.inline_capacity) {
+            var small: [val.String.inline_capacity]u8 = undefined;
+            copyThree(small[0..size], a.data, b.data, c.data);
+            return try self.shortString(small[0..size], a.length + b.length + c.length);
+        }
+        try self.reserve(1);
+        const s = try self.strings.create(&self.pages);
+        errdefer self.strings.destroy(&self.pages, s);
+        const data = try s.allocate(self.payloadAllocator(), size, false);
+        errdefer s.deinit(self.payloadAllocator());
+        copyThree(data, a.data, b.data, c.data);
+        self.external_since_gc +|= size;
+        try s.indexLength(self.payloadAllocator(), a.length + b.length + c.length);
+        self.publish(&s.header);
+        return V.ref(.string, s);
+    }
+
+    inline fn copyThree(dest: []u8, a: Name, b: Name, c: Name) void {
+        @memcpy(dest[0..a.len], a);
+        @memcpy(dest[a.len..][0..b.len], b);
+        @memcpy(dest[a.len + b.len ..], c);
+    }
+
+    /// Two JS strings already know their UTF-16 lengths. Native callers
+    /// can also supply raw spans, in which case count the units here.
+    pub fn joinStrings(self: *Heap, left: V, prefix: Name, suffix: Name, units: ?usize) !V {
         if (left.isString() and suffix.len == 0) return left;
-        if (prefix.len + suffix.len <= 24) {
-            var data: [24]u8 = undefined;
+        if (prefix.len + suffix.len <= val.String.inline_capacity) {
+            var data: [val.String.inline_capacity]u8 = undefined;
             @memcpy(data[0..prefix.len], prefix);
             @memcpy(data[prefix.len..][0..suffix.len], suffix);
-            return self.string(data[0 .. prefix.len + suffix.len], false);
+            return self.shortString(data[0 .. prefix.len + suffix.len], units);
         }
         const size = prefix.len + suffix.len;
         // Compare both spans before sharing an immutable result. No operand
@@ -1935,14 +2641,14 @@ pub const Heap = struct {
         const s = try self.strings.create(&self.pages);
         errdefer self.strings.destroy(&self.pages, s);
         if (left.isString() and size >= 128 and prefix.len >= suffix.len) {
-            self.external_since_gc +|= try s.append(self.payloadAllocator(), left.ptr(val.String), suffix);
+            self.external_since_gc +|= try s.append(self.payloadAllocator(), left.ptr(val.String), suffix, units);
         } else {
             const data = try s.allocate(self.payloadAllocator(), size, false);
             errdefer s.deinit(self.payloadAllocator());
             @memcpy(data[0..prefix.len], prefix);
             @memcpy(data[prefix.len..], suffix);
             if (!s.isInline()) self.external_since_gc +|= size;
-            try s.index(self.payloadAllocator());
+            try s.indexLength(self.payloadAllocator(), units);
         }
         self.publish(&s.header);
         if (bucket) |entry| entry.* = s;
@@ -2002,12 +2708,24 @@ pub const Heap = struct {
                 o.deinit(self);
                 if (o.data == .function) {
                     self.functions.destroy(&self.pages, FunctionRecord.from(o));
+                } else if (o.data == .bound) {
+                    self.bound_functions.destroy(&self.pages, @fieldParentPtr("base", o.indexed()));
                 } else if (o.data == .native) {
-                    self.natives.destroy(&self.pages, @fieldParentPtr("object", o));
+                    self.natives.destroy(&self.pages, @fieldParentPtr("base", o.indexed()));
+                } else if (o.data == .iterator) {
+                    self.iterators.destroy(&self.pages, @fieldParentPtr("base", o.indexed()));
+                } else if (auxiliary(o.data)) {
+                    self.auxiliary_objects.destroy(&self.pages, @fieldParentPtr("base", o.indexed()));
                 } else if (extended(o.data)) {
-                    const allocation: *Extended = @fieldParentPtr("object", o);
+                    const allocation: *Extended = @fieldParentPtr("base", o.indexed());
                     self.extended_objects.destroy(&self.pages, allocation);
-                } else self.objects.destroy(&self.pages, o);
+                } else switch (o.header.storage) {
+                    .small_array => self.small_arrays.destroy(&self.pages, @fieldParentPtr("base", o.indexed())),
+                    .normal, .large_array => if (o.data == .ordinary) self.internal.destroy(&self.pages, o.internal()) else self.indexed.destroy(&self.pages, o.indexed()),
+                    .record => self.objects.destroy(&self.pages, @fieldParentPtr("object", o)),
+                    .pair => self.pairs.destroy(&self.pages, @fieldParentPtr("object", o)),
+                    .function, .interned => unreachable,
+                }
             },
             .string, .symbol, .substring => {
                 const s: *val.String = @alignCast(@fieldParentPtr("header", h));
@@ -2057,7 +2775,7 @@ pub const Heap = struct {
                 // follow weak key bits left by a dead holder after a minor GC.
                 const key = V{ .bits = cache.prototype.key };
                 if (cache.prototype.revision != 0 and key.isString()) try self.mark(key);
-                if (cache.guarded_key.isString()) try self.mark(cache.guarded_key);
+                if (site.e == 0 and cache.key.computed.isString()) try self.mark(cache.key.computed);
                 if (cache.paths) |paths| try self.mark(.{ .bits = paths.key });
             }
         }
@@ -2080,10 +2798,17 @@ pub const Heap = struct {
         // Leaves do not need a second visit. Symbols can be ephemeron
         // keys, so keep them on the queue to force another weak-map pass.
         // The debug write-barrier verifier also watches leaf additions.
-        if (@import("builtin").mode == .debug or (h.kind != .string and h.kind != .bigint)) {
-            if (self.gray.items.len == self.gray.capacity) try self.gray.ensureUnusedCapacity(self.a, 1);
-            self.gray.appendAssumeCapacity(h);
+        if (@import("builtin").mode != .debug and (h.kind == .string or h.kind == .bigint)) {
+            h.marked = true;
+            return;
         }
+        try self.markGray(h);
+    }
+
+    inline fn markGray(self: *Heap, h: *Header) !void {
+        // Commit the mark only after reserving the pending visit.
+        if (self.gray.items.len == self.gray.capacity) try self.gray.ensureUnusedCapacity(self.a, 1);
+        self.gray.appendAssumeCapacity(h);
         h.marked = true;
     }
 
@@ -2095,37 +2820,61 @@ pub const Heap = struct {
         for (values) |value| try self.markValue(value);
     }
 
-    /// Keep a short queue of references in flight during full collections.
-    /// Child nodes of large graphs may be spread over many cold pages.
-    /// Issue the loads ahead of testing their marks. Only references in
-    /// ordinary data slots wait here, and all are resolved before processing
-    /// weak keys or returning from drain.
+    /// Keep object references separate from the remaining values. Objects
+    /// all have the same header kind and need tracing. A string, for
+    /// example, may belong to a program or need no visit at all.
     const Lookahead = struct {
-        values: [16]V = undefined,
-        cursor: u4 = 0,
-        full: bool = false,
+        objects: Pending(*Header) = .{},
+        others: Pending(V) = .{},
+
+        fn Pending(comptime T: type) type {
+            return struct {
+                entries: [128]T = undefined,
+                cursor: u16 = 0,
+
+                fn items(q: *const @This()) []const T {
+                    return q.entries[0..q.cursor];
+                }
+
+                inline fn push(q: *@This(), heap: *Heap, item: T) !void {
+                    if (q.cursor == q.entries.len) try q.flush(heap);
+                    q.entries[q.cursor] = item;
+                    q.cursor += 1;
+                }
+
+                inline fn markNext(heap: *Heap, item: T) !void {
+                    if (T == V) return heap.markValue(item);
+                    std.debug.assert(!heap.minor and item.kind == .object);
+                    if (!item.marked) try heap.markGray(item);
+                }
+
+                fn flush(q: *@This(), heap: *Heap) !void {
+                    for (q.items()) |item| try markNext(heap, item);
+                    q.cursor = 0;
+                }
+            };
+        }
 
         fn pending(q: *const Lookahead) bool {
-            return q.full or q.cursor != 0;
+            return q.objects.items().len != 0 or q.others.items().len != 0;
         }
 
         inline fn push(q: *Lookahead, heap: *Heap, v: V) !void {
             if (v.bits < @as(u64, @backingInt(val.Tag.string)) << 48) return;
-            @prefetch(v.ptr(Header), .{ .locality = 1 });
-            if (v.isObject()) {
-                @prefetch(&v.ptr(Object).props, .{ .locality = 1 });
-                @prefetch(&v.ptr(Object).elements, .{ .locality = 1 });
-            }
-            if (q.full) try heap.markValue(q.values[q.cursor]);
-            q.values[q.cursor] = v;
-            q.cursor +%= 1;
-            if (q.cursor == 0) q.full = true;
+            // Prefetch the mark and, for objects, the remaining inline
+            // fields. The queues drain before weak keys are processed.
+            const h = v.ptr(Header);
+            @prefetch(h, .{ .locality = 3, .rw = .write });
+            if (!v.isObject()) return q.others.push(heap, v);
+            const obj = v.ptr(Object);
+            @prefetch(&obj.flags, .{ .locality = 3 });
+            @prefetch(&std.mem.asBytes(obj)[@sizeOf(Object) - 1], .{ .locality = 3 });
+            try q.objects.push(heap, h);
         }
 
         fn flush(q: *Lookahead, heap: *Heap) !void {
-            try heap.markAll(q.values[0..if (q.full) q.values.len else @as(usize, q.cursor)]);
-            q.cursor = 0;
-            q.full = false;
+            try q.objects.flush(heap);
+            try q.others.flush(heap);
         }
     };
 
@@ -2134,15 +2883,24 @@ pub const Heap = struct {
     inline fn visit(self: *Heap, h: *Header, lookahead: anytype) !void {
         if (h.kind == .object) {
             const obj: *Object = @alignCast(@fieldParentPtr("header", h));
+            // Marking visits every live young object, including those
+            // reached late through weak keys. One is enough to veto a run.
+            obj.leaveBatch();
             if (obj.props.layout) |layout| {
                 if (obj.data == .ordinary or obj.data == .array) {
                     try self.markValue(obj.proto);
-                    if (obj.fromProgram()) self.markProgram(obj.data.array.owner) else if (obj.items.items.len != 0) try self.markAll(obj.items.items);
+                    if (!obj.isRecord()) {
+                        if (obj.fromProgram()) self.markProgram(obj.data.array.owner) else if (obj.itemSlice().len != 0) try self.markAll(obj.itemSlice());
+                    }
                     for (obj.props.storage.slots[0..layout.names.len]) |v| {
                         if (comptime @TypeOf(lookahead) == *Lookahead) try lookahead.push(self, v) else try self.markValue(v);
                     }
                     return;
                 }
+            } else if (obj.deferredArray()) {
+                try self.markValue(obj.proto);
+                try self.traceDeferredFields(obj, lookahead);
+                return;
             }
             return self.trace(obj);
         }
@@ -2156,6 +2914,16 @@ pub const Heap = struct {
         }
     }
 
+    // The shared field description and the array constants both belong
+    // to the program. The other field values belong to this instance.
+    inline fn traceDeferredFields(self: *Heap, obj: *Object, lookahead: anytype) !void {
+        const field = &obj.props.storage.dict.?.array_field;
+        self.markProgram(field.code.?.owner);
+        for (obj.inlineSlots()[0..field.layout.names.len]) |v| {
+            if (comptime @TypeOf(lookahead) == *Lookahead) try lookahead.push(self, v) else try self.markValue(v);
+        }
+    }
+
     fn trace(self: *Heap, obj: *Object) !void {
         try self.mark(obj.proto);
         if (obj.fromProgram()) {
@@ -2163,12 +2931,14 @@ pub const Heap = struct {
         } else if (obj.data == .registry) {
             try self.mark(obj.data.registry.callback);
             var i: usize = 1;
-            while (i < obj.items.items.len) : (i += 3) try self.mark(obj.items.items[i]);
-        } else if (obj.data != .weak_map and obj.data != .weak_set) try self.markAll(obj.items.items);
+            while (i < obj.itemSlice().len) : (i += 3) try self.mark(obj.itemSlice()[i]);
+        } else if (obj.data != .weak_map and obj.data != .weak_set) try self.markAll(obj.itemSlice());
         if (obj.props.layout) |layout| {
             try self.markAll(obj.props.storage.slots[0..layout.names.len]);
         } else if (obj.props.callable()) |record| {
             try self.markAll(record.live());
+        } else if (obj.deferredArray()) {
+            try self.traceDeferredFields(obj, {});
         } else if (obj.props.storage.dict) |dict| for (dict.values()) |p| {
             try self.mark(p.value);
             try self.mark(p.get);
@@ -2178,11 +2948,11 @@ pub const Heap = struct {
         switch (obj.data) {
             .function => |f| {
                 self.markProgram(f.code.owner);
-                try self.markAll(f.captures);
-                try self.mark(f.lexical_this);
-                try self.mark(f.lexical_target);
-                try self.mark(f.super_owner);
-                try self.mark(f.home);
+                try self.markAll(f.context.captures);
+                try self.mark(f.context.lexical_this);
+                try self.mark(f.context.lexical_target);
+                try self.mark(f.context.super_owner);
+                try self.mark(f.context.home);
             },
             .async_array => |s| try s.mark(self),
             .wasm_instance => |s| try s.mark(self),
@@ -2269,14 +3039,14 @@ pub const Heap = struct {
         for (self.weak_tables.items) |obj| {
             if (!self.liveHeader(&obj.header) or (!prune and obj.data == .weak_set)) continue;
             var i: usize = 0;
-            while (i < obj.items.items.len) : (i += 2) {
-                const key = obj.items.items[i];
+            while (i < obj.itemSlice().len) : (i += 2) {
+                const key = obj.itemSlice()[i];
                 if (key.is(V.empty)) continue;
                 const live = self.liveKey(key);
                 if (!prune and live) {
-                    try self.mark(obj.items.items[i + 1]);
+                    try self.mark(obj.itemSlice()[i + 1]);
                 } else if (prune and !live) {
-                    const removed = obj.collection().remove(obj.items.items, key);
+                    const removed = obj.collection().remove(obj.itemSlice(), key);
                     std.debug.assert(removed);
                 }
             }
@@ -2312,7 +3082,7 @@ pub const Heap = struct {
                     ref.* = V.undef;
                 },
                 .registry => |*registry| {
-                    const cells = obj.items.items;
+                    const cells = obj.itemSlice();
                     var i: usize = 0;
                     while (i < cells.len) : (i += 3) {
                         if (!self.liveKey(cells[i + 2])) cells[i + 2] = V.undef;
@@ -2331,25 +3101,47 @@ pub const Heap = struct {
         }
     }
 
+    const min_nursery = 4096;
+    const max_nursery = 32 * 1024;
+    const bytes_per_entry = 64;
+    const max_external = 16 * 1024 * 1024;
+    const usual_minors = 8;
+    const external_limit = 8 * 1024 * 1024;
+
     pub fn canCollectYoung(self: *const Heap) bool {
-        return self.old_count != 0 and self.minors_since_major < 8 and self.live < self.major_limit;
+        if (self.old_count == 0 or self.live >= self.major_limit) return false;
+        if (self.minors_since_major < usual_minors) return true;
+        // A large stable graph or a stream of short-lived batches can
+        // repeatedly trace the same old owners. Defer a full trace only
+        // while both promotions and external growth are low.
+        // Allow roughly two allocations per old object between majors on
+        // large graphs. Count external bytes separately and keep both
+        // caps finite even when an old graph stays live indefinitely.
+        const minors = std.math.clamp(self.old_count / (max_nursery / 2), 24, 192);
+        const bytes = std.math.clamp(self.old_count *| 16, external_limit, 64 * 1024 * 1024);
+        return self.target_interval == 0 and self.budget == null and
+            self.minors_since_major < minors and
+            (self.old_count >= 16 * 1024 or (self.batch_nursery and self.repeatedBatches())) and
+            self.old_count < self.promotion_limit and
+            self.external_in_minors +| self.external_since_gc < bytes;
     }
 
     fn rescanOwner(self: *Heap, obj: *Object) !bool {
-        std.debug.assert(obj.header.old and !obj.clean);
+        std.debug.assert(obj.header.old and !obj.flags.clean);
         self.rescanned += 1;
         try self.trace(obj);
-        // Explicit minors may leave young children in the nursery.
+        // Aging can leave young children in the nursery.
         if (self.age_survivors or !obj.trackable()) return true;
-        obj.clean = true;
+        obj.flags.clean = true;
         return false;
     }
 
     pub fn beginCollection(self: *Heap, set: *Remembered, young_only: bool, age_survivors: bool) !void {
         std.debug.assert(!age_survivors or young_only);
         self.minor = young_only;
-        self.age_survivors = age_survivors;
+        self.age_survivors = age_survivors or (young_only and self.batch_nursery and self.repeatedBatches());
         if (young_only) {
+            try set.traceIndices(self);
             // Only cells written since the last collection are listed.
             var current = self.old_cells;
             while (current) |c| : (current = c.old_next) {
@@ -2359,6 +3151,7 @@ pub const Heap = struct {
         }
         if (!young_only) {
             // The sweep will record only surviving owners.
+            set.indices.clearRetainingCapacity();
             set.owners.clearRetainingCapacity();
             set.overflow = false;
             return;
@@ -2370,7 +3163,7 @@ pub const Heap = struct {
             for (self.members[0..self.old_count]) |h| {
                 if (h.kind != .object) continue;
                 const obj: *Object = @alignCast(@fieldParentPtr("header", h));
-                if (!obj.clean and try self.rescanOwner(obj)) set.record(obj);
+                if (!obj.flags.clean and try self.rescanOwner(obj)) set.record(obj);
             }
             return;
         }
@@ -2385,17 +3178,42 @@ pub const Heap = struct {
         set.owners.items.len = keep;
     }
 
+    /// Marking can run out of memory while growing the worklist or
+    /// queuing a finalizer. Nothing has been swept yet. Reset all marks,
+    /// including leaves that never entered the worklist. A nursery scan
+    /// may already have marked owners clean in anticipation of promotion,
+    /// or a major collection may have discarded the remembered set.
+    pub fn abortMark(self: *Heap, set: *Remembered) void {
+        self.gray.clearRetainingCapacity();
+        self.code_gray = null;
+        for (self.members[0..self.live]) |h| {
+            h.marked = false;
+            if (h.old and h.kind == .object) {
+                const obj: *Object = @alignCast(@fieldParentPtr("header", h));
+                obj.flags.clean = false;
+            }
+        }
+        // Reuse the allocation-free fallback for a full remembered set.
+        set.indices.clearRetainingCapacity();
+        set.owners.clearRetainingCapacity();
+        set.overflow = true;
+        self.minor = false;
+        self.age_survivors = false;
+    }
+
     fn promote(self: *Heap, h: *Header) void {
-        if (!h.old) self.promoted += 1;
-        h.old = true;
+        if (!h.old) {
+            self.promoted += 1;
+            h.old = true;
+        }
         switch (h.kind) {
             .object => {
                 const o: *Object = @alignCast(@fieldParentPtr("header", h));
-                if (o.clean) return;
+                if (o.flags.clean) return;
                 // An object promoted on its second pass can point to
                 // younger survivors. Trace it on the next pass as well.
-                o.clean = !self.age_survivors and o.trackable();
-                if (!o.clean and o.realm != null) o.enqueue();
+                o.flags.clean = !self.age_survivors and o.trackable();
+                if (!o.flags.clean and o.realm != null) o.enqueue();
             },
             .cell => {
                 const c: *val.Cell = @alignCast(@fieldParentPtr("header", h));
@@ -2425,7 +3243,7 @@ pub const Heap = struct {
             }
             if (h.kind != .object) continue;
             const o: *Object = @alignCast(@fieldParentPtr("header", h));
-            if (o.clean) {
+            if (o.flags.clean) {
                 std.debug.assert(o.trackable());
                 try self.trace(o);
                 std.debug.assert(self.gray.items.len == 0 and self.code_gray == null);
@@ -2455,9 +3273,24 @@ pub const Heap = struct {
         if (!self.validReference(value)) return false;
         if (!value.isObject()) return true;
         const obj = Object.from(value);
+        switch (obj.header.storage) {
+            .interned => return false,
+            .function => if (obj.data != .function) return false,
+            .normal => if (obj.data == .array or obj.data == .function) return false,
+            .record, .pair => if (obj.data != .ordinary) return false,
+            .small_array, .large_array => if (obj.data != .array) return false,
+        }
+        if (obj.elementStorage() == .embedded or obj.elementStorage() == .numeric_inline) {
+            if (obj.header.storage != .small_array or obj.itemSlice().ptr != obj.localSlots()) return false;
+        }
         if (!self.validReference(obj.proto)) return false;
         if (obj.props.layout) |layout| {
             if (obj.shape != shapes.array and obj.shape != layout.id) return false;
+            if (shapes.inlineSlots(layout.id)) {
+                if (obj.data != .ordinary) return false;
+                const fields = obj.inlineSlots();
+                if (layout.capacity() > fields.len or layout.names.len > layout.capacity() or obj.props.storage.slots != fields.ptr) return false;
+            }
         } else if (obj.shape != shapes.dictionary and obj.shape != shapes.array) return false;
         if (obj.props.descriptions()) |fields| {
             if (fields.len != obj.props.count()) return false;
@@ -2468,8 +3301,8 @@ pub const Heap = struct {
             const d = obj.props.at(i);
             for ([_]V{ d.symbol, d.value, d.get, d.set }) |v| if (!self.validReference(v)) return false;
         }
-        if (obj.items.items.len > obj.items.capacity) return false;
-        for (obj.items.items) |v| if (!self.validReference(v)) return false;
+        if (!obj.isRecord() and obj.itemSlice().len > obj.itemList().capacity) return false;
+        for (obj.itemSlice()) |v| if (!self.validReference(v)) return false;
         return true;
     }
 
@@ -2501,23 +3334,109 @@ pub const Heap = struct {
         owners.items.len = live;
     }
 
-    // Consecutive inline records may die together. The unvisited prefix
-    // of the allocation index proves which page slots still belong to
-    // this collection, including at the young generation boundary.
-    const DeadRecords = struct {
-        entries: []const *Header,
+    const Records = @import("pool.zig").PoolWithMetadata(Wide, FreshRecords);
+    const Pairs = @import("pool.zig").PoolWithMetadata(Pair, FreshRecords);
 
-        fn embedded(obj: *const Object) bool {
-            return obj.data == .ordinary and shapes.inlineSlots(obj.shape) and obj.items.capacity == 0;
+    // A call to createBatch publishes consecutive slots as consecutive
+    // entries. Record a few such runs per page, only until the next sweep
+    // can compact the index. A live record or a property allocation
+    // cancels the shortcut for the entire page. Extra runs take the
+    // checked path, so a full list cannot block allocation.
+    const FreshRecords = struct {
+        epoch: u64 = 0,
+        count: u8 = 0,
+        runs: [3]struct { end: usize, len: usize } = undefined,
+
+        fn append(page: *FreshRecords, epoch: u64, end: usize, len: usize) void {
+            if (page.epoch != epoch) {
+                page.count = 0;
+                page.epoch = epoch;
+            }
+            if (page.count == page.runs.len) return;
+            page.runs[page.count] = .{ .end = end, .len = len };
+            page.count += 1;
         }
 
-        pub fn take(run: *DeadRecords, obj: *Object) bool {
-            if (run.entries.len == 0 or run.entries[run.entries.len - 1] != &obj.header) return false;
-            if (obj.header.marked or !embedded(obj)) return false;
-            run.entries.len -= 1;
-            return true;
+        fn preceding(page: *FreshRecords, epoch: u64, end: usize) usize {
+            if (page.epoch != epoch) return 0;
+            while (page.count > 0) {
+                const last = page.runs[page.count - 1];
+                if (last.end < end) break;
+                page.count -= 1;
+                if (last.end == end) return last.len - 1;
+            }
+            return 0;
         }
     };
+
+    // The unvisited prefix of the allocation index bounds each release,
+    // including at the young generation boundary.
+    const DeadRecords = struct {
+        entries: []const *Header,
+        preceding: usize,
+
+        fn embedded(obj: *const Object) bool {
+            return obj.isRecord() and (shapes.inlineSlots(obj.shape) or obj.deferredArray());
+        }
+
+        pub fn takeSuffix(run: *DeadRecords, slots: anytype) usize {
+            const limit = @min(slots.len, run.entries.len);
+            if (run.preceding != 0 and run.preceding <= limit) {
+                // Verify the full proof independently in checked builds.
+                if (std.debug.runtime_safety) {
+                    const batch = slots[slots.len - run.preceding ..];
+                    for (batch, run.entries[run.entries.len - batch.len ..]) |*rec, h| {
+                        const obj = &rec.object;
+                        std.debug.assert(h == &obj.header and obj.array_flags.fresh_batch);
+                        std.debug.assert(!h.marked and embedded(obj));
+                    }
+                }
+                return run.preceding;
+            }
+            var n: usize = 0;
+            while (n < limit) : (n += 1) {
+                const obj = &slots[slots.len - 1 - n].object;
+                if (run.entries[run.entries.len - 1 - n] != &obj.header) break;
+                if (obj.header.marked or !embedded(obj)) break;
+            }
+            return n;
+        }
+    };
+
+    inline fn prefetchSweep(self: *Heap, first: usize, i: usize) void {
+        // Decisions about promotion and batched reclamation use both the
+        // header and the shape. Keep speculative reads inside an aligned
+        // page even when this entry is a much smaller string or cell.
+        if (i - first >= 48) {
+            const ahead = self.members[i - 48];
+            @prefetch(ahead, .{ .locality = 3, .rw = .write });
+            const mask = @sizeOf(@import("pool.zig").Pages.Block) - 1;
+            const address = @intFromPtr(ahead);
+            if (address & mask <= mask - @offsetOf(Object, "shape"))
+                @prefetch(@as(*const u8, @ptrFromInt(address + @offsetOf(Object, "shape"))), .{ .locality = 3 });
+        }
+    }
+
+    // Return the number of adjacent entries consumed. At shutdown every
+    // entry is dead, and the same page and ownership checks still apply.
+    inline fn releaseDead(self: *Heap, h: *Header, first: usize, i: usize, comptime traced: bool) usize {
+        if (h.kind == .object) {
+            const obj: *Object = @alignCast(@fieldParentPtr("header", h));
+            if (DeadRecords.embedded(obj)) {
+                var run = DeadRecords{
+                    .entries = self.members[first..i],
+                    .preceding = if (traced and obj.array_flags.fresh_batch)
+                        obj.batchPage().preceding(self.collections, i + 1)
+                    else
+                        0,
+                };
+                if (obj.header.storage == .pair) return self.pairs.destroyBatch(&self.pages, @fieldParentPtr("object", obj), &run);
+                return self.objects.destroyBatch(&self.pages, @fieldParentPtr("object", obj), &run);
+            }
+        }
+        self.destroy(h);
+        return 1;
+    }
 
     pub fn reclaim(self: *Heap) void {
         // Only compact after successful marking. Every pointer removed here
@@ -2527,6 +3446,7 @@ pub const Heap = struct {
         @memset(&self.small_strings, null);
         @memset(&self.key_slots, .{});
         @memset(&self.dictionary_slots, .{});
+        @memset(&self.enumeration_keys, .{});
         // Sweep in reverse allocation order so whole dead runs can be
         // returned to a pool. Survivors accumulate at the high end, never
         // overwriting an unvisited entry. Only index entries move.
@@ -2544,7 +3464,7 @@ pub const Heap = struct {
         var write = self.live;
         while (i > first) {
             i -= 1;
-            if (i - first >= 16) @prefetch(self.members[i - 16], .{ .locality = 1 });
+            self.prefetchSweep(first, i);
             const h = self.members[i];
             if (h.marked) {
                 if (i >= mature) {
@@ -2555,16 +3475,7 @@ pub const Heap = struct {
                 if (write != i) self.members[write] = h;
                 continue;
             }
-            if (h.kind == .object) {
-                const obj: *Object = @alignCast(@fieldParentPtr("header", h));
-                if (DeadRecords.embedded(obj)) {
-                    var run = DeadRecords{ .entries = self.members[first..i] };
-                    const n = self.objects.destroyBatch(&self.pages, obj, &run);
-                    i -= n - 1;
-                    continue;
-                }
-            }
-            self.destroy(h);
+            i -= self.releaseDead(h, first, i, true) - 1;
         }
         const dead = write - first;
         if (dead != 0) std.mem.copyForwards(*Header, self.members[first..], self.members[write..self.live]);
@@ -2572,32 +3483,125 @@ pub const Heap = struct {
         self.freed += dead;
         self.old_count = self.live - young;
         self.survivor_end = self.live;
-        self.age_survivors = false;
         if (!self.minor and self.members.len > 4 *| @max(8192, self.live)) {
             const keep = @max(8192, self.live +| 4096);
             if (self.a.remap(self.members, keep)) |smaller| self.members = smaller;
         }
-        self.external_since_gc = 0;
         self.collections += 1;
         if (self.minor) {
+            self.external_in_minors +|= self.external_since_gc;
             self.minor_collections += 1;
             self.minors_since_major +|= 1;
         } else {
+            self.external_in_minors = 0;
             self.major_limit = @max(self.live +| 32768, self.live *| 2);
+            self.promotion_limit = self.live +| @min(self.live / 4, 32768);
             self.minors_since_major = 0;
             self.pages.decay();
         }
-        self.minor = false;
+        self.external_since_gc = 0;
         self.scheduleCollection(0);
+        if (self.minor and !self.age_survivors) self.adjustForSurvival(first, dead);
+        // A large result may stay reachable just until the next call
+        // replaces it. Allow a second pass only after measuring low
+        // survival. Reconsider after every collection and keep the
+        // normal byte threshold and major collection limit.
+        self.batch_nursery = self.repeatedBatches() and self.live < 4 * min_nursery and
+            (if (self.minor) self.live - first <= dead / 3 else self.batch_nursery and self.live <= min_nursery);
+        if (self.batch_nursery) self.threshold = self.live +| 3 * min_nursery;
+        self.batch_records = 0;
+        self.age_survivors = false;
+        self.minor = false;
+    }
+
+    fn repeatedBatches(self: *const Heap) bool {
+        return self.batch_records >= min_nursery / 2 and self.target_interval == 0 and self.budget == null;
+    }
+
+    // When nearly a whole nursery survives, repeatedly tracing and
+    // promoting it saves little. Combine the remaining allocation space
+    // of a normal sequence of minors into one interval ending in a major.
+    // Keep both the existing major limit and the external pressure check.
+    fn adjustForSurvival(self: *Heap, first: usize, dead: usize) void {
+        const span = usual_minors * max_nursery;
+        if (first < span or self.target_interval != 0 or self.budget != null or
+            self.external_in_minors >= external_limit) return;
+        const promoted = self.live - first;
+        if (promoted < 3 * max_nursery / 4 or dead > promoted / 8) return;
+        const remaining: usize = usual_minors -| self.minors_since_major;
+        self.major_limit = @min(self.major_limit, first +| (remaining + 1) * max_nursery);
+        self.threshold = @max(self.threshold, self.major_limit);
     }
 
     /// An explicit count applies once. Later collections return to the
     /// configured allocation interval or the adaptive nursery size.
     pub fn scheduleCollection(self: *Heap, after: usize) void {
-        const interval = if (self.target_interval == 0) std.math.clamp(self.live / 8, 4096, 32768) else self.target_interval;
+        const interval = if (self.target_interval == 0) std.math.clamp(self.live / 8, min_nursery, max_nursery) else self.target_interval;
         self.threshold = self.live +| (if (after == 0) interval else after);
+        // A few string builders or typed arrays can grow much faster than
+        // the allocation count. Scale external growth with the last live
+        // set so that a small heap can reclaim those buffers promptly.
+        self.byte_threshold = if (after != 0 or self.target_interval != 0 or self.budget != null)
+            max_external
+        else
+            @min(max_external, @max(min_nursery, self.live) *| bytes_per_entry);
     }
 };
+
+test "external growth follows the live set unless collection timing is explicit" {
+    const a = std.testing.allocator;
+    var heap = Heap{ .a = a, .pages = .{ .a = a } };
+    defer heap.deinit();
+    const initial = Heap.min_nursery * Heap.bytes_per_entry;
+    try std.testing.expectEqual(initial, heap.byte_threshold);
+    heap.live = 3 * Heap.min_nursery;
+    heap.scheduleCollection(0);
+    try std.testing.expectEqual(initial * 3, heap.byte_threshold);
+    heap.scheduleCollection(8);
+    try std.testing.expectEqual(Heap.max_external, heap.byte_threshold);
+    heap.target_interval = 100;
+    heap.scheduleCollection(0);
+    try std.testing.expectEqual(Heap.max_external, heap.byte_threshold);
+    heap.target_interval = 0;
+    heap.live = Heap.max_external / Heap.bytes_per_entry + 1;
+    heap.scheduleCollection(0);
+    try std.testing.expectEqual(Heap.max_external, heap.byte_threshold);
+    heap.live = 0;
+    heap.scheduleCollection(0);
+    try std.testing.expectEqual(initial, heap.byte_threshold);
+    var budget = Budget{ .parent = a, .limit = 1 << 20 };
+    heap.setBudget(&budget);
+    try std.testing.expectEqual(Heap.max_external, heap.byte_threshold);
+    heap.scheduleCollection(0);
+    try std.testing.expectEqual(Heap.max_external, heap.byte_threshold);
+}
+
+test "bound functions and iterators charge their own slots until reclaimed" {
+    const a = std.testing.allocator;
+    var budget = Budget{ .parent = a, .limit = 4096 };
+    var heap = Heap{ .a = a, .pages = .{ .a = a } };
+    defer heap.deinit();
+    heap.setBudget(&budget);
+
+    const bound = try heap.boundFunction(V.nil, V.undef, V.nil);
+    const kept = Object.from(bound).allocationSize();
+    try std.testing.expectEqual(@sizeOf(BoundRecord), kept);
+    try std.testing.expectEqual(kept, budget.used);
+    const it = try heap.object(V.nil, .{ .iterator = .{ .target = bound, .kind = .values } });
+    try std.testing.expectEqual(@sizeOf(IteratorRecord), Object.from(it).allocationSize());
+    try std.testing.expectEqual(kept + @sizeOf(IteratorRecord), budget.used);
+    try heap.mark(bound);
+    try heap.sweep();
+    try std.testing.expectEqual(kept, budget.used);
+    try heap.sweep();
+    try std.testing.expectEqual(0, budget.used);
+
+    budget.limit = @min(@sizeOf(BoundRecord), @sizeOf(IteratorRecord)) - 1;
+    try std.testing.expectError(error.OutOfMemory, heap.boundFunction(V.nil, V.undef, V.nil));
+    try std.testing.expectError(error.OutOfMemory, heap.iteratorRecord(V.nil, .{ .target = V.undef, .kind = .values }));
+    try std.testing.expectEqual(0, heap.live);
+    try std.testing.expectEqual(0, budget.used);
+}
 
 test "compact descriptor tracks bound name length independently of mutation" {
     if (@sizeOf(usize) == 8) try std.testing.expectEqual(5 * @sizeOf(V), @sizeOf(Descriptor));
@@ -2641,6 +3645,86 @@ test "a weak concatenation cache checks the entire result and is cleared by swee
     try std.testing.expectEqualStrings("prefix-long text A with a common tail", first.bytes());
 }
 
+test "private string growth preserves prefixes on both allocation failures" {
+    var fail = std.testing.FailingAllocator.init(std.testing.allocator, .{});
+    var heap = Heap{ .a = fail.allocator(), .pages = .{ .a = fail.allocator() } };
+    defer heap.deinit();
+    const a = try heap.string("prefix-", false);
+    const b = try heap.string("final", false);
+    const c = try heap.string("12345678901234567890", false);
+    const result = try heap.appendPrivate(a, b, false);
+    const same = try heap.string("prefix-final", false);
+    try std.testing.expect(!same.is(result));
+    try std.testing.expect(heap.live == 5);
+
+    inline for (.{ "prefix-final", "prefix-final12345678901234567890" }) |prior| {
+        const external = heap.external_since_gc;
+        fail.fail_index = fail.alloc_index;
+        fail.resize_fail_index = fail.resize_index;
+        try std.testing.expectError(error.OutOfMemory, heap.appendPrivate(result, c, true));
+        try std.testing.expectEqual(external, heap.external_since_gc);
+        try std.testing.expectEqualStrings(prior, result.bytes());
+        try std.testing.expectEqual(prior.len, result.ptr(val.String).length);
+        fail.fail_index = std.math.maxInt(usize);
+        fail.resize_fail_index = std.math.maxInt(usize);
+        try std.testing.expect(result.is(try heap.appendPrivate(result, c, true)));
+        try std.testing.expectEqualStrings(prior ++ "12345678901234567890", result.bytes());
+        try std.testing.expectEqualStrings("prefix-final", same.bytes());
+    }
+    try heap.mark(result);
+    try heap.sweep();
+    try std.testing.expectEqual(1, heap.live);
+    try std.testing.expectEqual(52, result.bytes().len);
+}
+
+test "long private appends preserve shared prefixes and survive index allocation failure" {
+    var fail = std.testing.FailingAllocator.init(std.testing.allocator, .{});
+    var heap = Heap{ .a = fail.allocator(), .pages = .{ .a = fail.allocator() } };
+    defer heap.deinit();
+    const ascii: [128]u8 = @splat('x');
+    const eight = "éééééééé";
+    const wide = eight ++ eight ++ eight ++ eight;
+    const a = try heap.string(&ascii, false);
+    const b = try heap.string("y", false);
+    const c = try heap.string(wide, false);
+    const prefix = try heap.appendPrivate(a, b, false);
+    const result = try heap.appendPrivate(prefix, b, false);
+    const s = result.ptr(val.String);
+    const buffer = s.storage.large.source.buffer.?;
+    try std.testing.expectEqual(2, buffer.refs);
+
+    const external = heap.external_since_gc;
+    fail.fail_index = fail.alloc_index;
+    try std.testing.expectError(error.OutOfMemory, heap.appendPrivate(result, c, true));
+    try std.testing.expectEqual(external, heap.external_since_gc);
+    try std.testing.expectEqual(130, buffer.used);
+    try std.testing.expectEqual(130, s.length);
+    try std.testing.expectEqualStrings(&ascii ++ "yy", s.data);
+    fail.fail_index = std.math.maxInt(usize);
+    try std.testing.expect(result.is(try heap.appendPrivate(result, c, true)));
+    try std.testing.expectEqual(162, s.length);
+    try std.testing.expectEqual(190, s.offset(160));
+
+    // Crossing the buffer boundary needs a new owner, bytes and index.
+    // The old value is still a root even if any one of them fails.
+    try heap.mark(result);
+    for (0..3) |i| {
+        fail.fail_index = fail.alloc_index + i;
+        try std.testing.expectError(error.OutOfMemory, heap.appendPrivate(result, c, true));
+        try std.testing.expectEqual(2, buffer.refs);
+        try std.testing.expectEqual(194, buffer.used);
+        try std.testing.expectEqualStrings("yéé", s.slice(129, 132));
+    }
+    fail.fail_index = std.math.maxInt(usize);
+    try std.testing.expect(result.is(try heap.appendPrivate(result, c, true)));
+    try std.testing.expectEqual(1, buffer.refs);
+    try std.testing.expectEqualStrings(&ascii ++ "y", prefix.bytes());
+    try heap.sweep();
+    try std.testing.expectEqual(1, heap.live);
+    try std.testing.expectEqualStrings(&ascii ++ "yy" ++ wide ++ wide, s.data);
+    try std.testing.expectEqual(192, s.unitsBefore(254));
+}
+
 test "allocation index growth failure leaves the live heap intact" {
     var fail = std.testing.FailingAllocator.init(std.testing.allocator, .{});
     var heap = Heap{ .a = fail.allocator(), .pages = .{ .a = fail.allocator() } };
@@ -2665,6 +3749,109 @@ test "allocation index growth failure leaves the live heap intact" {
     try std.testing.expectEqualStrings("retained", linked.ptr(val.Cell).value.bytes());
     try heap.sweep();
     try std.testing.expectEqual(0, heap.live);
+}
+
+test "extra nursery cycles require stable old and external storage" {
+    const a = std.testing.allocator;
+    const expect = std.testing.expect;
+    var heap = Heap{ .a = a, .pages = .{ .a = a } };
+    defer heap.deinit();
+    const count = 16 * 1024;
+    for (0..count) |i| try heap.mark(try heap.cell(V.int(i)));
+    try heap.sweep();
+    try std.testing.expectEqual(count, heap.old_count);
+    try std.testing.expectEqual(count + count / 4, heap.promotion_limit);
+    heap.minors_since_major = 8;
+    try expect(heap.canCollectYoung());
+    heap.target_interval = 100;
+    try expect(!heap.canCollectYoung());
+    heap.target_interval = 0;
+    var budget = Budget{ .parent = a, .limit = 1 << 24 };
+    heap.budget = &budget;
+    try expect(!heap.canCollectYoung());
+    heap.budget = null;
+    heap.minors_since_major = 24;
+    try expect(!heap.canCollectYoung());
+    heap.minors_since_major = 23;
+    heap.external_in_minors = 7 * 1024 * 1024;
+    try expect(heap.canCollectYoung());
+    heap.external_since_gc = 1024 * 1024;
+    try expect(!heap.canCollectYoung());
+    heap.external_since_gc = 0;
+    heap.promotion_limit = heap.old_count;
+    try expect(!heap.canCollectYoung());
+    try heap.sweep();
+    try std.testing.expectEqual(0, heap.external_in_minors);
+    try expect(!heap.canCollectYoung());
+}
+
+test "a small nursery defers full collections only during repeated low-survival batches" {
+    const a = std.testing.allocator;
+    var heap = Heap{ .a = a, .pages = .{ .a = a } };
+    defer heap.deinit();
+    for (0..100) |i| try heap.mark(try heap.cell(V.int(i)));
+    try heap.sweep();
+    heap.minors_since_major = Heap.usual_minors;
+    heap.batch_records = Heap.min_nursery;
+    try std.testing.expect(!heap.canCollectYoung());
+    heap.batch_nursery = true;
+    try std.testing.expect(heap.canCollectYoung());
+    heap.target_interval = 100;
+    try std.testing.expect(!heap.canCollectYoung());
+    heap.target_interval = 0;
+    var budget = Budget{ .parent = a, .limit = 1 << 22 };
+    heap.budget = &budget;
+    try std.testing.expect(!heap.canCollectYoung());
+    heap.budget = null;
+    heap.batch_records = 0;
+    try std.testing.expect(!heap.canCollectYoung());
+}
+
+test "high nursery survival combines intervals within the normal major limit" {
+    const a = std.testing.allocator;
+    const expect = std.testing.expect;
+    const first = Heap.max_nursery * Heap.usual_minors;
+    const end = first + Heap.max_nursery;
+    const normal = end + Heap.max_nursery;
+    // The scheduling decision only uses counters after a completed sweep.
+    var heap = Heap{
+        .a = a,
+        .pages = .{ .a = a },
+        .live = end,
+        .minors_since_major = 1,
+        .major_limit = first * 3,
+    };
+    heap.scheduleCollection(0);
+    heap.adjustForSurvival(first, Heap.max_nursery / 4);
+    try expect(heap.threshold == normal);
+    heap.adjustForSurvival(first + Heap.max_nursery / 2, 0);
+    try expect(heap.threshold == normal);
+    heap.external_in_minors = Heap.external_limit;
+    heap.adjustForSurvival(first, 0);
+    try expect(heap.threshold == normal);
+    heap.external_in_minors = 0;
+    var budget = Budget{ .parent = a, .limit = 1 << 30 };
+    heap.budget = &budget;
+    heap.adjustForSurvival(first, 0);
+    try expect(heap.threshold == normal);
+    heap.budget = null;
+    heap.target_interval = 17;
+    heap.scheduleCollection(0);
+    heap.adjustForSurvival(first, 0);
+    try expect(heap.threshold == end + 17);
+    heap.target_interval = 0;
+    heap.adjustForSurvival(first, 0);
+    try expect(heap.threshold == 2 * first and heap.major_limit == heap.threshold);
+    heap.scheduleCollection(0);
+    heap.minors_since_major = 3;
+    heap.adjustForSurvival(first, 0);
+    try expect(heap.threshold == first + 6 * Heap.max_nursery);
+    heap.scheduleCollection(0);
+    heap.major_limit = normal + 1;
+    heap.adjustForSurvival(first, 0);
+    try expect(heap.threshold == normal + 1);
+    heap.scheduleCollection(42);
+    try expect(heap.threshold == end + 42);
 }
 
 test "reverse sweep keeps survivor order across page boundaries and index shrink" {
@@ -2705,8 +3892,8 @@ test "tracing lookahead drains delayed edges, cycles and short tails" {
         _ = try heap.plain(V.nil, .ordinary);
         parent = child;
     }
-    // The root fans out far enough to wrap the pending queue before
-    // either stack empties. The chain tests a partially filled tail.
+    // Repeat the same edge in many fields. The chain also tests
+    // partially filled batches and cycles through the root.
     for (0..37) |i| {
         var key: [16]u8 = undefined;
         const name = try std.fmt.bufPrint(&key, "also{d}", .{i});
@@ -2726,14 +3913,150 @@ test "tracing lookahead drains delayed edges, cycles and short tails" {
     try std.testing.expectEqual(0, heap.live);
 }
 
-test "consecutive string slots cover every key cache bucket in both build modes" {
+test "both tracing queues survive a retry after mark stack growth fails" {
+    var fail = std.testing.FailingAllocator.init(std.testing.allocator, .{});
+    const a = fail.allocator();
+    var heap = Heap{ .a = a, .pages = .{ .a = a } };
+    defer heap.deinit();
+    var set = Remembered{ .allocator = a };
+    defer set.deinit();
+    var q = Heap.Lookahead{};
+    var roots: [q.objects.entries.len + 5]V = undefined;
+    var cells: [roots.len]V = undefined;
+    for (&roots, &cells, 0..) |*root, *cell, i| {
+        root.* = try heap.plain(V.nil, .ordinary);
+        var name: [32]u8 = undefined;
+        const key = try std.fmt.bufPrint(&name, "\xff{d}:key", .{i});
+        cell.* = try heap.cell(try heap.string(key, true));
+    }
+    _ = try heap.plain(V.nil, .ordinary);
+
+    // Fill both queues, then fail after a few visits have been committed.
+    try heap.gray.ensureTotalCapacityPrecise(a, 2);
+    for (roots[0..q.objects.entries.len], cells[0..q.others.entries.len]) |object, cell| {
+        try q.push(&heap, object);
+        try q.push(&heap, cell);
+    }
+    fail.fail_index = fail.alloc_index;
+    fail.resize_fail_index = fail.resize_index;
+    try std.testing.expectError(error.OutOfMemory, q.flush(&heap));
+    try std.testing.expect(heap.gray.items.len > 0);
+    try std.testing.expect(!roots[heap.gray.items.len].ptr(Header).marked);
+    heap.abortMark(&set);
+    fail.fail_index = std.math.maxInt(usize);
+    fail.resize_fail_index = std.math.maxInt(usize);
+
+    // Retry from the roots, including the final partial batches. Cells
+    // require another visit to keep their symbol values alive.
+    q = .{};
+    for (roots, cells) |object, cell| {
+        try q.push(&heap, object);
+        try q.push(&heap, cell);
+    }
+    try heap.drainWork(&q);
+    try std.testing.expect(!q.pending());
+    try heap.sweep();
+    try std.testing.expectEqual(3 * roots.len, heap.live);
+    try heap.sweep();
+    try std.testing.expectEqual(0, heap.live);
+}
+
+test "colliding short strings compare overlapping words and the middle of longer keys" {
+    var h = Heap{ .a = std.testing.allocator, .pages = .{ .a = std.testing.allocator } };
+    defer h.deinit();
+    const pairs = [_][2]Name{
+        .{ "0066", "0092" },
+        .{ "0047a", "0088a" },
+        .{ "0059aa", "0101aa" },
+        .{ "0022aaa", "0109aaa" },
+        .{ "0071aaaa", "0100aaaa" },
+        .{ "aaaa0058", "aaaa0087" },
+        .{ "abcdXefgh", "abcdYefgh" },
+    };
+    for (pairs) |pair| {
+        try std.testing.expectEqual(Heap.shortKey(pair[0]), Heap.shortKey(pair[1]));
+        const first = try h.string(pair[0], false);
+        const second = try h.string(pair[1], false);
+        try std.testing.expectEqualStrings(pair[0], first.bytes());
+        try std.testing.expectEqualStrings(pair[1], second.bytes());
+        try std.testing.expect(second.is(try h.string(pair[1], false)));
+    }
+}
+
+test "inline integer joins check the full key and reuse only the correct operand order" {
+    var h = Heap{ .a = std.testing.allocator, .pages = .{ .a = std.testing.allocator } };
+    defer h.deinit();
+    const a = try h.string("a\xc3\xa9", false);
+    const b = try h.string("aYZ", false);
+    const first = try h.joinInteger(a, a.ptr(val.String), -57, "-57");
+    try std.testing.expect(first.is(try h.joinInteger(a, a.ptr(val.String), -57, "-57")));
+    const other = try h.joinInteger(b, b.ptr(val.String), -57, "-57");
+    const reversed = try h.joinInteger(V.int(-57), b.ptr(val.String), -57, "-57");
+    try std.testing.expectEqualStrings("a\xc3\xa9-57", first.bytes());
+    try std.testing.expectEqual(5, first.ptr(val.String).length);
+    try std.testing.expectEqualStrings("aYZ-57", other.bytes());
+    try std.testing.expectEqualStrings("-57aYZ", reversed.bytes());
+}
+
+test "decimal index strings keep their own digits across format boundaries" {
+    var h = Heap{ .a = std.testing.allocator, .pages = .{ .a = std.testing.allocator } };
+    defer h.deinit();
+    const indices = [_]usize{ 0, 9, 10, 99, 100, 999, 1000, 32767, 32768, std.math.maxInt(u32), std.math.maxInt(usize) };
+    var strings: [indices.len]V = undefined;
+    for (&strings, indices) |*s, i| s.* = try h.decimalString(i);
+    for (strings, indices) |s, i| {
+        var buffer: [20]u8 = undefined;
+        const digits = try std.fmt.bufPrint(&buffer, "{d}", .{i});
+        try std.testing.expectEqualStrings(digits, s.bytes());
+        try std.testing.expectEqual(digits.len, s.ptr(val.String).length);
+    }
+}
+
+test "consecutive string slots cover every key cache set in both build modes" {
     inline for (.{ KeySlot, DictionarySlot }) |Slot| {
-        var seen: [Slot.count]bool = @splat(false);
-        for (0..Slot.count) |i| {
+        const sets = if (Slot == KeySlot) KeySlot.sets else Slot.count;
+        var seen: [sets]bool = @splat(false);
+        for (0..sets) |i| {
             const offset = @sizeOf(val.String) * i;
-            const bucket = (offset >> key_shift) & (Slot.count - 1);
+            const bucket = if (Slot == KeySlot) KeySlot.index(.{ .bits = offset }) else (offset >> key_shift) & (sets - 1);
             try std.testing.expect(!seen[bucket]);
             seen[bucket] = true;
         }
     }
+}
+
+test "stable old graphs defer full traces within promotion, byte and cycle bounds" {
+    const a = std.testing.allocator;
+    const expect = std.testing.expect;
+    var heap = Heap{
+        .a = a,
+        .pages = .{ .a = a },
+        .live = 1 << 20,
+        .old_count = 1 << 20,
+        .promotion_limit = (1 << 20) + 32768,
+        .major_limit = 2 << 20,
+        .minors_since_major = 63,
+        .external_in_minors = (16 << 20) - 1,
+    };
+    try expect(heap.canCollectYoung());
+    heap.external_since_gc = 1;
+    try expect(!heap.canCollectYoung());
+    heap.external_since_gc = 0;
+    heap.minors_since_major = 64;
+    try expect(!heap.canCollectYoung());
+    heap.old_count = 16 << 20;
+    heap.live = heap.old_count;
+    heap.major_limit = heap.live * 2;
+    heap.promotion_limit = heap.live + 32768;
+    heap.minors_since_major = 191;
+    try expect(heap.canCollectYoung());
+    heap.minors_since_major = 192;
+    try expect(!heap.canCollectYoung());
+    heap.minors_since_major = 25;
+    heap.external_in_minors = 64 << 20;
+    try expect(!heap.canCollectYoung());
+    heap.external_in_minors = 0;
+    heap.old_count = heap.promotion_limit;
+    heap.live = heap.old_count;
+    try expect(!heap.canCollectYoung());
 }

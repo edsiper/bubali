@@ -96,7 +96,7 @@ pub const State = struct {
             for (props.keys(), 0..) |key, i| {
                 const v = props.at(i).value;
                 if (v.is(V.undef) or key[0] == '_') continue;
-                try vm.put(out, key, if (v.isObject() and Object.from(v).data == .array) try vm.array(Object.from(v).items.items) else v);
+                try vm.put(out, key, if (v.isObject() and Object.from(v).data == .array) try vm.array(Object.from(v).itemSlice()) else v);
             }
         }
         return out;

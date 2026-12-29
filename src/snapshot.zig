@@ -16,7 +16,7 @@ const Reader = fmt.Reader;
 pub const Error = fmt.Error;
 
 fn checkIdle(vm: *const VM, shell: ?*Shell) Error!void {
-    if (vm.frame != null or vm.call_depth != 0 or vm.gc_block != 0 or vm.draining_jobs or vm.active_job != null or
+    if (vm.frame != null or vm.call_depth != 0 or vm.gc_block != 0 or vm.draining_jobs or vm.active_job or
         vm.running_finalizer or vm.managed_depth != 0 or vm.register_top != 0 or vm.tail_roots != null or vm.wasm_run != null or
         vm.waiters.items.len != 0 or vm.realm.profiler.recording != null) return error.SnapshotBusy;
     if (vm.realms != vm.realm or vm.realm.next != null or vm.realm.shadow or !vm.realm.detached_bindings.is(V.undef) or
@@ -62,8 +62,9 @@ fn saveRoots(vm: *VM, w: *Writer, programs: *const Programs) Error!void {
         var it = set.keyIterator();
         while (it.next()) |v| try w.value(v.*);
     }
-    try w.count(vm.jobs.items.len);
-    for (vm.jobs.items) |job| try w.write(job);
+    try w.count(vm.jobs.len);
+    var jobs = vm.jobs.iterator();
+    while (jobs.next()) |job| try w.write(job);
     try w.count(vm.symbol_registry.count());
     var symbols = vm.symbol_registry.iterator();
     while (symbols.next()) |entry| {
@@ -168,7 +169,16 @@ fn loadRoots(vm: *VM, r: *Reader, programs: *const Programs) Error!void {
     for (0..try r.count(35)) |_| {
         const job = try r.read(rt.Job);
         if (!graph.resultSlot(job.result)) return error.InvalidSnapshot;
-        try vm.jobs.append(a, job);
+        if (job.action == .intrinsic and (job.empty_args or !graph.is(job.result, .promise)))
+            return error.InvalidSnapshot;
+        if (job.action == .resume_task) {
+            if (job.empty_args or job.reject or !job.result.is(V.undef) or !graph.is(job.callback, .generator))
+                return error.InvalidSnapshot;
+            const g = mem.Object.from(job.callback).data.generator;
+            if (g.state != .suspended or mem.Object.from(g.callee).data.function.code.insts[g.pc - 1].op != .await_value)
+                return error.InvalidSnapshot;
+        }
+        try vm.jobs.pushBack(a, job);
     }
     for (0..try r.count(12)) |_| {
         const key = try r.bytes();

@@ -91,15 +91,19 @@ pub const Value = extern struct {
 
 pub const Header = struct {
     /// Guards property storage on objects. On heap strings the same word
-    /// caches the content hash used by Map and Set. On cells it is nonzero
+    /// caches the content hash for collections and search. On cells it is nonzero
     /// after promotion, until the next store.
     revision: u32 align(8) = 0,
     marked: bool = false,
     old: bool = false,
     kind: enum { literal, string, symbol, bigint, object, cell, substring },
-    // Only for literal strings entered in their compiler's per-unit
-    // intern table. Folded constants and runtime strings stay unmarked.
-    interned: bool = false,
+    storage: Storage = .normal,
+
+    // A string's native identity guard reads this byte as a boolean.
+    // Only literals interned by their compiler have a nonzero tag.
+    // On objects the tag identifies the allocation for its entire life,
+    // even after property edits or growth into an external element buffer.
+    pub const Storage = enum(u8) { normal = 0, interned = 1, record, pair, large_array, small_array, function };
 };
 /// A weak, per-engine UTF-16 view of a frequently read block. Clear both
 /// keys before sweeping any strings or program literals. A single isolated
@@ -203,7 +207,7 @@ pub const AppendBuffer = struct {
 /// strings keep a sparse index so successive UTF-16 lookups stay linear.
 pub const String = struct {
     const stride = 32;
-    const inline_capacity = 24;
+    pub const inline_capacity = 24;
     header: Header,
     data: []const u8,
     storage: union {
@@ -220,6 +224,16 @@ pub const String = struct {
         },
     } = .{ .large = .{} },
     length: usize = 0,
+
+    pub fn hash(s: *String) u32 {
+        if (s.header.revision != 0) return s.header.revision;
+        const h: u32 = @truncate(std.hash.Wyhash.hash(0, s.data));
+        // Heap strings and substring views are immutable. Program and
+        // static literals can live in read-only storage, so leave them
+        // alone. A zero hash simply misses on the next lookup.
+        if (s.header.kind == .string or s.header.kind == .substring) s.header.revision = h;
+        return h;
+    }
 
     // Literal bytes are owned by their program. On a heap string that
     // needs no index, the same 24 bytes can hold the entire value.
@@ -250,7 +264,10 @@ pub const String = struct {
     }
 
     pub fn index(s: *String, a: std.mem.Allocator) !void {
-        s.length = text.len(s.data);
+        try s.indexLength(a, null);
+    }
+    pub fn indexLength(s: *String, a: std.mem.Allocator, length: ?usize) !void {
+        s.length = length orelse text.len(s.data);
         if (s.length == s.data.len or s.length < 128 or s.data.len > std.math.maxInt(u32)) return;
         const table = try a.alloc(u32, (s.length + stride - 1) / stride);
         var units: usize = 0;
@@ -261,7 +278,7 @@ pub const String = struct {
         }
         s.storage.large.checkpoints = table;
     }
-    pub fn append(s: *String, a: std.mem.Allocator, prefix: *const String, suffix: []const u8) !usize {
+    pub fn append(s: *String, a: std.mem.Allocator, prefix: *const String, suffix: []const u8, length: ?usize) !usize {
         const n = prefix.data.len + suffix.len;
         var allocated: usize = 0;
         const buffer: *AppendBuffer = blk: {
@@ -280,17 +297,42 @@ pub const String = struct {
             break :blk fresh;
         };
         errdefer buffer.release(a);
-        @memcpy(buffer.data[prefix.data.len..n], suffix);
-        const units = prefix.length + text.len(suffix);
-        s.* = .{ .header = .{ .kind = .string }, .storage = .{ .large = .{ .source = .{ .buffer = buffer } } }, .data = buffer.data[0..n], .length = units };
+        const units = length orelse (prefix.length + text.len(suffix));
+        s.* = .{ .header = .{ .kind = .string }, .storage = .{ .large = .{ .source = .{ .buffer = buffer } } }, .data = prefix.data, .length = prefix.length };
+        return allocated + try s.appendBytes(a, buffer, suffix, units);
+    }
+
+    /// Only a private accumulator may replace its own header's contents.
+    /// Existing prefixes can share the bytes before the append position.
+    pub inline fn extend(s: *String, a: std.mem.Allocator, suffix: []const u8, units: usize) !usize {
+        if (!s.isInline()) if (s.storage.large.source.buffer) |buffer| {
+            if (buffer.used == s.data.len and s.data.len + suffix.len <= buffer.data.len)
+                return s.appendBytes(a, buffer, suffix, units);
+        };
+        var next: String = undefined;
+        const allocated = try next.append(a, s, suffix, units);
+        next.header = s.header;
+        s.deinit(a);
+        s.* = next;
+        return allocated;
+    }
+
+    // Reserve the index before modifying the prefix. On allocation failure
+    // the existing header, byte range and checkpoint table remain usable.
+    inline fn appendBytes(s: *String, a: std.mem.Allocator, buffer: *AppendBuffer, suffix: []const u8, units: usize) !usize {
+        const before = s.data.len;
+        const n = before + suffix.len;
+        const reuse = buffer.checkpoints.len != 0;
+        var allocated: usize = 0;
+        if (units >= 128 and units != n and !reuse) {
+            buffer.checkpoints = try a.alloc(u32, (buffer.data.len + stride - 1) / stride);
+            allocated = buffer.checkpoints.len * @sizeOf(u32);
+        }
+        @memcpy(buffer.data[before..n], suffix);
+        s.data = buffer.data[0..n];
         if (units >= 128 and units != n) {
-            const reuse = buffer.checkpoints.len != 0;
-            if (!reuse) {
-                buffer.checkpoints = try a.alloc(u32, (buffer.data.len + stride - 1) / stride);
-                allocated += buffer.checkpoints.len * @sizeOf(u32);
-            }
-            var i = if (reuse) prefix.length else 0;
-            const begin = if (reuse) prefix.data.len else 0;
+            var i = if (reuse) s.length else 0;
+            const begin = if (reuse) before else 0;
             for (s.data[begin..], begin..) |c, byte| {
                 if (c & 0xc0 == 0x80) continue;
                 if (i % stride == 0) buffer.checkpoints[i / stride] = @intCast(byte);
@@ -298,6 +340,7 @@ pub const String = struct {
             }
             s.storage.large.checkpoints = buffer.checkpoints[0 .. (units + stride - 1) / stride];
         }
+        s.length = units;
         buffer.used = n;
         return allocated;
     }

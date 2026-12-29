@@ -25,8 +25,10 @@ pub const Options = struct {
     gc_interval: usize = 0,
     jit: bc.Mode = .auto,
     threshold: u32 = default_threshold,
-    /// Only initial, automatic loop tiering uses this cost estimate.
+    /// Allow automatic tiering to defer the initial loop transfer.
     adaptive_osr: bool = true,
+    /// Start all scripts in baseline code even with adaptive tiering.
+    baseline_first: bool = false,
     /// Explicit settings override dynamic priority and battery hints.
     efficiency_mode: ?bool = null,
     battery_saver_mode: ?bool = null,
@@ -135,6 +137,7 @@ pub const Stats = struct {
     regexp_loops: u64 = 0,
     regexp_matches: u64 = 0,
     regexp_fast_exec: u64 = 0,
+    regexp_index_reads: u64 = 0,
     regexp_prototype_hits: u64 = 0,
     promise_resolves: u64 = 0,
     promise_thens: u64 = 0,
@@ -147,10 +150,13 @@ pub const Stats = struct {
     field_invalidations: u64 = 0,
     field_migrations: u64 = 0,
     regexp_fast_replace: u64 = 0,
+    regexp_table_hits: u64 = 0,
+    regexp_literal_replacements: u64 = 0,
     optimized_entries: u64 = 0,
     direct_calls: u64 = 0,
     fast_calls: u64 = 0,
     known_calls: u64 = 0,
+    leaf_calls: u64 = 0,
     forwarded_calls: u64 = 0,
     heap_calls: u64 = 0,
     reused_frames: u64 = 0,
@@ -170,9 +176,14 @@ pub const Stats = struct {
     ssa_array_calls: u64 = 0,
     ssa_spare_pushes: u64 = 0,
     ssa_constructors: u64 = 0,
+    ssa_virtual_constructors: u64 = 0,
+    ssa_discarded: u64 = 0,
+    ssa_reused_arrays: u64 = 0,
     ssa_literals: u64 = 0,
     ssa_enumerations: u64 = 0,
     ssa_transitions: u64 = 0,
+    expression_runs: u64 = 0,
+    expression_exits: u64 = 0,
     specializations: u64 = 0,
     shape_sites: u64 = 0,
     forwarded_reads: u64 = 0,
@@ -198,6 +209,8 @@ pub const Stats = struct {
     literal_element_exits: u64 = 0,
     typed_conditions: u64 = 0,
     typed_spans: u64 = 0,
+    row_cells: u64 = 0,
+    typed_copies: u64 = 0,
     data_view_hits: u64 = 0,
     view_sites: u64 = 0,
     dense_sites: u64 = 0,
@@ -207,6 +220,11 @@ pub const Stats = struct {
     indexed_guards: u64 = 0,
     indexed_guard_hits: u64 = 0,
     string_adds: u64 = 0,
+    string_pairs: u64 = 0,
+    string_appends: u64 = 0,
+    string_runs: u64 = 0,
+    string_maps: u64 = 0,
+    mapped_units: u64 = 0,
     integer_joins: u64 = 0,
     integer_projections: u64 = 0,
     bigint_conversions: u64 = 0,
@@ -254,6 +272,7 @@ pub const Stats = struct {
     cold_exits: u64 = 0,
     handler_exits: u64 = 0,
     packed_sorts: u64 = 0,
+    numeric_sorts: u64 = 0,
     math_callbacks: u64 = 0,
     math_items: u64 = 0,
     math_invocations: u64 = 0,
@@ -261,6 +280,8 @@ pub const Stats = struct {
     array_wrappers: u64 = 0,
     packed_iterations: u64 = 0,
     array_iterators: u64 = 0,
+    iterator_elisions: u64 = 0,
+    dense_sums: u64 = 0,
     inlined_sums: u64 = 0,
     iteration_resumes: u64 = 0,
     direct_constructions: u64 = 0,
@@ -459,6 +480,54 @@ pub const NativeFrame = struct {
     receiver: V = V.undef,
 };
 
+/// Stack-owned references needed after a call into JS. Link only stable
+/// slices and unlink in reverse order before leaving the owning scope.
+pub const NativeRoots = struct {
+    parent: ?*const NativeRoots = null,
+    values: []const V,
+    args: []const V = &.{},
+
+    pub fn link(roots: *NativeRoots, vm: *Engine) void {
+        roots.parent = vm.native_roots;
+        vm.native_roots = roots;
+    }
+
+    pub fn unlink(roots: *const NativeRoots, vm: *Engine) void {
+        std.debug.assert(vm.native_roots == roots);
+        vm.native_roots = roots.parent;
+    }
+};
+
+/// Permit collection during one or more callbacks. All live values and
+/// borrowed buffers must be traced for the entire scope. A JS safepoint
+/// can reset the scratch arena, so keep the caller's allocations separate.
+pub const CallbackScope = struct {
+    roots: NativeRoots,
+    saved: ?std.heap.ArenaAllocator = null,
+
+    pub fn enter(scope: *CallbackScope, vm: *Engine) void {
+        std.debug.assert(vm.gc_block == 1);
+        scope.roots.link(vm);
+        if (vm.scratch_used) {
+            scope.saved = vm.scratch;
+            vm.scratch = .init(vm.heap.workingAllocator());
+            vm.scratch_used = false;
+        }
+        vm.gc_block = 0;
+    }
+
+    pub fn leave(scope: *CallbackScope, vm: *Engine) void {
+        std.debug.assert(vm.gc_block == 0);
+        vm.gc_block = 1;
+        if (scope.saved) |saved| {
+            vm.scratch.deinit();
+            vm.scratch = saved;
+            vm.scratch_used = true;
+        }
+        scope.roots.unlink(vm);
+    }
+};
+
 pub const Frame = struct {
     tail: ?*TailCall = null,
     vm: *Engine,
@@ -474,7 +543,9 @@ pub const Frame = struct {
     this_cell: V = V.undef,
     pc: bc.Index = 0,
     failure: ?Error = null,
-    yield_value: V = V.undef,
+    // A suspended function carries its yield or await value here.
+    // In non-suspending functions this roots a private string builder.
+    pending_value: V = V.undef,
     await_immediate: bool = false,
     resume_reg: bc.Index = 0,
     optimized: bool = false,
@@ -522,7 +593,7 @@ pub const Frame = struct {
         try heap.mark(frame.this_cell);
         try heap.markAll(frame.regs());
         try heap.markAll(frame.args);
-        try heap.mark(frame.yield_value);
+        try heap.mark(frame.pending_value);
     }
 
     pub fn regs(frame: *Frame) []V {
@@ -538,7 +609,8 @@ pub const Job = struct {
     result: V = V.undef,
     reject: bool = false,
     empty_args: bool = false,
-    thenable: bool = false,
+    // The first two tags preserve the old snapshot byte for thenable.
+    action: enum { invoke, thenable, resume_task, intrinsic } = .invoke,
 };
 
 /// Separate global environments and intrinsics sharing one heap and set
@@ -575,6 +647,7 @@ pub const Realm = struct {
     collator_revision: u32 = 0,
     intl_legacy: [2]V = @splat(V.undef),
     intl_cache: @import("intl_options.zig").Default.Cache = .{},
+    iterator_result: bc.Literal = .{ .names = &.{ "value", "done" }, .sparse_indices = false },
     json_cache: @import("json.zig").Cache = .{},
     wasm_js_tag: V = V.undef,
     wasm_globals: std.AutoHashMapUnmanaged(V, V) = .empty,
@@ -582,6 +655,7 @@ pub const Realm = struct {
     regexp_ctor: V = V.undef,
     regexp_revision: u32 = 0,
     regexp_exec_index: usize = 0,
+    regexp_replace_index: usize = 0,
     last_match: @import("regexp.zig").LastMatch = .{},
     array_ctor: V = V.undef,
     array_values: V = V.undef,
@@ -649,7 +723,7 @@ pub const Engine = struct {
     symbols: [std.meta.tags(Symbol).len]V = @splat(V.undef),
     symbol_registry: std.StringHashMapUnmanaged(V) = .empty,
     symbol_counter: u64 = 0,
-    jobs: std.ArrayList(Job) = .empty,
+    jobs: std.Deque(Job) = .empty,
     // Weak handles, separate from the strong microtask queue. A shell
     // posts a task only when the current list has no task pending.
     finalizers: std.ArrayList(V) = .empty,
@@ -662,7 +736,11 @@ pub const Engine = struct {
     allow_atomics_wait: bool = true,
     draining_jobs: bool = false,
     report_microtask_error: ?*const fn (*Engine) Error!void = null,
-    active_job: ?usize = null,
+    // Installed by the shell. Trace the live queue without duplicating
+    // each callback and argument in the embedder's retained values.
+    trace_timers: ?*const fn (*Engine) error{OutOfMemory}!void = null,
+    worker_thread: bool = false,
+    active_job: bool = false,
     /// Embedder data follows the registration of a microtask or reaction.
     continuation_data: V = V.undef,
     frame: ?*Frame = null,
@@ -683,6 +761,7 @@ pub const Engine = struct {
     register_top: usize = 0,
     /// Runtime helpers may have unrooted Zig temporaries across a nested call.
     gc_block: usize = 0,
+    native_roots: ?*const NativeRoots = null,
     gc_requested: bool = false,
     minor_requested: bool = false,
     exception: V = V.undef,
@@ -690,6 +769,7 @@ pub const Engine = struct {
     async_hooks: @import("async_hooks.zig").State = .{},
     fast_api: @import("fast_api.zig").State = .{},
     retained: std.ArrayList(V) = .empty,
+    retained_next: usize = 0,
     kept_alive: std.AutoHashMapUnmanaged(V, void) = .empty,
     diagnostic: lex.Diagnostic = .{},
     filename: Name = "",
@@ -707,6 +787,11 @@ pub const Engine = struct {
 
     regexp_cache: @import("pattern_cache.zig").Cache = .{},
     regexp_subject: @import("jit_classify.zig").Subject = .{},
+    replacement_keys: @import("regexp.zig").ReplacementKeys = .{},
+    // Private dense index names for Object.keys. Each call copies out its
+    // own mutable array. Retain the names only while they are in use.
+    index_keys: V = V.undef,
+    index_keys_used: bool = false,
     // A strict tail call can remove its caller from the JS stack while
     // an inline exit still has to return through that native activation.
     tail_roots: ?*const TailRoot = null,
@@ -773,7 +858,7 @@ pub const Engine = struct {
         if (vm.heap.budget) |b| b.schedule();
         if (options.gc_interval != 0) {
             vm.heap.target_interval = options.gc_interval;
-            vm.heap.threshold = vm.heap.live +| options.gc_interval;
+            vm.heap.scheduleCollection(0);
         }
         return vm;
     }
@@ -871,6 +956,13 @@ pub const Engine = struct {
         return block;
     }
 
+    /// Blocks can cross worker boundaries and outlive the creating VM.
+    /// Worker startup storage is private to a single engine at a time.
+    pub fn sharedAllocator(vm: *const Engine) Allocator {
+        if (comptime @import("builtin").single_threaded) return vm.a;
+        return if (vm.worker_thread) std.heap.smp_allocator else vm.a;
+    }
+
     pub fn importSharedBuffer(vm: *Engine, block: *@import("shared.zig").Block) Error!V {
         block.retain();
         errdefer block.release();
@@ -891,7 +983,7 @@ pub const Engine = struct {
     pub fn htmlDDA(vm: *Engine, callback: HostFunction) Error!V {
         const value = try vm.hostFunction("all", 0, callback);
         vm.protectors.no_html_dda = false;
-        Object.from(value).html_dda = true;
+        Object.from(value).flags.html_dda = true;
         return value;
     }
 
@@ -1021,7 +1113,7 @@ pub const Engine = struct {
     /// length counts only initialized slots, even if a later step fails.
     /// Intrinsics that preserve the input element kind set it separately.
     pub fn arrayWithCapacity(vm: *Engine, items: []const V, capacity: usize) Error!V {
-        const v = vm.heap.plain(vm.proto(.array), .array) catch |err| return vm.allocationError(err);
+        const v = vm.heap.arrayStorage(vm.proto(.array), @max(capacity, items.len)) catch |err| return vm.allocationError(err);
         Object.from(v).initElements(&vm.heap, items, capacity, null) catch |err| return vm.allocationError(err);
         return v;
     }
@@ -1057,11 +1149,15 @@ pub const Engine = struct {
     }
 
     pub fn put(vm: *Engine, obj: V, key: Name, value: V) Error!void {
-        Object.from(obj).put(vm.a, key, .{ .value = value, .symbol = vm.heap.symbols.get(key) orelse V.undef }) catch |err| return vm.allocationError(err);
+        const target = Object.from(obj);
+        try target.materializeFields(vm);
+        target.put(vm.a, key, .{ .value = value, .symbol = vm.heap.symbols.get(key) orelse V.undef }) catch |err| return vm.allocationError(err);
     }
 
     pub fn builtin(vm: *Engine, obj: V, key: Name, value: V) Error!void {
-        Object.from(obj).put(vm.a, key, .{ .value = value, .enumerable = false, .symbol = vm.heap.symbols.get(key) orelse V.undef }) catch |err| return vm.allocationError(err);
+        const target = Object.from(obj);
+        try target.materializeFields(vm);
+        target.put(vm.a, key, .{ .value = value, .enumerable = false, .symbol = vm.heap.symbols.get(key) orelse V.undef }) catch |err| return vm.allocationError(err);
     }
 
     /// Create a JavaScript function backed by a Zig callback. Its first two
@@ -1082,14 +1178,18 @@ pub const Engine = struct {
     }
 
     pub fn getIndex(vm: *Engine, value: V, i: usize) Error!V {
+        return vm.getIndexFrom(.native, value, i);
+    }
+
+    pub fn getIndexFrom(vm: *Engine, access: objects.Access, value: V, i: usize) Error!V {
         if (value.isObject()) {
             const obj = Object.from(value);
             if (obj.data == .view and obj.data.view.kind != .data) return @import("typed_arrays.zig").get(vm, obj.data.view.*, i) catch |err| vm.allocationError(err);
-            if (obj.data == .array and i < obj.items.items.len and !obj.items.items[i].is(V.empty)) return obj.items.items[i];
+            if (obj.data == .array and i < obj.itemSlice().len and !obj.itemSlice()[i].is(V.empty)) return obj.itemSlice()[i];
             if (obj.argument(i)) |v| return v;
         }
-        var buf: [32]u8 = undefined;
-        return vm.get(value, std.fmt.bufPrint(&buf, "{d}", .{i}) catch unreachable);
+        var buf: [20]u8 = undefined;
+        return objects.getFrom(access, vm, value, text.indexBytes(&buf, i), value) catch |err| vm.allocationError(err);
     }
 
     pub fn set(vm: *Engine, value: V, key: Name, new: V) Error!void {
@@ -1100,12 +1200,52 @@ pub const Engine = struct {
         return ops.toString(vm, value) catch |err| vm.allocationError(err);
     }
 
-    pub fn number(vm: *Engine, value: V) Error!f64 {
+    pub inline fn number(vm: *Engine, value: V) Error!f64 {
+        if (value.isNumber()) return value.asNum();
         return ops.toNumber(vm, value) catch |err| vm.allocationError(err);
     }
 
     pub fn call(vm: *Engine, fn_value: V, receiver: V, args: []const V) Error!V {
         return execution.invoke(vm, fn_value, receiver, args, V.undef) catch |err| vm.allocationError(err);
+    }
+
+    // This checks the target only. Each adapter must also prove that its
+    // own live state is traced and that no enclosing native operation
+    // depends on the collection block.
+    pub fn canRootCallback(vm: *Engine, callback: V) bool {
+        if (vm.gc_block != 1 or vm.wasm_run != null or vm.running_finalizer or !callback.isObject()) return false;
+        const fun = Object.from(callback);
+        const code = fun.functionCode() orelse return false;
+        if (fun.realm != vm.realm or code.async_fn or code.generator or code.eval_mode) return false;
+        return switch (code.kind) {
+            .function, .arrow, .method => true,
+            else => false,
+        };
+    }
+
+    // Check the actual caller slots. An adapter reached via a proxy or
+    // spread can have other untraced values on the native stack.
+    pub fn canRootCall(vm: *Engine, callee: V, receiver: V, args: []const V, callback: V) bool {
+        if (!vm.canRootCallback(callback)) return false;
+        const f = vm.frame orelse return false;
+        if (f.pc >= f.code.insts.len) return false;
+        const ins = f.code.insts[f.pc];
+        if (ins.op != .call or ins.e == bc.none or ins.e != args.len or ins.d == bc.none or
+            !f.registers[ins.b].is(callee) or f.registers[ins.d..][0..args.len].ptr != args.ptr) return false;
+        return if (ins.c == bc.none) receiver.is(V.undef) else f.registers[ins.c].is(receiver);
+    }
+
+    /// Requires a direct adapter with no other borrowed or untraced
+    /// values across the call. The arguments must remain at a stable
+    /// address until the callback and any tail calls have finished.
+    pub fn callRooted(vm: *Engine, parent: V, callback: V, receiver: V, args: []const V, partial: V) Error!V {
+        var scope = CallbackScope{ .roots = .{
+            .values = &.{ parent, callback, receiver, partial },
+            .args = args,
+        } };
+        scope.enter(vm);
+        defer scope.leave(vm);
+        return execution.invokeCallback(vm, callback, receiver, args) catch |err| vm.allocationError(err);
     }
 
     pub fn construct(vm: *Engine, fn_value: V, args: []const V, target: V) Error!V {
@@ -1198,8 +1338,21 @@ pub const Engine = struct {
         unit.script.url = try text.fromUtf8(a, vm.diagnostic.source_url);
         unit.script.dynamic = text.eq(code.filename, "<Function>") and code.kind == .script and !code.eval_mode;
         if (code.eval_mode or unit.script.dynamic) {
-            unit.script.origin = try @import("error_stack.zig").evalOrigin(vm, a);
-            if (vm.frame) |creator| unit.script.referrer = try a.dupe(u8, creator.code.importBase());
+            // Format in scratch space. Growing a writer in the program
+            // arena can retain several intermediate buffers per function.
+            const origin = try a.dupe(u8, try @import("error_stack.zig").evalOrigin(vm, vm.temp()));
+            unit.script.origin = origin;
+            if (vm.frame) |creator| {
+                const base = creator.code.importBase();
+                // The origin usually contains the referrer verbatim. A
+                // sourceURL or nested eval can give them different names.
+                unit.script.referrer = if (code.eval_mode and text.eq(base, code.filename))
+                    code.filename
+                else if (std.mem.find(u8, origin, base)) |at|
+                    origin[at..][0..base.len]
+                else
+                    try a.dupe(u8, base);
+            }
         }
         unit.attach(code);
         try vm.programs.append(vm.a, code);
@@ -1233,7 +1386,7 @@ pub const Engine = struct {
 
     /// Snapshots and bytecode listings cover functions that never ran.
     pub fn materializeAll(vm: *Engine, code: *bc.Code) error{OutOfMemory}!void {
-        if (code.deferred != null) try vm.materialize(code);
+        if (code.deferred() != null) try vm.materialize(code);
         for (code.children) |child| try vm.materializeAll(child);
     }
 
@@ -1262,6 +1415,46 @@ pub const Engine = struct {
     /// keeps without another copy.
     pub fn programArena(vm: *Engine) std.heap.ArenaAllocator {
         return .init(vm.heap.programAllocator());
+    }
+
+    const max_dynamic_estimate = 16 * 1024;
+
+    fn estimateCode(code: *const bc.Code, size: *usize) bool {
+        // Allow for positions, names, register metadata and alignment.
+        // Short functions without auxiliary tables often fit with
+        // their wrapper in a single 2 KiB arena block.
+        const overhead: usize = if (code.extra_tables != null or code.source.len > 192) 160 else 104;
+        size.* += @sizeOf(bc.Code) + overhead + code.insts.len * @sizeOf(bc.Inst) + code.constants.len * @sizeOf(V);
+        if (size.* > max_dynamic_estimate) return false;
+        for (code.children) |child| if (!estimateCode(child, size)) return false;
+        return true;
+    }
+
+    /// For streams of similarly sized programs, the previous compilation
+    /// predicts a useful first arena block. The hint changes capacity only.
+    /// Source, bindings, code and diagnostics remain private to this unit.
+    pub fn dynamicSource(vm: *Engine, a: Allocator, src: Name, eval_mode: bool) Error!Name {
+        if (src.len == 0 or src.len > 4096 or vm.heap.budget != null) return a.dupe(u8, src);
+        const previous = vm.programs.getLastOrNull() orelse return a.dupe(u8, src);
+        const unit = previous.owner orelse return a.dupe(u8, src);
+        const delta = @max(src.len, previous.source.len) - @min(src.len, previous.source.len);
+        if (previous.eval_mode != eval_mode or (!eval_mode and unit.dynamic_params_end == null) or
+            delta > @max(24, src.len / 4)) return a.dupe(u8, src);
+
+        // The fixed overhead includes a short source name. Allow for
+        // long referrers retained by Function and eval.
+        const origin = if (unit.script.origin) |name| name.len else 0;
+        var estimate = @sizeOf(bc.Program) + src.len + (origin -| 48);
+        if (!estimateCode(previous, &estimate)) return a.dupe(u8, src);
+        // Arena growth adds about half the first request plus a header.
+        // Leave room for both inside a power-of-two allocation. Shrinking
+        // the last allocation returns the spare bytes to this same arena.
+        const bucket = std.math.ceilPowerOfTwoAssert(usize, @max(estimate, 2048));
+        const first = (bucket / 3) * 2 - 48;
+        const bytes = try a.alloc(u8, @max(src.len, first));
+        @memcpy(bytes[0..src.len], src);
+        if (bytes.len > src.len) _ = a.resize(bytes, src.len);
+        return bytes[0..src.len];
     }
 
     /// Compile a source allocated from programArena(). The program takes over
@@ -1359,7 +1552,14 @@ pub const Engine = struct {
         try execution.validateGlobalDeclarations(vm, code);
         const result = try execution.runCode(vm, code, V.undef, vm.realm.global, &.{}, V.undef);
         vm.last_result = result;
-        if (vm.frame == null) try vm.drainJobs();
+        if (vm.frame == null) {
+            // A callback can run another script and replace last_result.
+            var roots = NativeRoots{ .values = &.{result} };
+            roots.link(vm);
+            defer roots.unlink(vm);
+            try vm.drainJobs();
+            vm.last_result = result;
+        }
         return result;
     }
 
@@ -1368,11 +1568,23 @@ pub const Engine = struct {
         try vm.retained.append(vm.a, value);
     }
 
+    /// Remove one matching retention. Missing values have no effect.
     pub fn release(vm: *Engine, value: V) void {
-        for (vm.retained.items, 0..) |v, i| if (v.is(value)) {
-            _ = vm.retained.swapRemove(i);
+        const items = vm.retained.items;
+        if (items.len == 0) return;
+        if (items[items.len - 1].is(value)) {
+            _ = vm.retained.pop();
             return;
-        };
+        }
+        // After swapRemove the next value retained in insertion order
+        // usually still occupies the next slot. Treat this as a hint only.
+        const next = vm.retained_next;
+        const i = if (next < items.len and items[next].is(value))
+            next
+        else
+            std.mem.findScalar(u64, @ptrCast(items), value.bits) orelse return;
+        vm.retained_next = i + 1;
+        _ = vm.retained.swapRemove(i);
     }
 
     pub fn clearKeptObjects(vm: *Engine) void {
@@ -1414,8 +1626,9 @@ pub const Engine = struct {
         // entry in place until the callback succeeds. A nested collection
         // cannot post it twice, and a throw leaves the remaining cells
         // eligible for a later task.
-        try vm.retain(registry);
-        defer vm.release(registry);
+        var roots = NativeRoots{ .values = &.{registry} };
+        roots.link(vm);
+        defer roots.unlink(vm);
         vm.finalizer_deadline = null;
         defer vm.scheduleFinalizer();
         vm.running_finalizer = true;
@@ -1469,7 +1682,7 @@ pub const Engine = struct {
     }
 
     fn due(vm: *const Engine) bool {
-        return vm.gc_requested or vm.heap.live >= vm.heap.threshold or vm.heap.external_since_gc >= 16 * 1024 * 1024 or vm.heap.pressure();
+        return vm.gc_requested or vm.heap.live >= vm.heap.threshold or vm.heap.external_since_gc >= vm.heap.byte_threshold or vm.heap.pressure();
     }
 
     /// Keep the embedding call's temporary arena alive across collection.
@@ -1489,10 +1702,21 @@ pub const Engine = struct {
         var timer = @import("profile.zig").Collections.Timer.init(vm, minor);
         const heap = &vm.heap;
         vm.regexp_subject.string = null;
+        errdefer {
+            heap.abortMark(vm.realm.remembered);
+            for (vm.programs.items) |program| {
+                const unit = program.owner.?;
+                unit.marked = false;
+                unit.gray_next = null;
+            }
+        }
         try heap.beginCollection(vm.realm.remembered, minor, age_survivors);
         // Code can retain literals and templates via an old closure.
         // Reclaim code units only when tracing the entire object graph.
         for (vm.programs.items) |program| if (minor or program.owner.?.pinned or program.owner.?.coverage_pending) heap.markProgram(program.owner);
+        if (explicit or !vm.index_keys_used) vm.index_keys = V.undef;
+        vm.index_keys_used = false;
+        try heap.mark(vm.index_keys);
         try heap.mark(vm.continuation_data);
         try heap.mark(vm.exception);
         try heap.mark(vm.stack_targets);
@@ -1500,6 +1724,12 @@ pub const Engine = struct {
         try heap.markAll(&vm.symbols);
         try heap.markAll(vm.async_hooks.enabled.items);
         try heap.markAll(vm.retained.items);
+        if (vm.trace_timers) |trace| try trace(vm);
+        var native = vm.native_roots;
+        while (native) |roots| : (native = roots.parent) {
+            try heap.markAll(roots.values);
+            try heap.markAll(roots.args);
+        }
         var kept = vm.kept_alive.keyIterator();
         while (kept.next()) |value| try heap.mark(value.*);
         var realm: ?*Realm = vm.realms;
@@ -1513,8 +1743,7 @@ pub const Engine = struct {
             try heap.mark(r.module_source_constructor);
             try heap.markAll(&r.intl_legacy);
             try r.intl_cache.trace(heap);
-            try heap.mark(r.json_cache.source);
-            try heap.mark(r.json_cache.tree);
+            try r.json_cache.trace(heap);
             try heap.mark(r.regexp_ctor);
             try heap.mark(r.last_match.input);
             try heap.mark(r.last_match.subject);
@@ -1541,7 +1770,8 @@ pub const Engine = struct {
         for (vm.waiters.items) |w| try heap.markAll(&.{ w.buffer, w.promise });
         var pending_rejections = vm.unhandled.keyIterator();
         while (pending_rejections.next()) |promise| try heap.mark(promise.*);
-        for (vm.jobs.items) |job| {
+        var pending_jobs = vm.jobs.iterator();
+        while (pending_jobs.next()) |job| {
             try heap.mark(job.context);
             try heap.mark(job.callback);
             try heap.mark(job.argument);

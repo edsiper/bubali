@@ -132,6 +132,84 @@ pub fn cold(group: *const Group, as: anytype) !void {
     }
 }
 
+test "fixed-name cache collisions compare full IDs and allocation failure leaves feedback usable" {
+    const std = @import("std");
+    const a = std.testing.allocator;
+    var site: bc.PropertyCache = .{};
+    for (&site.entries, 0..) |*slot, i| {
+        slot.* = .{ .shape = @intCast(4 + i * 2), .offset = @intCast(i * @sizeOf(bc.Value)) };
+    }
+    var fail = std.testing.FailingAllocator.init(a, .{ .fail_index = 0 });
+    try std.testing.expect(site.fixedTable(fail.allocator()) == null);
+    try std.testing.expect(site.key.fixed == null);
+    const table = site.fixedTable(a).?;
+    defer table.destroy(a);
+    for (site.entries, 0..) |slot, i| try std.testing.expectEqual(i, table.get(slot.shape).?);
+    const other = 4 + bc.ShapeTable.initial * 2;
+    table.put(other, shapes.max_fields - 1, a);
+    try std.testing.expect(table.get(4) == null);
+    try std.testing.expectEqual(@as(usize, shapes.max_fields - 1), table.get(other).?);
+    try std.testing.expect(table.get(shapes.dictionary) == null);
+    try std.testing.expect(table.get(shapes.array) == null);
+    for (1..bc.ShapeTable.collision_limit) |i| table.put(if (i & 1 == 1) 4 else other, 2, a);
+    try std.testing.expectEqual(bc.ShapeTable.limit - 1, table.mask);
+    table.put(other, 3, a);
+    try std.testing.expectEqual(@as(usize, 2), table.get(4).?);
+    try std.testing.expectEqual(@as(usize, 3), table.get(other).?);
+    try std.testing.expectEqual(@as(usize, 1), table.get(6).?);
+    site.entries[0].shape = shapes.array;
+    try std.testing.expect(site.fixedTable(a) == null);
+}
+
+test "a failed shape table resize keeps the last fill and stops requesting storage" {
+    const std = @import("std");
+    var table: bc.ShapeTable = undefined;
+    table.init();
+    var fail = std.testing.FailingAllocator.init(std.testing.allocator, .{ .fail_index = 0 });
+    const other = 4 + bc.ShapeTable.initial * 2;
+    table.put(4, 2, null);
+    for (0..bc.ShapeTable.collision_limit) |i| table.put(if (i & 1 == 0) other else 4, 3, fail.allocator());
+    try std.testing.expect(fail.has_induced_failure);
+    try std.testing.expectEqual(@as(usize, 3), table.get(4).?);
+    table.put(other, 1, std.testing.allocator);
+    try std.testing.expectEqual(bc.ShapeTable.initial - 1, table.mask);
+    try std.testing.expectEqual(@as(usize, 1), table.get(other).?);
+}
+
+test "fixed-name reads refill after transitions and observe the live value across collections" {
+    if (!bc.supported) return error.SkipZigTest;
+    const std = @import("std");
+    var vm = try @import("vm.zig").Engine.init(std.testing.allocator, .{});
+    defer vm.deinit();
+    const read = try vm.eval(
+        \\function read(item) { return item.value; }
+        \\const records = [];
+        \\for (let i = 0; i < 64; i++) {
+        \\    const item = {["id" + i]: i};
+        \\    for (let j = 0; j < i % 7; j++) item["k" + j] = -j;
+        \\    item.value = i;
+        \\    records.push(item);
+        \\}
+        \\for (let i = 0; i < 5000; i++) {
+        \\    if (read(records[i % 64]) !== i % 64) throw Error(i);
+        \\}
+        \\read
+    , "fixed-fields.js");
+    const code = @import("heap.zig").Object.from(read).functionCode().?;
+    for (code.insts) |ins| {
+        if (ins.op == .get and ins.e != 0 and ins.cache().?.key.fixed != null) break;
+    } else return error.TestUnexpectedResult;
+    try vm.collect();
+    const changed = try vm.eval(
+        \\const x = records[8], y = records[9], z = records[10];
+        \\x.value = "changed";
+        \\y.next = "transition";
+        \\Object.defineProperty(z, "value", {get() { return 700; }});
+        \\[read(x), read(y), read(z), read(records[3])].join()
+    , "fixed-fields-change.js");
+    try std.testing.expectEqualStrings("changed,9,700,3", changed.bytes());
+}
+
 test "same-receiver copies retain object identity and resume after getters and before setters" {
     if (!bc.supported) return error.SkipZigTest;
     const std = @import("std");

@@ -270,7 +270,7 @@ fn makeException(vm: *VM, tag_object: V, payload: V, options: V) Error!V {
         if (!options.isObject()) return vm.typeError("Argument 2 is not an object");
         if (ops.truthy(try vm.get(options, "traceStack"))) {
             const trace = try @import("error_stack.zig").trace(vm);
-            try Object.from(ex).items.append(vm.heap.payloadAllocator(), try vm.str(trace));
+            try Object.from(ex).itemList().append(vm.heap.payloadAllocator(), try vm.str(trace));
         }
     }
     return ex;
@@ -360,21 +360,21 @@ fn method(vm: *VM, n: mem.Native, this: V, args: []const V) Error!V {
         },
         .wasm_table => |t| {
             const wide = t.limits.wide;
-            if (eq(name, "get length")) return sizeValue(vm, o.items.items.len, wide);
+            if (eq(name, "get length")) return sizeValue(vm, o.itemSlice().len, wide);
             if (eq(name, "get") or eq(name, "set")) {
                 const i = try index(vm, first, wide);
-                if (i >= o.items.items.len) {
+                if (i >= o.itemSlice().len) {
                     var buf: [64]u8 = undefined;
-                    return vm.rangeError(try std.fmt.allocPrint(vm.temp(), "WebAssembly.Table.{s}(): invalid address {d} in {s} table of size {d}", .{ name, i, @import("wasm/describe.zig").typeName(&buf, t.ty), o.items.items.len }));
+                    return vm.rangeError(try std.fmt.allocPrint(vm.temp(), "WebAssembly.Table.{s}(): invalid address {d} in {s} table of size {d}", .{ name, i, @import("wasm/describe.zig").typeName(&buf, t.ty), o.itemSlice().len }));
                 }
-                if (eq(name, "get")) return store.toJS(vm, t.ty, o.items.items[@intCast(i)].bits);
+                if (eq(name, "get")) return store.toJS(vm, t.ty, o.itemSlice()[@intCast(i)].bits);
                 if (args.len > 1 and !store.matches(t.owner, t.ty, args[1])) {
                     if (store.isFunction(args[1])) return vm.typeError("Argument 1 is invalid for table: assigned exported function has to be a subtype of the expected type");
                     if (t.ty == .funcref) return vm.typeError("Argument 1 is invalid for table: expected null or a Wasm function object");
                     return vm.typeError("Argument 1 is invalid for table: JS object does not match expected wasm type");
                 }
                 const x = try initialValue(vm, t.owner, t.ty, args, 1);
-                o.items.items[@intCast(i)] = x;
+                o.itemSlice()[@intCast(i)] = x;
                 return V.undef;
             }
             if (eq(name, "grow") and n.wasm_index == @backingInt(rt.Proto.wasm_table)) {
@@ -385,7 +385,7 @@ fn method(vm: *VM, n: mem.Native, this: V, args: []const V) Error!V {
             }
         },
         .wasm_exception => |e| {
-            if (eq(name, "get stack")) return arg(o.items.items, 0);
+            if (eq(name, "get stack")) return arg(o.itemSlice(), 0);
             if (eq(name, "is") or eq(name, "getArg")) {
                 if (!first.isObject() or Object.from(first).data != .wasm_tag) return vm.typeError("Argument 0 must be a WebAssembly.Tag");
                 if (eq(name, "is")) return V.boolean(e.tag.is(first));
@@ -408,11 +408,11 @@ fn asyncStart(vm: *VM, compile_only: bool, args: []const V) Error!V {
     const module = if (existing) input else try compileJS(vm, input, arg(args, if (compile_only) 1 else 2), if (compile_only) "compile" else "instantiate");
     const result = try promises.pending(vm);
     if (compile_only) {
-        try vm.jobs.append(vm.heap.payloadAllocator(), .{ .context = vm.continuation_data, .callback = V.undef, .argument = module, .result = result });
+        try vm.jobs.pushBack(vm.heap.payloadAllocator(), .{ .context = vm.continuation_data, .callback = V.undef, .argument = module, .result = result });
     } else {
         const input_data = if (existing) try link.prepareAs(vm, module, imports, "instantiate") else module;
         const action = try b.native(vm, .wasm, if (existing) "#instance" else "#pair", 1, input_data);
-        try vm.jobs.append(vm.heap.payloadAllocator(), .{ .context = vm.continuation_data, .callback = action, .argument = imports, .result = result });
+        try vm.jobs.pushBack(vm.heap.payloadAllocator(), .{ .context = vm.continuation_data, .callback = action, .argument = imports, .result = result });
     }
     return result;
 }
@@ -425,7 +425,7 @@ fn startStreaming(vm: *VM, compile_only: bool, args: []const V) Error!V {
     const options = try strings.options(vm, arg(args, if (compile_only) 1 else 2));
     const callback = try b.native(vm, .wasm, if (compile_only) "#streamCompile" else "#streamPair", 1, imports);
     const constants = if (options.constants) |s| try vm.utf8String(s) else V.undef;
-    try Object.from(callback).items.appendSlice(vm.heap.payloadAllocator(), &.{ V.boolean(options.js), V.boolean(options.js_path), constants });
+    try Object.from(callback).itemList().appendSlice(vm.heap.payloadAllocator(), &.{ V.boolean(options.js), V.boolean(options.js_path), constants });
     // Resolve into a fresh promise even for a native Promise with an
     // overridden then, as required by this shell embedding.
     const source = try promises.pending(vm);
@@ -440,7 +440,7 @@ fn finishStreaming(vm: *VM, callee: V, n: mem.Native, input: V) Error!V {
         return vm.typeError("WebAssembly.compile(): Argument 0 must be a buffer source");
     const bytes = try sourceBytes(vm, input);
     if (bytes.len == 0) return vm.fail(.wasm_compile_error, "WebAssembly.compile(): BufferSource argument is empty");
-    const slots = Object.from(callee).items.items;
+    const slots = Object.from(callee).itemSlice();
     const options = strings.Options{
         .js = slots[0].is(V.yes),
         .js_path = slots[1].is(V.yes),

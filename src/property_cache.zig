@@ -68,6 +68,25 @@ fn observeReceiver(f: *rt.Frame, obj: *Object, value: V) u8 {
     return 0;
 }
 
+/// Look up a string in a compact layout. The two weak entries hold
+/// offsets only. Always use the backing array of the current receiver.
+pub inline fn ownSlot(heap: *mem.Heap, obj: *Object, key: V) ?*V {
+    std.debug.assert(obj.shape > shapes.array and obj.props.layout != null and key.isString());
+    const primary = mem.KeySlot.index(key);
+    var bucket = &heap.key_slots[primary];
+    if (bucket.key != key.bits or bucket.shape != obj.shape) {
+        const second = &heap.key_slots[primary + mem.KeySlot.sets];
+        if (second.key == key.bits and second.shape == obj.shape) {
+            bucket = second;
+        } else {
+            const index = obj.props.getIndex(key.bytes()) orelse return null;
+            second.* = bucket.*;
+            bucket.* = .{ .key = key.bits, .shape = obj.shape, .offset = @intCast(index * @sizeOf(V)) };
+        }
+    }
+    return &obj.props.storage.slots[bucket.offset / @sizeOf(V)];
+}
+
 fn cached(f: *rt.Frame, cache: ?*bc.PropertyCache, obj: *Object, key: V) ?*V {
     const site = cache orelse return null;
     if (obj.shape <= shapes.array or !key.isString()) return null;
@@ -89,25 +108,24 @@ fn cached(f: *rt.Frame, cache: ?*bc.PropertyCache, obj: *Object, key: V) ?*V {
     // For a computed write or alternating keys, the weak table keeps the
     // offset indexed by the live key. Never embed a borrowed string.
     if (site.runtime_key or key.ptr(val.String).header.kind != .literal or varyingKey(f, site, key)) {
-        // Values are immutable. An exact key and shape match still
-        // reloads the live receiver's backing array after a collection,
-        // a transition or a write to a different object of this shape.
-        const bucket = &f.vm.heap.key_slots[(key.bits >> mem.key_shift) & (mem.KeySlot.count - 1)];
-        if (bucket.key != key.bits or bucket.shape != obj.shape) {
-            const index = obj.props.getIndex(key.bytes()) orelse return null;
-            bucket.* = .{ .key = key.bits, .shape = obj.shape, .offset = @intCast(index * @sizeOf(V)) };
-        }
+        const slot = ownSlot(&f.vm.heap, obj, key) orelse return null;
         if (!site.runtime_key) {
             site.runtime_key = true;
             if (f.optimized) f.code.tiering.invalidated = true;
         }
-        return &slots[bucket.offset / @sizeOf(V)];
+        return slot;
     }
+    const table = if (f.code.insts[f.pc].e != 0) site.key.fixed else null;
+    if (table) |t| if (t.get(obj.shape)) |i| return &slots[i];
     for (site.entries) |entry| {
         if (entry.shape == 0) break;
-        if (entry.key == key.bits and entry.shape == obj.shape) return &slots[entry.offset / @sizeOf(V)];
+        if (entry.key == key.bits and entry.shape == obj.shape) {
+            if (table) |t| t.put(obj.shape, entry.offset / @sizeOf(V), if (f.vm.heap.budget == null) f.vm.a else null);
+            return &slots[entry.offset / @sizeOf(V)];
+        }
     }
     const index = obj.props.getIndex(key.bytes()) orelse return null;
+    if (table) |t| t.put(obj.shape, index, if (f.vm.heap.budget == null) f.vm.a else null);
     site.record(key, obj.shape, @intCast(index * @sizeOf(V)));
     if (site.receiver_distance == 0 and slots[index].isObject()) site.receiver_distance = observeReceiver(f, obj, slots[index]);
     return &slots[index];
@@ -140,8 +158,8 @@ fn simpleRead(f: *rt.Frame, site: *bc.PropertyCache, first: *Object, name_value:
     for (0..paths.limit + 1) |depth| {
         if (objects.restricted(vm, obj.valueOf())) return null;
         switch (obj.data) {
-            .array => if (std.mem.eql(u8, key, "length")) return V.int(obj.length),
-            .ordinary, .map, .set, .weak_map, .weak_set, .regexp, .date, .native, .error_object => {},
+            .array => if (std.mem.eql(u8, key, "length")) return V.int(obj.indexedLength()),
+            .ordinary, .map, .set, .weak_map, .weak_set, .regexp, .date, .native, .error_object, .iterator => {},
             .function => if (std.mem.eql(u8, key, "caller") or std.mem.eql(u8, key, "arguments")) return null,
             else => return null,
         }
@@ -154,17 +172,23 @@ fn simpleRead(f: *rt.Frame, site: *bc.PropertyCache, first: *Object, name_value:
             if (i) |index| {
                 if (index < std.math.maxInt(u32)) site.dictionary_hint = @intCast(index + 1);
                 const slot = if (props.layout != null) &props.storage.slots[index] else if (props.callable()) |record| record.slot(index) else blk: {
+                    if (obj.deferredArray()) return null;
                     const d = &props.storage.dict.?.values()[index];
                     if (d.metadata.bound_prefixes != 0) return null;
                     if (d.accessor) {
                         if (d.get.is(V.undef)) return V.undef;
-                        return try vm.call(d.get, receiver, &.{});
+                        return try objects.Access.frame.invoke(vm, first.valueOf(), d.get, receiver, &.{});
                     }
                     if (depth == 0 and !literal) dictionaryKey(f, site, first, name_value, d);
                     break :blk &d.value;
                 };
+                // Let objects.own initialize a deferred function prototype
+                // before a property or method cache can retain its address.
+                if (slot.is(V.empty)) return null;
                 const cacheable = if (depth == 0) props.layout == null else depth == 1 and first.props.layout != null;
-                if (depth > 0 and literal and
+                // A fresh iterator has its own identity on every pass.
+                // Reuse the descriptor index above for inherited methods.
+                if (depth > 0 and literal and first.data != .iterator and
                     (!cacheable or (site.prototype.revision != 0 and
                         (site.prototype.revision != obj.header.revision or site.prototype.layout != @intFromPtr(first.props.layout)))))
                     paths.Cache.remember(vm, site, first, name_value, depth, slot);
@@ -220,7 +244,7 @@ pub fn get(f: *rt.Frame, value: V, key: V, receiver: V, cache: ?*bc.PropertyCach
                     if (@import("jit_indexed.zig").read(f, obj, index)) |result| return result;
                 }
             }
-            return vm.getIndex(value, index);
+            return vm.getIndexFrom(.frame, value, index);
         }
     } else if (value.isObject()) {
         if (cache) |site| {
@@ -239,12 +263,13 @@ pub fn get(f: *rt.Frame, value: V, key: V, receiver: V, cache: ?*bc.PropertyCach
                 return obj.data.intl.bound;
             }
             if (key.tag() == .symbol) {
+                if (key.is(vm.sym(.iterator)) and @import("iterator.zig").standardArray(vm, value)) return vm.realm.array_values;
                 if (symbolRead(vm, obj, key, site)) |result| return result;
             }
             if (site.paths) |cache_paths| if (cache_paths.read(vm, obj, key)) |result| return result;
             if (obj.shape == shapes.array and key.isString() and @import("text.zig").eq(key.bytes(), "length")) {
                 if (key.ptr(val.String).header.kind == .literal) site.record(key, shapes.array, 0);
-                return V.int(obj.length);
+                return V.int(obj.indexedLength());
             }
         }
         if (cached(f, cache, Object.from(value), key)) |slot| return slot.*;
@@ -254,7 +279,7 @@ pub fn get(f: *rt.Frame, value: V, key: V, receiver: V, cache: ?*bc.PropertyCach
     } else if (value.isString() and key.isString() and std.mem.eql(u8, key.bytes(), "length")) {
         return V.int(value.ptr(val.String).length);
     }
-    return objects.get(vm, value, try name(vm, key), receiver);
+    return objects.getFrom(.frame, vm, value, try name(vm, key), receiver);
 }
 
 pub fn prototypesClear(vm: *VM, obj: *const Object) bool {
@@ -265,7 +290,7 @@ pub fn prototypesClear(vm: *VM, obj: *const Object) bool {
     const a = Object.from(array);
     const o = Object.from(base);
     return a.proto.is(base) and o.proto.is(V.nil) and
-        a.items.items.len == 0 and !a.array_flags.sparse_indices and !o.array_flags.sparse_indices;
+        a.itemSlice().len == 0 and !a.array_flags.sparse_indices and !o.array_flags.sparse_indices;
 }
 
 // Overwriting an existing writable data property does not relocate its
@@ -281,6 +306,7 @@ fn overwrite(f: *rt.Frame, slot_hint: *u32, obj: *Object, key: V, input: V) ?*me
     const names = obj.props.keys();
     const hint = slot_hint.* -% 1;
     const index = if (hint < names.len and std.mem.eql(u8, names[hint], name_bytes)) hint else obj.props.getIndex(name_bytes) orelse return null;
+    if (obj.deferredArray()) return null;
     const slot = &obj.props.storage.dict.?.values()[index];
     if (slot.accessor or !slot.writable or !slot.symbol.is(V.undef)) return null;
     if (index < std.math.maxInt(u32)) slot_hint.* = @intCast(index + 1);
@@ -320,16 +346,16 @@ pub fn setArray(f: *rt.Frame, value: V, index: u32, input: V, strict: bool) Erro
     const vm = f.vm;
     const obj = Object.from(value);
     if (!obj.array_flags.frozen) {
-        if (index < obj.items.items.len and !obj.items.items[index].is(V.empty)) {
+        if (index < obj.itemSlice().len and !obj.itemSlice()[index].is(V.empty)) {
             @import("jit_indexed.zig").observeStore(f, obj);
-            try obj.writableElements(&vm.heap, 0);
-            obj.items.items[index] = input;
+            try obj.writableIndex(&vm.heap, index, input);
+            obj.itemSlice()[index] = input;
             if (vm.options.dialect.native_syntax) obj.observeElement(input);
             return;
         }
         if (try @import("jit_indexed.zig").insert(f, obj, index, input)) return;
     }
-    _ = try objects.set(vm, value, try objects.indexString(vm, index), input, value, strict, V.undef);
+    _ = try objects.setFrom(.frame, vm, value, try objects.indexString(vm, index), input, value, strict, V.undef);
 }
 
 pub fn set(f: *rt.Frame, value: V, key: V, input: V, receiver: V, strict: bool, cache: ?*bc.PropertyCache) Error!void {
@@ -358,7 +384,7 @@ pub fn set(f: *rt.Frame, value: V, key: V, input: V, receiver: V, strict: bool, 
             if (try paths.Cache.install(vm, site, obj, key, input)) return;
         }
     }
-    _ = try objects.set(vm, value, try name(vm, key), input, receiver, strict, objects.keySymbol(key));
+    _ = try objects.setFrom(.frame, vm, value, try name(vm, key), input, receiver, strict, objects.keySymbol(key));
 }
 
 /// Primitive reads use a realm's intrinsic prototype, even after user code

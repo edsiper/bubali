@@ -8,12 +8,31 @@ const rt = @import("vm.zig");
 const paths = @import("access_path.zig");
 const shapes = @import("shapes.zig");
 const V = bc.Value;
+const Source = @import("jit_resume.zig").Source;
+
+/// Refill a weak key slot on an own data read. Arbitrary conversion,
+/// prototype lookup and accessors must resume at index_key instead.
+pub const Keyed = struct {
+    base: Source,
+    key: Source,
+
+    pub fn read(f: *rt.Frame, p: *const Keyed, spills: [*]const V) callconv(.c) u64 {
+        const base = p.base.read(f, spills);
+        const key = p.key.read(f, spills);
+        const vm = f.vm;
+        if (!base.isObject() or !key.isString() or base.is(vm.realm.global) or base.is(vm.realm.bindings())) return V.empty.bits;
+        const obj = mem.Object.from(base);
+        if (obj.realm != vm.realm or obj.data != .ordinary or obj.shape <= shapes.array or obj.props.layout == null) return V.empty.bits;
+        const slot = @import("property_cache.zig").ownSlot(&vm.heap, obj, key) orelse return V.empty.bits;
+        return slot.bits;
+    }
+};
 
 pub const Lookup = struct {
-    const Entry = struct { shape: u32 = 0, index: u32 = 0 };
     key: mem.Name,
-    base: @import("jit_resume.zig").Source,
-    entries: [8]Entry = @splat(.{}),
+    base: Source,
+    table: bc.ShapeTable = undefined,
+    storage: *@import("jit_resume.zig").Storage,
 
     pub fn useful(site: *const bc.PropertyCache, key: V) bool {
         const bytes = key.bytes();
@@ -44,14 +63,13 @@ pub const Lookup = struct {
             // replaces the hint without retaining any heap addresses.
             const props = &obj.props;
             if (obj.shape > shapes.array and props.layout != null) {
-                const entry = &p.entries[obj.shape % p.entries.len];
-                if (entry.shape == obj.shape) return props.storage.slots[entry.index];
+                if (p.table.get(obj.shape)) |i| return props.storage.slots[i];
                 if (props.getIndex(p.key)) |i| {
-                    entry.* = .{ .shape = obj.shape, .index = @intCast(i) };
+                    p.table.put(obj.shape, i, if (vm.heap.budget == null) p.storage.arena.allocator() else null);
                     return props.storage.slots[i];
                 }
             } else if (props.get(p.key)) |d| {
-                if (d.accessor or d.metadata.bound_prefixes != 0 or !d.symbol.is(V.undef)) return null;
+                if (d.accessor or d.value.is(V.empty) or d.metadata.bound_prefixes != 0 or !d.symbol.is(V.undef)) return null;
                 return d.value;
             }
             current = obj.proto;

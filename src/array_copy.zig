@@ -22,11 +22,11 @@ pub fn direct(vm: *VM, v: V) ?*Object {
 pub fn slice(vm: *VM, value: V, start: usize, count: usize) rt.Error!?V {
     if (!vm.protectors.array_species or !vm.canSkipBuiltin()) return null;
     const src = direct(vm, value) orelse return null;
-    const data = src.items.items;
+    const data = src.itemSlice();
     const begin = @min(start, data.len);
     const n = @min(count, data.len - begin);
     const dst = try vm.array(data[begin..][0..n]);
-    Object.from(dst).length = @intCast(count);
+    Object.from(dst).data.array.length = @intCast(count);
     if (vm.options.dialect.native_syntax) {
         Object.from(dst).array_flags.profile = src.elementProfile();
         Object.from(dst).array_flags.had_holes = src.array_flags.had_holes or n < count;
@@ -39,9 +39,9 @@ pub fn slice(vm: *VM, value: V, start: usize, count: usize) rt.Error!?V {
 pub fn from(vm: *VM, ctor: V, value: V) rt.Error!?V {
     if (!ctor.is(vm.realm.array_ctor) or !vm.protectors.array_iterator or !vm.canSkipBuiltin()) return null;
     const src = direct(vm, value) orelse return null;
-    if (src.items.items.len != src.length) return null;
-    const dst = try vm.array(src.items.items);
-    for (Object.from(dst).items.items) |*v| {
+    if (src.itemSlice().len != src.indexedLength()) return null;
+    const dst = try vm.array(src.itemSlice());
+    for (Object.from(dst).itemSlice()) |*v| {
         if (v.is(V.empty)) v.* = V.undef;
     }
     return dst;
@@ -53,8 +53,8 @@ fn partLength(vm: *VM, v: V) ?usize {
     if (obj.data == .ordinary and obj.realm == vm.realm and
         (obj.proto.is(V.nil) or (obj.proto.is(vm.proto(.object)) and Object.from(obj.proto).proto.is(V.nil)))) return 1;
     const a = direct(vm, v) orelse return null;
-    if (a.length != a.items.items.len) return null;
-    return a.length;
+    if (a.indexedLength() != a.itemSlice().len) return null;
+    return a.indexedLength();
 }
 
 // Validate every operand first. In particular, a proxy or a spread
@@ -62,27 +62,27 @@ fn partLength(vm: *VM, v: V) ?usize {
 pub fn concat(vm: *VM, value: V, args: []const V) rt.Error!?V {
     if (!vm.protectors.array_species or !vm.protectors.concat_spreadable or !vm.canSkipBuiltin()) return null;
     const first = direct(vm, value) orelse return null;
-    if (first.items.items.len != first.length) return null;
-    var total: usize = first.length;
+    if (first.itemSlice().len != first.indexedLength()) return null;
+    var total: usize = first.indexedLength();
     for (args) |v| {
         const len = partLength(vm, v) orelse return null;
         if (len > std.math.maxInt(u32) - total) return null;
         total += len;
     }
-    const dst = try vm.arrayWithCapacity(first.items.items, total);
+    const dst = try vm.arrayWithCapacity(first.itemSlice(), total);
     const out = Object.from(dst);
-    if (vm.options.dialect.native_syntax and first.length != 0) out.inheritElements(first);
+    if (vm.options.dialect.native_syntax and first.indexedLength() != 0) out.inheritElements(first);
     for (args) |v| {
         if (v.isObject() and Object.from(v).data == .array) {
             const source = Object.from(v);
-            out.items.appendSliceAssumeCapacity(source.items.items);
-            if (vm.options.dialect.native_syntax and source.length != 0) out.inheritElements(source);
+            out.itemList().appendSliceAssumeCapacity(source.itemSlice());
+            if (vm.options.dialect.native_syntax and source.indexedLength() != 0) out.inheritElements(source);
         } else {
-            out.items.appendAssumeCapacity(v);
+            out.itemList().appendAssumeCapacity(v);
             if (vm.options.dialect.native_syntax) out.observeElement(v);
         }
     }
-    out.length = @intCast(total);
+    out.data.array.length = @intCast(total);
     return dst;
 }
 
@@ -99,7 +99,7 @@ pub fn apply(comptime kind: bc.Intrinsic, f: *rt.Frame, receiver: V, args: []con
     const dst = switch (kind) {
         .array_slice => blk: {
             if (!receiver.isObject() or Object.from(receiver).data != .array) return null;
-            const len = Object.from(receiver).length;
+            const len = Object.from(receiver).indexedLength();
             const begin = if (args.len == 0) 0 else index(args[0], len, 0) orelse return null;
             const end = if (args.len < 2) len else index(args[1], len, len) orelse return null;
             break :blk try slice(vm, receiver, begin, end -| begin);

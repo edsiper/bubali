@@ -62,21 +62,48 @@ pub const Path = struct {
     }
 };
 pub const Cache = struct {
+    // V.empty identifies computed transitions. Each target layout owns
+    // the exact name, so a runtime string never escapes into this cache.
     key: u64,
     count: u8 = 0,
     cursor: u8 = 0,
-    entries: [bc.PropertyCache.ways]Path = undefined,
+    // Most sites observe one path. Keep it in the cache allocation,
+    // growing to the full ring only when a second path arrives.
+    first: [1]Path = undefined,
+    entries: []Path,
 
-    fn save(vm: *VM, site: *bc.PropertyCache, key: V, path: Path) void {
+    pub fn destroy(cache: *Cache, a: std.mem.Allocator) void {
+        if (cache.entries.ptr != &cache.first) a.free(cache.entries);
+        a.destroy(cache);
+    }
+
+    /// Native transitions can outlive feedback changes. Keep a private
+    /// copy of the active entries in the image's arena.
+    pub fn snapshot(cache: *const Cache, a: std.mem.Allocator) !Cache {
+        var copy = cache.*;
+        copy.entries = try a.dupe(Path, cache.entries[0..cache.count]);
+        return copy;
+    }
+
+    fn save(a: std.mem.Allocator, site: *bc.PropertyCache, key: V, path: Path) void {
         if (site.paths == null) {
-            site.paths = vm.a.create(Cache) catch return;
-            site.paths.?.* = .{ .key = key.bits };
+            const cache = a.create(Cache) catch return;
+            cache.* = .{ .key = key.bits, .entries = &cache.first };
+            site.paths = cache;
         }
         const cache = site.paths.?;
-        if (cache.key != key.bits) cache.* = .{ .key = key.bits };
+        if (cache.key != key.bits) {
+            cache.key = key.bits;
+            cache.count = 0;
+            cache.cursor = 0;
+        } else if (cache.entries.len == 1 and cache.count == 1) {
+            const entries = a.alloc(Path, bc.PropertyCache.ways) catch return;
+            entries[0] = cache.first[0];
+            cache.entries = entries;
+        }
         cache.entries[cache.cursor] = path;
         cache.cursor = (cache.cursor + 1) % bc.PropertyCache.ways;
-        cache.count = @min(cache.count + 1, cache.entries.len);
+        cache.count = @min(cache.count + 1, bc.PropertyCache.ways);
     }
 
     /// A rotating computed site can hold paths for different receiver
@@ -126,12 +153,26 @@ pub const Cache = struct {
         }
         std.debug.assert(slot != null or obj.proto.is(V.nil));
         p.descriptor = slot != null and obj.data == .ordinary and obj.props.layout == null;
-        save(vm, site, key, p);
+        save(vm.a, site, key, p);
+    }
+
+    fn computedReceiver(vm: *VM, obj: *Object) bool {
+        return !obj.array_flags.intrinsic_prototype and obj.array_flags.profile != .dictionary and
+            !obj.valueOf().is(vm.realm.global) and !obj.valueOf().is(vm.realm.bindings());
     }
 
     pub fn transition(cache: *const Cache, vm: *VM, obj: *Object, key: V, input: V) !bool {
-        if (cache.key != key.bits or obj.data != .ordinary or !obj.extensible or obj.realm != vm.realm) return false;
+        if (obj.data != .ordinary or !obj.flags.extensible or obj.realm != vm.realm) return false;
+        const computed = cache.key == V.empty.bits;
+        if (computed) {
+            if (!key.isString() or !computedReceiver(vm, obj)) return false;
+        } else if (cache.key != key.bits) return false;
         for (cache.entries[0..cache.count]) |*p| {
+            if (computed) {
+                if (p.layout != obj.props.layout) continue;
+                const name = p.next.?.names[p.layout.?.names.len];
+                if (!@import("text.zig").eq(name, key.bytes())) continue;
+            }
             if (!p.matches(obj, true)) continue;
             try obj.transition(vm.a, p.next.?, input);
             vm.stats.transition_hits += 1;
@@ -144,9 +185,14 @@ pub const Cache = struct {
     /// prototype without getters or any exotic object behavior. The
     /// generated transition creates an ordinary configurable property.
     pub fn install(vm: *VM, site: *bc.PropertyCache, first: *Object, key: V, input: V) !bool {
-        if (first.data != .ordinary or !first.extensible or first.realm != vm.realm or first.valueOf().is(vm.realm.global)) return false;
+        if (first.data != .ordinary or !first.flags.extensible or first.realm != vm.realm or first.valueOf().is(vm.realm.global)) return false;
         const layout = first.props.layout orelse return false;
-        if (!key.isString() or key.ptr(@import("value.zig").String).header.kind != .literal) return false;
+        if (!key.isString()) return false;
+        // A varying literal site can use the same ring as a computed
+        // site. Wide objects still follow the normal dictionary policy.
+        const computed = key.ptr(@import("value.zig").String).header.kind != .literal or
+            (site.paths != null and site.paths.?.key != key.bits);
+        if (computed and (layout.names.len >= @import("shapes.zig").computed_limit or !computedReceiver(vm, first))) return false;
         const name = key.bytes();
         if (name.len != 0 and (std.ascii.isDigit(name[0]) or name[0] >= 0xfe)) return false;
         var p = Path{ .layout = layout };
@@ -164,7 +210,42 @@ pub const Cache = struct {
         const next = layout.next(name) orelse return false;
         p.next = next;
         try first.transition(vm.a, next, input);
-        save(vm, site, key, p);
+        save(vm.a, site, if (computed) V.empty else key, p);
         return true;
     }
 };
+
+test "prototype paths grow on demand and compiled copies survive rotation" {
+    var failing = std.testing.FailingAllocator.init(std.testing.allocator, .{});
+    const a = failing.allocator();
+    var image = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer image.deinit();
+    var site: bc.PropertyCache = .{};
+    defer if (site.paths) |paths| paths.destroy(a);
+    const key = V.int(42);
+    const first = Path{ .layout = null, .own = 1 };
+    Cache.save(a, &site, key, first);
+    const paths = site.paths.?;
+    try std.testing.expect(paths.entries.ptr == &paths.first);
+    const single = try paths.snapshot(image.allocator());
+
+    failing.fail_index = failing.alloc_index;
+    Cache.save(a, &site, key, .{ .layout = null, .own = 2 });
+    try std.testing.expect(failing.has_induced_failure);
+    try std.testing.expectEqual(1, paths.count);
+    try std.testing.expectEqual(1, paths.lastAbsent().?.own);
+    failing.fail_index = std.math.maxInt(usize);
+
+    for (2..bc.PropertyCache.ways + 1) |n| Cache.save(a, &site, key, .{ .layout = null, .own = @intCast(n) });
+    try std.testing.expectEqual(bc.PropertyCache.ways, paths.count);
+    const full = try paths.snapshot(image.allocator());
+    Cache.save(a, &site, key, .{ .layout = null, .own = 11 });
+    try std.testing.expectEqual(11, paths.lastAbsent().?.own);
+    Cache.save(a, &site, V.zero, .{ .layout = null, .own = 12 });
+    try std.testing.expectEqual(1, paths.count);
+    try std.testing.expectEqual(12, paths.lastAbsent().?.own);
+    paths.destroy(a);
+    site.paths = null;
+    try std.testing.expectEqual(1, single.lastAbsent().?.own);
+    for (full.entries, 1..) |path, n| try std.testing.expectEqual(n, path.own);
+}

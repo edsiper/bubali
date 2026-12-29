@@ -9,6 +9,7 @@ const V = bc.Value;
 const max_regs = 256;
 pub const max_nodes = 160;
 pub const max_inline_body = 72;
+pub const max_constructor_body: usize = 80;
 const invalid = 255;
 pub const max_slots = 15; // reserve xmm15 for parallel moves
 const Id = u8;
@@ -42,7 +43,16 @@ pub const Node = struct {
 const Math = @import("math_ops.zig").Operation;
 pub const max_calls = 4;
 const Call = struct { load: Index, site: Index, math: ?Math = null, method: bc.Indexed = .char_unit };
-pub const max_fields = 8;
+pub const max_fields = 12;
+pub const FieldMask = u16;
+
+comptime {
+    // Both backends reserve the constructor arguments in one stack
+    // adjustment. x86-64 uses a signed byte for the displacement.
+    const bytes = max_fields * @sizeOf(V);
+    std.debug.assert(bytes % 16 == 0 and bytes <= std.math.maxInt(i8));
+    std.debug.assert(max_fields <= @bitSizeOf(FieldMask));
+}
 
 /// A straight-line constructor may assign one fresh literal to several
 /// fields. Only the inliner requests this projection. The usual numeric
@@ -64,6 +74,39 @@ pub const BindingState = struct {
     captures: bool = false,
     epoch: bool = false,
 };
+
+// Consecutive numeric fields of a single dense element can share the
+// tag and shape check. No effect or spill may separate the two reads.
+// A different layout still gets the ordinary polymorphic probes.
+fn firstMember(n: Node) ?bc.PropertyEntry {
+    if (n.member_parent != invalid or n.member_index != invalid or n.member_next != invalid or n.last == 0 or n.truth_test or n.projected) return null;
+    const site = n.member orelse return null;
+    const entry = site.entries[0];
+    if (entry.key != n.value.bits or entry.shape <= @import("shapes.zig").array) return null;
+    return entry;
+}
+
+pub fn memberPair(p: *const Plan, i: usize, as: anytype, misses: *std.ArrayList(u32)) !?usize {
+    if (p.spilled) return null;
+    const left = p.nodes[i];
+    const a = firstMember(left) orelse return null;
+    var j = i + 1;
+    while (j < p.len and (p.nodes[j].left == invalid or p.nodes[j].projected)) j += 1;
+    if (j == p.len) return null;
+    const right = p.nodes[j];
+    const b = firstMember(right) orelse return null;
+    if (a.shape != b.shape or left.reg != right.reg or left.left != right.left or left.right != right.right or left.slot == right.slot) return null;
+    try as.memberReceiver(p, left, misses);
+    const other = try as.fieldLayout(a.shape);
+    try as.directMember(a, left.slot, misses);
+    try as.directMember(b, right.slot, misses);
+    const done = try as.decisionJump();
+    as.resolveCall(other);
+    try as.elementMember(p, left, misses);
+    try as.elementMember(p, right, misses);
+    as.resolveCall(done);
+    return j;
+}
 
 pub const Field = struct {
     reg: Index,
@@ -177,7 +220,8 @@ pub const RegionFlags = packed struct(u64) {
     secondary: u8 = 0,
     offset: i16 = 0,
     iterator_index: u8 = 0,
-    output: u8 = 0,
+    output: u7 = 0,
+    check_undefined: bool = false,
     shift: Shift = .none,
     profile_slot: u3 = 0,
 };
@@ -186,7 +230,13 @@ pub const RegionFlags = packed struct(u64) {
 /// other region's address is captured and publish the consumed prefix.
 pub const Sink = enum { array, map, set };
 const Affix = struct { literal: V, prefix: bool };
+const Stride = struct {
+    scale: u16 = 1,
+    local: Index = bc.none,
+    offset: u16 = 0,
+};
 pub const Output = struct {
+    stride: ?Stride = null,
     sink: Sink = .array,
     key: RegionFlags = .{ .kind = .dense, .write = true },
     key_source: Index = bc.none,
@@ -204,12 +254,15 @@ pub const Output = struct {
     other: [max_regions]Index = undefined,
     other_count: u8 = 0,
 };
-const Region = struct {
+pub const Region = struct {
     reg: Index,
     index: Id,
     kind: bc.Indexed,
     write: bool,
     flags: RegionFlags = undefined,
+    // An unmaterialized arguments list uses the same one-word elements
+    // as a dense array. Its backing store is the caller's read-only slice.
+    arguments: bool = false,
     dynamic: bool = false,
     feedback: ?*bc.PropertyCache = null,
     kinds: u16 = 0,
@@ -257,6 +310,8 @@ pub const Plan = struct {
     has_members: bool = false,
     member_writes: u8 = 0,
     iterator_index: u8 = 0,
+    iterator_exit: Index = bc.none,
+    defined_value: Id = invalid,
     countdown: Index = bc.none,
     counted: bool = false,
     deferred_indices: std.StaticBitSet(max_slots) = .empty,
@@ -265,6 +320,7 @@ pub const Plan = struct {
     bigint_path: bool = false,
     series_path: bool = false,
     output: ?Output = null,
+    stride: ?Stride = null,
     descriptor: ?*const Output = null,
     constructor: ?*@import("jit_construct.zig").Program = null,
     push_site: Index = bc.none,
@@ -424,9 +480,10 @@ pub const Plan = struct {
     /// updates private until every check has succeeded.
     fn expand(p: *Plan, call: bc.Inst, caller: ?*const State, child: ?*ChildLiteral) ?Id {
         const code = call.callTarget() orelse return null;
-        if (code.tiering.request != .normal or call.e == bc.none or call.evalScope() != null or code.generator or code.async_fn or
-            code.regs > max_regs or code.insts.len > max_inline_body) return null;
         const construct = call.op == .construct;
+        const limit = if (construct) max_constructor_body else max_inline_body;
+        if (code.tiering.request != .normal or call.e == bc.none or call.evalScope() != null or code.generator or code.async_fn or
+            code.regs > max_regs or code.insts.len > limit) return null;
         if (construct) {
             if (code.kind != .function and code.kind != if (p.delegated) bc.Kind.method else bc.Kind.constructor) return null;
         } else switch (code.kind) {
@@ -763,7 +820,7 @@ pub const Plan = struct {
 
         if (child) |lit| if (lit.pc != bc.none) return p;
         p.profileReads();
-        if (!p.allocate() and !@import("jit_spill.zig").allocate(&p)) return null;
+        if (!p.assign(call.op == .construct) and !@import("jit_spill.zig").allocate(&p)) return null;
         return p;
     }
 
@@ -1077,7 +1134,7 @@ pub const Plan = struct {
                         extra_count += 1;
                     }
                     r.output = 1 + extra_count;
-                    r.flags.output = r.output;
+                    r.flags.output = @intCast(r.output);
                     for (p.nodes[0..p.len]) |*node| if (node.op == .set and node.reg == slot) {
                         node.checked = true;
                     };
@@ -1091,6 +1148,7 @@ pub const Plan = struct {
             .reg = reg,
             .counter = p.nodes[cmp.left].reg,
             .push = push,
+            .stride = p.stride,
             .sink = p.sink,
             .extra = extra,
             .extra_count = extra_count,
@@ -1098,7 +1156,7 @@ pub const Plan = struct {
             .inclusive = cmp.op == .le,
             .literal = p.pushed_literal,
             .affix = p.affix,
-            .width = if (p.pushed_literal != bc.none) @intCast(code.literals[p.pushed_literal].names.len) else 1,
+            .width = if (p.pushed_literal != bc.none) @intCast(code.tables().literals[p.pushed_literal].names.len) else 1,
             .limit = switch (limit.op) {
                 .constant => .{ .constant = limit.value },
                 .read_local => .{ .local = limit.reg },
@@ -1373,6 +1431,13 @@ pub const Plan = struct {
         return null;
     }
 
+    fn regionLength(p: *Plan, base: Id) ?Id {
+        if (p.comparison != invalid or p.length != invalid or base == invalid or !isSource(p.nodes[base])) return null;
+        p.nodes[base].op = .array;
+        p.length = p.add(.{ .op = .index_key, .reg = p.nodes[base].reg }) orelse return null;
+        return p.length;
+    }
+
     fn arrayAccess(p: *Plan, ins: bc.Inst, s: *State) ?Id {
         const write = ins.op == .set;
         if (p.comparison == invalid or ins.d != bc.none) return null;
@@ -1425,7 +1490,7 @@ pub const Plan = struct {
     /// i + invariant. Only integral invariants with exact sums throughout
     /// the entire 32-bit counter range are accepted at runtime.
     fn prepareRegion(p: *const Plan, r: *Region, induction: Id) bool {
-        r.flags = .{ .kind = r.kind, .write = r.write, .output = r.output };
+        r.flags = .{ .kind = r.kind, .write = r.write, .output = @intCast(r.output) };
         if (p.iterator_index != 0 and r.reg == p.nodes[p.length].reg) r.flags.iterator_index = p.iterator_index;
         if (r.index == induction and r.kind != .map_value) {
             r.flags.bound = p.length != invalid and p.nodes[p.length].reg == r.reg;
@@ -1486,6 +1551,43 @@ pub const Plan = struct {
         return null;
     }
 
+    // A single dense destination at k*i + b can use one contiguous
+    // scratch column. The output guard checks aliases with all inputs
+    // before any writes. The bias must remain fixed across iterations.
+    fn stridedWrite(p: *const Plan, r: *const Region, index: Id) ?Stride {
+        if (r.kind != .dense or p.push_site != bc.none or p.iterator_index != 0 or
+            p.countdown != bc.none or p.sink != .array or p.stride != null) return null;
+        for (p.regions[0..p.num_regions]) |*other| {
+            if (r != other and (other.write or other.reg == r.reg)) return null;
+        }
+        var uses: usize = 0;
+        for (p.nodes[0..p.len]) |node| if ((node.op == .get or node.op == .set) and &p.regions[node.reg] == r) {
+            uses += 1;
+        };
+        if (uses != 1) return null;
+        var out: Stride = .{};
+        var mul = p.nodes[r.index];
+        if (mul.op == .add) {
+            const swapped = p.nodes[mul.right].op == .mul;
+            const delta = p.nodes[if (swapped) mul.left else mul.right];
+            if (delta.next != invalid) return null;
+            if (delta.op == .constant) {
+                if (!delta.value.isSmallInteger() or delta.value.asNum() < 0 or delta.value.asNum() > 65535) return null;
+                out.offset = @intFromFloat(delta.value.asNum());
+            } else if (delta.op == .read_local and delta.reg & binding_flag == 0) {
+                out.local = delta.reg;
+            } else return null;
+            mul = p.nodes[if (swapped) mul.right else mul.left];
+        }
+        if (mul.op != .mul or (mul.left != index and mul.right != index)) return null;
+        const scale = p.nodes[if (mul.left == index) mul.right else mul.left];
+        // The next index stays within the dense insertion threshold.
+        if (scale.op != .constant or !scale.value.isSmallInteger() or
+            scale.value.asNum() < 2 or scale.value.asNum() > 1024) return null;
+        out.scale = @intFromFloat(scale.value.asNum());
+        return out;
+    }
+
     fn validateRegions(p: *Plan, s: *const State) bool {
         const test_node = p.nodes[p.comparison];
         if (test_node.op != .lt and test_node.op != .le) return false;
@@ -1500,6 +1602,12 @@ pub const Plan = struct {
         } else if (limit.op != .read_local and limit.op != .constant and limit.op != .field) return false;
         if (!p.unitStride(test_node.left)) return false;
         for (p.regions[0..p.num_regions]) |*r| if (!p.prepareRegion(r, test_node.left)) {
+            if (r.write) {
+                p.stride = p.stridedWrite(r, test_node.left) orelse return false;
+                r.output = 1;
+                r.flags = .{ .kind = .dense, .write = true, .output = 1 };
+                continue;
+            }
             // Index expressions such as (i+1)&mask are not affine.
             // Check each computed index before touching its array.
             if (r.write or r.kind == .map_value or r.flags.iterator_index != 0 or r.output != 0) return false;
@@ -1672,6 +1780,9 @@ pub const Plan = struct {
     pub fn liveAcross(p: *const Plan, pc: usize) u16 {
         var mask: u16 = 0;
         for (p.nodes[0..p.len], 0..) |node, i| {
+            // The return value replaces its destination. A straight-line
+            // call may have assigned it a now-dead constant's register.
+            if (node.slot == p.nodes[pc].slot) continue;
             if (node.slot != invalid and (node.pinned() or (i < pc and node.last > pc))) mask |= @as(u16, 1) << @as(u4, @intCast(node.slot));
         }
         return mask;
@@ -1686,6 +1797,15 @@ pub const Plan = struct {
         if (!(d >= 1 and d <= 4294967295 and d == @trunc(d))) return null;
         return @intFromFloat(d);
     }
+    /// A running sum depends on the previous iteration's result. Removing
+    /// a unit multiplier from this chain can shorten every iteration.
+    pub fn runningSum(p: *const Plan, id: Id) bool {
+        var n = p.nodes[id];
+        if (n.op != .add and n.op != .sub) return false;
+        while (n.op == .add or n.op == .sub) n = p.nodes[n.left];
+        return n.op == .read_local and n.next != invalid;
+    }
+
     pub fn counter(p: *const Plan) bool {
         return p.countdown != bc.none or p.counter_mod or (p.num_regions != 0 and p.comparison != invalid);
     }
@@ -1705,6 +1825,7 @@ pub const Plan = struct {
         const branch = code.insts[p.head + 1];
         if (branch.op != .if_true or branch.a != step.c or branch.b <= p.tail) return false;
         p.iterator_index = @intCast(step.c);
+        p.iterator_exit = branch.b;
         p.length = p.add(.{ .op = .index_key, .reg = step.b }) orelse return false;
         const index = p.add(.{ .op = .read_local, .reg = step.c }) orelse return false;
         p.comparison = p.add(.{ .op = .lt, .left = index, .right = p.length }) orelse return false;
@@ -1716,6 +1837,36 @@ pub const Plan = struct {
         const next = p.add(.{ .op = .add, .left = index, .right = one }) orelse return false;
         s.roles[step.b] = .temp;
         return s.define(step.a, value) and s.define(step.c, next);
+    }
+
+    // Numeric iteration has already proved the current value is defined
+    // when the body consumes the element. Only take the fall-through arm,
+    // and recheck the global binding at entry. A hole, getter or non-number
+    // must resume before the comparison, with the iterator in sync.
+    fn definedIterator(p: *Plan, code: *const bc.Code, s: *State, pc: Index) bool {
+        if (p.iterator_index == 0 or pc + 2 >= p.tail or p.defined_value != invalid) return false;
+        const ins = code.insts[pc];
+        if (ins.op != .read_global or !std.mem.eql(u8, code.keys[ins.b], "undefined")) return false;
+        const compare = code.insts[pc + 1];
+        const branch = code.insts[pc + 2];
+        if (branch.a != compare.a or branch.b <= pc + 2 or branch.b > p.tail) return false;
+        switch (compare.op) {
+            .ne, .strict_ne => if (branch.op != .if_false) return false,
+            .eq, .strict_eq => if (branch.op != .if_true) return false,
+            else => return false,
+        }
+        if (compare.c != ins.a or compare.b == ins.a or s.roles[ins.a] == .local or s.roles[compare.a] == .local) return false;
+        const input = s.values[compare.b];
+        if (input == invalid or p.nodes[input].op != .get or p.nodes[input].reg != 0 or p.nodes[input].member != null) return false;
+        p.defined_value = input;
+        for ([_]Index{ ins.a, compare.a }) |reg| {
+            s.values[reg] = invalid;
+            s.roles[reg] = .temp;
+        }
+        if (branch.d != 0 and branch.e <= code.regs) for (branch.e..code.regs) |r| {
+            if (s.roles[r] == .temp) s.values[r] = invalid;
+        };
+        return true;
     }
 
     // A post-test loop ending in a prefix decrement has no comparison at
@@ -1749,6 +1900,7 @@ pub const Plan = struct {
         const head = code.insts[tail].a;
         if (code.regs > max_regs or head >= tail or tail - head > 224 or tail + 1 >= code.insts.len) return null;
         var p = Plan{ .head = head, .tail = tail };
+        var arguments: Index = bc.none;
         var s = State{};
         {
             var i = head;
@@ -1759,6 +1911,9 @@ pub const Plan = struct {
             const last = if (p.comparison == invalid and p.countdownHead(code)) tail - 1 else tail;
             while (i < last) : (i += 1) {
                 const ins = code.insts[i];
+                // The compiler leaves these placeholders at the removed
+                // local loads and index conversions for argument_get.
+                if (ins.op == .move and ins.a == 0 and ins.b == 0) continue;
                 if (p.comparison != invalid) switch (ins.op) {
                     .lt, .le, .gt, .ge, .eq, .ne, .strict_eq, .strict_ne, .not, .if_true, .if_false => {
                         const end = p.conditional(code, &s, i, last, 0) orelse return null;
@@ -1769,6 +1924,10 @@ pub const Plan = struct {
                 };
                 const id: Id = switch (ins.op) {
                     .read_global, .read_up, .read_local => blk: {
+                        if (p.definedIterator(code, &s, i)) {
+                            i += 2;
+                            continue;
+                        }
                         if (p.mathMethod(code, i, &s)) {
                             i += 2;
                             continue;
@@ -1809,16 +1968,23 @@ pub const Plan = struct {
                         return null;
                     },
                     .index_key => s.values[ins.b],
+                    .argument_get => blk: {
+                        if (ins.e != 0) {
+                            if (!ins.argumentsLength(code)) return null;
+                            arguments = ins.b;
+                            const base = p.local(&s, code, arguments) orelse return null;
+                            if (p.nodes[base].op != .read_local or p.nodes[base].reg != arguments) return null;
+                            break :blk p.regionLength(base) orelse return null;
+                        }
+                        if (arguments != ins.b) return null;
+                        break :blk p.arrayAccess(.{ .op = .get, .b = ins.b, .c = ins.c, .d = bc.none }, &s) orelse return null;
+                    },
                     .get => blk: {
                         const key = s.values[ins.c];
                         if (key != invalid and p.nodes[key].op == .to_key) {
                             if (p.comparison == invalid and std.mem.eql(u8, p.nodes[key].value.bytes(), "length")) {
-                                if (p.length != invalid or ins.d != bc.none) return null;
-                                const base = s.values[ins.b];
-                                if (base == invalid or !isSource(p.nodes[base])) return null;
-                                p.nodes[base].op = .array;
-                                p.length = p.add(.{ .op = .index_key, .reg = p.nodes[base].reg }) orelse return null;
-                                break :blk p.length;
+                                if (ins.d != bc.none) return null;
+                                break :blk p.regionLength(s.values[ins.b]) orelse return null;
                             }
                             if (p.indexedMethod(code, i, &s) or p.pushMethod(code, i, &s)) {
                                 if (s.roles[ins.a] == .local) return null;
@@ -1922,6 +2088,22 @@ pub const Plan = struct {
                 if (p.divisor(i) != null) break;
             } else p.counter_mod = false;
         }
+        if (p.defined_value != invalid) {
+            const value = p.nodes[p.defined_value];
+            if (!counted or p.num_regions != 1 or p.has_members or p.output != null or p.bigint_only or
+                p.regions[0].flags.iterator_index == 0 or value.last == 0 or value.projected or value.op != .get or p.num_calls != 0) return null;
+            p.regions[0].flags.check_undefined = true;
+        }
+        if (arguments != bc.none) {
+            // Only arguments[i] with i < arguments.length. No callbacks,
+            // object writes or indirect indices can expose the slice.
+            if (!counted or p.num_regions != 1 or p.output != null or p.num_calls != 0 or
+                p.num_fields != 0 or p.has_members or p.iterator_index != 0 or p.bigint_only) return null;
+            const r = &p.regions[0];
+            if (r.reg != arguments or r.kind != .dense or r.write or r.dynamic or !r.flags.bound or
+                r.flags.counter != 0 or r.flags.shift != .none or r.flags.offset != 0 or r.flags.output != 0) return null;
+            r.arguments = true;
+        }
         if (p.exit_test != invalid) {
             if (!counted or p.num_regions == 0 or p.num_calls != 0 or p.num_fields != 0 or p.has_members or
                 p.iterator_index != 0 or p.output != null or p.bigint_only) return null;
@@ -1938,8 +2120,20 @@ pub const Plan = struct {
     // addresses already expressed through that counter. This includes
     // accesses from expanded JavaScript helpers.
     fn deferCounters(p: *Plan) void {
-        if (!p.counted or p.spilled or p.num_regions < 2 or p.output != null or p.iterator_index != 0 or
-            p.has_members or p.exit_test != invalid or p.countdown != bc.none or p.counter_mod) return;
+        if (!p.counted or p.spilled or p.output != null or p.exit_test != invalid or p.countdown != bc.none or p.counter_mod) return;
+        if (p.has_members) {
+            // For object projections, the integer cursor also names the
+            // next element on a layout miss. Rebuild the frame index from
+            // it once, before resuming the iterator or the bytecode.
+            for (p.regions[0..p.num_regions]) |r| if (r.dynamic or r.kind != .dense or r.output != 0) return;
+            for (p.nodes[0..p.len]) |n| if (n.op == .if_true or (n.projected and n.op != .get)) return;
+            const cursor = p.nodes[p.comparison].left;
+            if (!p.addressOnly(cursor)) return;
+            p.deferred_indices.set(p.nodes[cursor].slot);
+            p.nodes[p.nodes[cursor].next].projected = true;
+            return;
+        }
+        if (p.num_regions < 2 or p.iterator_index != 0) return;
         for (p.regions[0..p.num_regions]) |r| if (r.dynamic or r.kind != .dense or r.output != 0) return;
         for (p.nodes[0..p.len]) |n| if (n.op == .if_true or n.projected) return;
         const first = p.nodes[p.comparison].left;
@@ -2035,12 +2229,20 @@ pub const Plan = struct {
     }
 
     pub fn allocate(p: *Plan) bool {
+        return p.assign(false);
+    }
+
+    fn assign(p: *Plan, recycle_constants: bool) bool {
         var available: [max_slots]Id = @splat(0);
         for (p.nodes[0..p.len]) |*node| {
             if (node.pinned()) {
                 const slot = std.mem.findScalar(Id, &available, 0) orelse return false;
                 node.slot = @intCast(slot);
-                available[slot] = invalid;
+                // Every input is loaded before the first calculation.
+                // Loop constants survive every trip. In a constructor a
+                // constant can be reused one instruction after its last
+                // read. Output fields stay live through the final store.
+                available[slot] = if (recycle_constants and node.op == .constant and node.last != 0) node.last + 1 else invalid;
             }
         }
         for (p.nodes[0..p.len], 0..) |*node, i| {

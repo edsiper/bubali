@@ -152,10 +152,10 @@ pub fn run(p: Plan, f: *rt.Frame) bc.Status {
     const hi = switch (p.direction) {
         .leading_dec => start,
         .down => start + 1,
-        .up => if (p.bound == bc.none) array.length else natural(regs[p.bound]) orelse return .deopt,
+        .up => if (p.bound == bc.none) array.indexedLength() else natural(regs[p.bound]) orelse return .deopt,
     };
-    if (lo >= hi or hi > array.length or hi > array.items.items.len or hi - lo > 1 << 22) return .deopt;
-    const items = array.items.items[lo..hi];
+    if (lo >= hi or hi > array.indexedLength() or hi > array.itemSlice().len or hi - lo > 1 << 22) return .deopt;
+    const items = array.itemSlice()[lo..hi];
     const hit = search.strictRead(items, needle, p.direction != .up);
     const skipped = if (hit) |k| (if (p.direction == .up) k else items.len - 1 - k) else items.len;
     if (skipped == 0) return .deopt;

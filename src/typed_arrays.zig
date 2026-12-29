@@ -489,6 +489,7 @@ pub fn invoke(vm: *VM, name: Name, this: V, args: []const V) Error!V {
     const proto = vm.realm.typed_protos[@backingInt(view.kind)];
     if (sorting) {
         const dst = if (eq(name, "sort")) this else try allocate(vm, view.kind, len, proto);
+        if (first.is(V.undef) and directSort(vm, view, Object.from(dst).data.view.*, len)) return dst;
         const items = try vm.temp().alloc(V, len);
         for (items, 0..) |*item, i| {
             try vm.tick();
@@ -588,4 +589,92 @@ pub fn atomics(vm: *VM, name: Name, args: []const V) Error!V {
     store(view, i, next);
     if (eq(name, "store")) return if (kind.big()) @import("bigint.zig").convert(vm, input) else input;
     return buffers.decode(vm, kind, old);
+}
+
+// The default order of a non-shared typed array has no callbacks. The
+// array has already been validated and cannot detach during this operation.
+// Use unsigned keys with a sign transformation and copy only for toSorted.
+fn directSort(vm: *VM, view: View, dst: View, len: usize) bool {
+    if (len < 24 or len > std.math.maxInt(u32) or vm.metered() or vm.options.parent_interrupt != null or vm.heap.budget != null or view.backing().shared) return false;
+    const size = len * view.kind.size();
+    const from = view.backing().bytes[view.offset..][0..size];
+    const to = dst.backing().bytes[dst.offset..][0..size];
+    if (from.ptr != to.ptr) @memcpy(to, from);
+    return switch (view.kind) {
+        .int8, .uint8, .uint8_clamped => sortBytes(to, view.kind == .int8),
+        .int16, .uint16, .float16 => sortBits(u16, vm, to, view.kind == .int16, view.kind == .float16),
+        .int32, .uint32, .float32 => sortBits(u32, vm, to, view.kind == .int32, view.kind == .float32),
+        .bigint64, .biguint64, .float64 => sortBits(u64, vm, to, view.kind == .bigint64, view.kind == .float64),
+        .data => unreachable,
+    };
+}
+
+fn sortBytes(bytes: []u8, signed: bool) bool {
+    var count: [256]usize = @splat(0);
+    for (bytes) |u| count[u] += 1;
+    var index: usize = 0;
+    const sign: u8 = if (signed) 128 else 0;
+    for (0..256) |i| {
+        const byte = @as(u8, @intCast(i)) ^ sign;
+        @memset(bytes[index..][0..count[byte]], byte);
+        index += count[byte];
+    }
+    return true;
+}
+
+fn sortBits(comptime U: type, vm: *VM, bytes: []u8, signed: bool, float: bool) bool {
+    if (@intFromPtr(bytes.ptr) % @alignOf(U) != 0) return false;
+    const values: []U = @alignCast(std.mem.bytesAsSlice(U, bytes));
+    const Float = switch (@bitSizeOf(U)) {
+        16 => f16,
+        32 => f32,
+        64 => f64,
+        else => unreachable,
+    };
+    const sign: U = 1 << (@bitSizeOf(U) - 1);
+    // Fail before changing any bits. The general typed path handles NaN
+    // conversion and canonicalization. All other equal keys are identical.
+    if (float) {
+        const inf: U = @bitCast(std.math.inf(Float));
+        for (values) |v| if (v & ~sign > inf) return false;
+    }
+    const temp = vm.temp().alloc(U, values.len) catch return false;
+    // Move negative floats below the positive half and reverse their
+    // magnitude bits. This places -0 immediately before +0.
+    if (float) {
+        for (values) |*u| u.* ^= if (u.* & sign == 0) sign else std.math.maxInt(U);
+    } else if (signed) {
+        for (values) |*u| u.* ^= sign;
+    }
+    sortDigits(U, values, temp);
+    if (float) {
+        for (values) |*u| u.* ^= if (u.* & sign == 0) std.math.maxInt(U) else sign;
+    } else if (signed) {
+        for (values) |*u| u.* ^= sign;
+    }
+    return true;
+}
+
+fn sortDigits(comptime U: type, items: []U, temp: []U) void {
+    var from = items;
+    var to = temp;
+    for (0..@sizeOf(U)) |i| {
+        const shift: std.math.Log2Int(U) = @intCast(8 * i);
+        var next: [256]u32 = @splat(0);
+        for (from) |u| next[@as(u8, @truncate(u >> shift))] += 1;
+        if (next[@as(u8, @truncate(from[0] >> shift))] == from.len) continue;
+        var sum: u32 = 0;
+        for (&next) |*n| {
+            const count = n.*;
+            n.* = sum;
+            sum += count;
+        }
+        for (from) |u| {
+            const ptr = &next[@as(u8, @truncate(u >> shift))];
+            to[ptr.*] = u;
+            ptr.* += 1;
+        }
+        std.mem.swap([]U, &from, &to);
+    }
+    if (from.ptr != items.ptr) @memcpy(items, from);
 }

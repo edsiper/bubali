@@ -12,8 +12,8 @@ const Value = union(enum) { constant: V, slot: Index };
 
 fn field(code: *const bc.Code, init: bc.Inst, key: V) ?Value {
     if (init.op == .object) {
-        if (init.c == 0 or !key.isString()) return null;
-        for (code.literals[init.d].names, 0..) |name, i| {
+        if (init.c == 0 or init.slot == .literal_store or !key.isString()) return null;
+        for (code.tables().literals[init.d].names, 0..) |name, i| {
             if (std.mem.eql(u8, name, key.bytes())) return .{ .slot = init.b + @as(Index, @intCast(i)) };
         }
         return null;

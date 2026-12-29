@@ -14,6 +14,7 @@ const Partial = @import("descriptor.zig").Partial;
 const typed = @import("typed_arrays.zig");
 const ops = @import("operations.zig");
 const eq = text.eq;
+const computed_limit = @import("shapes.zig").computed_limit;
 
 /// Describe a receiver in a diagnostic. Do not run getters, user conversion
 /// code or proxy traps while formatting an exception.
@@ -161,8 +162,8 @@ fn mapped(obj: *Object, key: Name) ?*V {
         .realm_api => if (eq(key, "shared")) @as(u32, 0) else return null,
         else => return null,
     };
-    if (index >= obj.items.items.len) return null;
-    const slot = &obj.items.items[index];
+    if (index >= obj.itemSlice().len) return null;
+    const slot = &obj.itemSlice()[index];
     return if (slot.tag() == .cell) slot else null;
 }
 
@@ -184,10 +185,10 @@ pub fn own(vm: *VM, v: V, key: Name) Error!?Descriptor {
     }
     const obj = Object.from(v);
     if (obj.data == .array) {
-        if (eq(key, "length")) return .{ .value = V.int(obj.length), .enumerable = false, .configurable = false, .writable = obj.array_flags.length_writable };
+        if (eq(key, "length")) return .{ .value = V.int(obj.indexedLength()), .enumerable = false, .configurable = false, .writable = obj.array_flags.length_writable };
         if (arrayIndex(key)) |index| {
-            if (index < obj.items.items.len and !obj.items.items[index].is(V.empty)) {
-                return .{ .value = obj.items.items[index], .writable = !obj.array_flags.frozen, .configurable = !obj.array_flags.sealed };
+            if (index < obj.itemSlice().len and !obj.itemSlice()[index].is(V.empty)) {
+                return .{ .value = obj.itemSlice()[index], .writable = !obj.array_flags.frozen, .configurable = !obj.array_flags.sealed };
             }
         }
     }
@@ -197,6 +198,7 @@ pub fn own(vm: *VM, v: V, key: Name) Error!?Descriptor {
         const mutable = !view.backing().immutable;
         return .{ .value = try typed.get(vm, view, i), .writable = mutable, .configurable = mutable };
     }
+    try obj.materializeFields(vm);
     if (mapped(obj, key)) |slot| {
         var d = obj.props.get(key) orelse return null;
         d.value = slot.ptr(@import("value.zig").Cell).value;
@@ -214,8 +216,25 @@ pub fn own(vm: *VM, v: V, key: Name) Error!?Descriptor {
         return d;
     }
     const d = obj.props.get(key) orelse return null;
+    if (d.value.is(V.empty) and obj.data == .function and eq(key, "prototype")) return try materializePrototype(vm, obj, d);
     if (d.metadata.bound_prefixes != 0) return try materializeName(vm, obj, d);
     return d;
+}
+
+/// Complete the data property installed by makeClosure. The function may
+/// have acquired a dictionary or reached the old generation since creation.
+/// Publish the receiver only after its constructor link is ready.
+pub fn materializePrototype(vm: *VM, obj: *Object, d: Descriptor) Error!Descriptor {
+    std.debug.assert(obj.data.function.code.kind == .function and d.value.is(V.empty) and !d.configurable and !d.accessor);
+    const previous = vm.enterRealm(obj.realm.?);
+    defer _ = vm.enterRealm(previous);
+    const proto = try vm.object(.object, .ordinary);
+    try Object.from(proto).initConstructor(vm.a, obj.valueOf());
+    var ready = d;
+    ready.value = proto;
+    obj.remember();
+    if (!obj.props.replace("prototype", ready)) unreachable;
+    return ready;
 }
 
 /// Copy the current name, including any pending bind prefixes. A named
@@ -225,6 +244,10 @@ pub fn callableName(vm: *VM, target: V, bound: bool) Error!Descriptor {
     const obj = Object.from(target);
     var count: u31 = @intFromBool(bound);
     const original = blk: {
+        if (obj.props.callable()) |record| {
+            count +|= record.bound_prefixes;
+            break :blk record.fields[1];
+        }
         if (obj.data == .bound or (obj.data == .native and obj.data.native.family == .wrapped)) {
             if (obj.props.get("name")) |d| if (d.metadata.bound_prefixes != 0) {
                 count +|= d.metadata.bound_prefixes;
@@ -264,10 +287,11 @@ fn materializeName(vm: *VM, obj: *Object, d: Descriptor) Error!Descriptor {
     @memcpy(buf[len..], suffix);
     const name = try vm.str(buf);
     obj.remember();
-    const stored = obj.props.descriptorPtr("name").?;
+    var stored = d;
     stored.value = name;
     stored.metadata.bound_prefixes = 0;
-    return stored.*;
+    if (!obj.props.replace("name", stored)) unreachable;
+    return stored;
 }
 
 pub fn has(vm: *VM, v: V, key: Name) Error!bool {
@@ -345,7 +369,7 @@ fn legacyValue(vm: *VM, v: V, caller: bool) Error!V {
             return parent.callee;
         }
         const args = try vm.object(.object, .arguments);
-        Object.from(args).length = @intCast(f.args.len);
+        Object.from(args).data.arguments = @intCast(f.args.len);
         for (try reflectedArguments(vm, f), 0..) |item, i| try vm.put(args, try indexString(vm, i), item);
         try vm.builtin(args, "length", V.int(f.args.len));
         try vm.builtin(args, "callee", v);
@@ -355,7 +379,24 @@ fn legacyValue(vm: *VM, v: V, caller: bool) Error!V {
     return V.nil;
 }
 
+/// Only the outermost bytecode access has every temporary in the frame.
+/// Native callers can hold other values or borrowed storage across a trap.
+pub const Access = enum {
+    native,
+    frame,
+
+    pub fn invoke(self: Access, vm: *VM, base: V, callback: V, receiver: V, args: []const V) Error!V {
+        if (self == .frame and vm.canRootCallback(callback))
+            return vm.callRooted(base, callback, receiver, args, V.undef);
+        return vm.call(callback, receiver, args);
+    }
+};
+
 pub fn get(vm: *VM, v: V, key: Name, receiver: V) Error!V {
+    return getFrom(.native, vm, v, key, receiver);
+}
+
+pub fn getFrom(access: Access, vm: *VM, v: V, key: Name, receiver: V) Error!V {
     if (v.nullish()) return vm.typeError("Cannot read properties of null or undefined");
     if (!vm.options.dialect.d8 and v.isObject()) {
         const obj = Object.from(v);
@@ -373,7 +414,7 @@ pub fn get(vm: *VM, v: V, key: Name, receiver: V) Error!V {
         };
         if (!d.accessor) return d.value;
         if (d.get.is(V.undef)) return privateFailure(vm, key, .get);
-        return vm.call(d.get, receiver, &.{});
+        return access.invoke(vm, v, d.get, receiver, &.{});
     }
     var current = v;
     var hops: usize = 1;
@@ -381,12 +422,12 @@ pub fn get(vm: *VM, v: V, key: Name, receiver: V) Error!V {
         if (hops % 64 == 0) try vm.work(64 * 32);
         hops += 1;
         if (current.isObject() and Object.from(current).data == .proxy)
-            return proxy.get(vm, Object.from(current).data.proxy, key, receiver);
+            return proxy.get(access, vm, Object.from(current).data.proxy, key, receiver);
         if (typed.numericIndex(current, key)) |i| return typed.get(vm, Object.from(current).data.view.*, i);
         if (try own(vm, current, key)) |desc| {
             if (!desc.accessor) return desc.value;
             if (desc.get.is(V.undef)) return V.undef;
-            return vm.call(desc.get, receiver, &.{});
+            return access.invoke(vm, v, desc.get, receiver, &.{});
         }
     }
     return V.undef;
@@ -408,13 +449,13 @@ pub fn setLength(vm: *VM, obj: *Object, value: V, strict: bool) Error!bool {
     const size = try arrayLength(vm, value);
     if (!obj.array_flags.length_writable) return reject(vm, strict, "Array length is read-only");
     if (size > 0 and obj.array_flags.intrinsic_prototype) vm.protectors.no_elements = false;
-    if (size < obj.length) {
+    if (size < obj.indexedLength()) {
         var limit = size;
         if (obj.array_flags.sealed) {
-            var i = obj.items.items.len;
+            var i = obj.itemSlice().len;
             while (i > size) {
                 i -= 1;
-                if (!obj.items.items[i].is(V.empty)) {
+                if (!obj.itemSlice()[i].is(V.empty)) {
                     limit = @intCast(i + 1);
                     break;
                 }
@@ -432,18 +473,18 @@ pub fn setLength(vm: *VM, obj: *Object, value: V, strict: bool) Error!bool {
             const name = obj.props.keys()[i];
             if (arrayIndex(name)) |index| if (index >= limit) try obj.remove(vm.a, name);
         }
-        if (obj.items.items.len > limit) {
+        if (obj.itemSlice().len > limit) {
             try obj.writableElements(&vm.heap, 0);
-            obj.items.shrinkRetainingCapacity(limit);
+            obj.itemList().shrinkRetainingCapacity(limit);
         }
-        obj.length = limit;
+        obj.data.array.length = limit;
         if (limit != size) return reject(vm, strict, "Cannot delete array element");
     } else {
-        if (size > obj.length) {
+        if (size > obj.indexedLength()) {
             obj.array_flags.had_holes = true;
             obj.array_flags.initial_dense = false;
         }
-        obj.length = size;
+        obj.data.array.length = size;
     }
     return true;
 }
@@ -464,7 +505,7 @@ pub fn definePartial(vm: *VM, v: V, key: Name, partial: Partial, symbol: V, stri
 // contiguous prefix again. Existing-key writes keep the dictionary. Do
 // not move indexed accessors or properties with nonstandard attributes.
 fn restoreElements(vm: *VM, obj: *Object, index: u32) Error!void {
-    const n = @max(obj.length, index + 1);
+    const n = @max(obj.indexedLength(), index + 1);
     if (n > (1 << 25) or n > 8 * (obj.props.count() + 1)) return;
     const dict = try obj.dictionaryStorage(vm.a);
     var count: usize = 0;
@@ -475,8 +516,8 @@ fn restoreElements(vm: *VM, obj: *Object, index: u32) Error!void {
     }
     if (n > 8 * (count + 1)) return;
     try obj.writableElements(&vm.heap, n);
-    obj.items.items.len = n;
-    @memset(obj.items.items, V.empty);
+    obj.itemList().items.len = n;
+    @memset(obj.itemSlice(), V.empty);
     obj.array_flags.profile = .smi;
     obj.array_flags.had_holes = true;
     obj.array_flags.sparse_indices = false;
@@ -486,7 +527,7 @@ fn restoreElements(vm: *VM, obj: *Object, index: u32) Error!void {
         const key = dict.keys()[i];
         const k = arrayIndex(key) orelse continue;
         const value = dict.values()[i].value;
-        obj.items.items[k] = value;
+        obj.itemSlice()[k] = value;
         obj.observeElement(value);
         vm.heap.payloadAllocator().free(key);
         dict.orderedRemoveAt(i);
@@ -521,7 +562,7 @@ pub fn define(vm: *VM, v: V, key: Name, input: Descriptor, strict: bool) Error!b
         }
         if (!@import("descriptor.zig").compatible(current, desc))
             return reject(vm, strict, try std.mem.concat(vm.temp(), u8, &.{ "Cannot redefine property: ", if (key.len > 0 and key[0] >= 0xfe) "[symbol]" else key }));
-    } else if (!obj.extensible and !privateSymbol(key)) {
+    } else if (!obj.flags.extensible and !privateSymbol(key)) {
         if (!strict) return false;
         return vm.typeError(try std.mem.concat(vm.temp(), u8, &.{ "Cannot define property ", if (key.len > 0 and key[0] >= 0xfe) "[symbol]" else key, ", object is not extensible" }));
     }
@@ -538,30 +579,30 @@ pub fn define(vm: *VM, v: V, key: Name, input: Descriptor, strict: bool) Error!b
             return setLength(vm, obj, desc.value, strict);
         }
         if (arrayIndex(key)) |index| {
-            if (index >= obj.length and !obj.array_flags.length_writable) return reject(vm, strict, "Array length is read-only");
+            if (index >= obj.indexedLength() and !obj.array_flags.length_writable) return reject(vm, strict, "Array length is read-only");
             if (obj.array_flags.profile == .dictionary and old == null and !desc.accessor and desc.writable and desc.configurable and desc.enumerable)
                 try restoreElements(vm, obj, index);
             if (!desc.accessor and desc.enumerable and desc.configurable == !obj.array_flags.sealed and desc.writable == !obj.array_flags.frozen and
                 obj.denseIndex(index))
             {
                 try obj.writableElements(&vm.heap, index + 1);
-                if (index >= obj.items.items.len) {
-                    const start = obj.items.items.len;
-                    try obj.items.resize(vm.heap.payloadAllocator(), index + 1);
-                    @memset(obj.items.items[start..], V.empty);
+                if (index >= obj.itemSlice().len) {
+                    const start = obj.itemSlice().len;
+                    try obj.itemList().resize(vm.heap.payloadAllocator(), index + 1);
+                    @memset(obj.itemSlice()[start..], V.empty);
                 }
                 try obj.remove(vm.a, key);
-                obj.items.items[index] = desc.value;
+                obj.itemSlice()[index] = desc.value;
                 if (vm.options.dialect.native_syntax) obj.observeElement(desc.value);
             } else {
                 try obj.put(vm.a, key, desc);
-                if (index < obj.items.items.len) {
+                if (index < obj.itemSlice().len) {
                     try obj.writableElements(&vm.heap, 0);
-                    obj.items.items[index] = V.empty;
+                    obj.itemSlice()[index] = V.empty;
                 }
             }
-            if (index > obj.length) obj.array_flags.had_holes = true;
-            obj.length = @max(obj.length, index + 1);
+            if (index > obj.indexedLength()) obj.array_flags.had_holes = true;
+            obj.data.array.length = @max(obj.indexedLength(), index + 1);
             return true;
         }
     }
@@ -591,7 +632,7 @@ fn writeFailure(vm: *VM, receiver: V, key: Name, strict: bool, reason: enum { ge
 /// Every object on the prototype chain must be plain too, and an inherited
 /// property must neither run a setter nor forbid the write.
 fn addable(vm: *VM, first: *Object, key: Name) bool {
-    if (first.data != .ordinary or !first.extensible or first.array_flags.profile == .dictionary or first.valueOf().is(vm.realm.global) or
+    if (first.data != .ordinary or !first.flags.extensible or first.array_flags.profile == .dictionary or first.valueOf().is(vm.realm.global) or
         first.valueOf().is(vm.realm.bindings())) return false;
     var obj = first;
     for (0..8) |depth| {
@@ -609,7 +650,13 @@ fn addable(vm: *VM, first: *Object, key: Name) bool {
 }
 
 pub fn set(vm: *VM, v: V, key: Name, value: V, receiver: V, strict: bool, symbol: V) Error!bool {
+    return setFrom(.native, vm, v, key, value, receiver, strict, symbol);
+}
+
+pub fn setFrom(access: Access, vm: *VM, v: V, key: Name, value: V, receiver: V, strict: bool, symbol: V) Error!bool {
     if (v.nullish()) return vm.typeError("Cannot set properties of null or undefined");
+    // A new key can go straight to put without a descriptor lookup.
+    if (v.isObject()) try Object.from(v).materializeFields(vm);
     if (private(key)) {
         if (!v.isObject()) return vm.typeError("Invalid private field receiver");
         Object.from(v).remember();
@@ -621,14 +668,14 @@ pub fn set(vm: *VM, v: V, key: Name, value: V, receiver: V, strict: bool, symbol
         };
         if (d.accessor) {
             if (d.set.is(V.undef)) return privateFailure(vm, key, .set);
-            _ = try vm.call(d.set, receiver, &.{value});
+            _ = try access.invoke(vm, v, d.set, receiver, &.{value});
         } else if (d.writable) d.value = value else return vm.typeError(try std.mem.concat(vm.temp(), u8, &.{ "Private method '", key[(std.mem.findScalar(u8, key, ':') orelse 0) + 1 ..], "' is not writable" }));
         return true;
     }
     if (v.isObject() and v.is(receiver)) if (addable(vm, Object.from(v), key)) {
         const obj = Object.from(v);
         // See the end of this function for the limit on transitions.
-        if (obj.props.layout != null and obj.props.count() >= 19 and vm.heap.newestString(key) and arrayIndex(key) == null)
+        if (obj.props.layout != null and obj.props.count() >= computed_limit and vm.heap.newestString(key) and arrayIndex(key) == null)
             _ = try obj.dictionaryStorage(vm.a);
         try obj.put(vm.a, key, .{ .symbol = symbol, .value = value });
         return true;
@@ -651,7 +698,7 @@ pub fn set(vm: *VM, v: V, key: Name, value: V, receiver: V, strict: bool, symbol
         if (try own(vm, current, key)) |desc| {
             if (desc.accessor) {
                 if (desc.set.is(V.undef)) return writeFailure(vm, receiver, key, strict, .getter);
-                _ = try vm.call(desc.set, receiver, &.{value});
+                _ = try access.invoke(vm, v, desc.set, receiver, &.{value});
                 return true;
             }
             if (!desc.writable) return writeFailure(vm, receiver, key, strict, .frozen);
@@ -672,8 +719,8 @@ pub fn set(vm: *VM, v: V, key: Name, value: V, receiver: V, strict: bool, symbol
     // names. Let stable keys continue to share offsets in wider records.
     // Wait for the prototype walk and check the actual receiver first.
     const obj = Object.from(receiver);
-    if (prior == null and obj.data == .ordinary and obj.extensible and obj.props.layout != null and
-        obj.props.count() >= 19 and vm.heap.newestString(key) and arrayIndex(key) == null)
+    if (prior == null and obj.data == .ordinary and obj.flags.extensible and obj.props.layout != null and
+        obj.props.count() >= computed_limit and vm.heap.newestString(key) and arrayIndex(key) == null)
         _ = try obj.dictionaryStorage(vm.a);
     return define(vm, receiver, key, desc, strict);
 }
@@ -697,9 +744,9 @@ pub fn remove(vm: *VM, v: V, key: Name, strict: bool) Error!bool {
     if (!v.isObject()) return true;
     const obj = Object.from(v);
     if (obj.data == .array) {
-        if (arrayIndex(key)) |index| if (index < obj.items.items.len) {
+        if (arrayIndex(key)) |index| if (index < obj.itemSlice().len) {
             try obj.writableElements(&vm.heap, 0);
-            obj.items.items[index] = V.empty;
+            obj.itemSlice()[index] = V.empty;
             obj.array_flags.had_holes = true;
         };
     }
@@ -734,7 +781,7 @@ pub fn extensible(vm: *VM, v: V) Error!bool {
     try globalAccess(vm, v);
     const obj = Object.from(v);
     if (obj.data == .proxy) return proxy.extensible(vm, obj.data.proxy);
-    return obj.extensible;
+    return obj.flags.extensible;
 }
 
 pub fn prevent(vm: *VM, v: V) Error!bool {
@@ -746,7 +793,7 @@ pub fn prevent(vm: *VM, v: V) Error!bool {
         const view = obj.data.view.*;
         if (view.backing().resizable and !view.backing().detached and (!view.backing().shared or view.fixed == null)) return false;
     }
-    obj.extensible = false;
+    obj.flags.extensible = false;
     return true;
 }
 
@@ -757,7 +804,7 @@ pub fn setPrototype(vm: *VM, obj: V, proto: V, strict: bool) Error!bool {
     if (o.data == .proxy) return proxy.setPrototype(vm, o.data.proxy, proto, strict);
     if (o.proto.is(proto)) return true;
     if (obj.is(vm.proto(.object))) return reject(vm, strict, "Immutable prototype object 'Object.prototype' cannot have their prototype set");
-    if (!o.extensible) return reject(vm, strict, "Object is not extensible");
+    if (!o.flags.extensible) return reject(vm, strict, "Object is not extensible");
     var parent = proto;
     while (parent.isObject()) : (parent = Object.from(parent).proto) {
         if (Object.from(parent).data == .proxy) break;
@@ -767,8 +814,14 @@ pub fn setPrototype(vm: *VM, obj: V, proto: V, strict: bool) Error!bool {
     return true;
 }
 
+pub inline fn indexValue(vm: *VM, i: usize) Error!V {
+    return ops.indexLiteral(i) orelse vm.heap.decimalString(i) catch |err| vm.allocationError(err);
+}
+
 pub fn indexString(vm: *VM, i: usize) Error!Name {
-    return std.fmt.allocPrint(vm.temp(), "{d}", .{i});
+    if (ops.indexLiteral(i)) |v| return v.bytes();
+    var buf: [20]u8 = undefined;
+    return vm.temp().dupe(u8, text.indexBytes(&buf, i));
 }
 
 fn lessThan(_: void, a: u32, b: u32) bool {
@@ -797,26 +850,36 @@ pub fn keys(vm: *VM, value: V, enumerable_only: bool, mode: KeyMode) Error![]con
     const a = vm.temp();
     if (mode != .symbols) {
         if (typed.isTyped(v)) {
-            for (0..obj.data.view.length()) |i| {
+            const len = obj.data.view.length();
+            if (!vm.metered() and vm.options.parent_interrupt == null)
+                try result.ensureUnusedCapacity(a, @min(len, 16384));
+            for (0..len) |i| {
                 try vm.tick();
-                try result.append(a, try vm.str(try indexString(vm, i)));
+                try result.append(a, try indexValue(vm, i));
             }
         }
         if (obj.data == .array) {
-            for (obj.items.items, 0..) |item, i| if (!item.is(V.empty)) {
-                try indices.append(a, @intCast(i));
+            // Dense storage is already ordered. Additional properties can
+            // include sparse indices that must be merged before enumeration.
+            const direct = obj.props.count() == 0;
+            for (obj.itemSlice(), 0..) |item, i| if (!item.is(V.empty)) {
+                if (direct) {
+                    try result.append(a, try indexValue(vm, i));
+                } else try indices.append(a, @intCast(i));
             };
         }
         if (stringValue(v)) |s| {
             for (0..s.ptr(@import("value.zig").String).length) |i| try indices.append(a, @intCast(i));
         }
+        const ordered = indices.items.len;
         for (obj.props.keys(), 0..) |name, field_index| {
             const d = obj.props.at(field_index);
             if (enumerable_only and !d.enumerable) continue;
             if (arrayIndex(name)) |i| try indices.append(a, i);
         }
-        std.mem.sort(u32, indices.items, {}, lessThan);
-        for (indices.items) |i| try result.append(a, try vm.str(try indexString(vm, i)));
+        if (indices.items.len != ordered) std.mem.sort(u32, indices.items, {}, lessThan);
+        try result.ensureUnusedCapacity(a, indices.items.len);
+        for (indices.items) |i| try result.append(a, try indexValue(vm, i));
         if (!enumerable_only and (obj.data == .array or stringValue(v) != null)) try result.append(a, try vm.str("length"));
         for (obj.props.keys(), 0..) |name, field_index| {
             const d = obj.props.at(field_index);
@@ -856,7 +919,7 @@ pub fn copyRecord(vm: *VM, target: V, source: V, assign: bool, proof: ?*AssignPr
     const src = Object.from(source);
     const dst = Object.from(target);
     if (src.data != .ordinary or dst.data != .ordinary or dst.shape != @import("shapes.zig").initial or
-        !dst.extensible or dst.realm != vm.realm or src.realm != vm.realm or dst.array_flags.intrinsic_prototype or
+        !dst.flags.extensible or dst.realm != vm.realm or src.realm != vm.realm or dst.array_flags.intrinsic_prototype or
         target.is(vm.realm.global) or target.is(vm.realm.bindings()) or restricted(vm, source)) return false;
     const layout = src.props.sharedKeys() orelse return false;
     if (layout.external) return false;

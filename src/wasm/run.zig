@@ -238,7 +238,7 @@ fn call(run: *Run, f: *Frame, it: Inst, stack: []Raw) E!void {
         sp -= 1;
         const indirect = it.op == 0x11 or it.op == 0x13;
         const ref = if (indirect) table: {
-            const items = s.table(it.b).items.items;
+            const items = s.table(it.b).itemSlice();
             if (stack[sp] >= items.len) return trap(run.vm, "table index is out of bounds");
             break :table items[@intCast(stack[sp])];
         } else value(stack[sp]);
@@ -338,7 +338,7 @@ fn tableOp(vm: *VM, s: *Instance, it: Inst, stack: []Raw) E!void {
         return;
     }
     const table = s.table(it.a);
-    const items = table.items.items;
+    const items = table.itemSlice();
     const msg = "table index is out of bounds";
     switch (op) {
         0x25 => {
@@ -361,7 +361,7 @@ fn tableOp(vm: *VM, s: *Instance, it: Inst, stack: []Raw) E!void {
                 @memset(dst, value(src));
                 return;
             }
-            const from = if (op == 0x10c) s.elements[it.b] else s.table(it.b).items.items;
+            const from = if (op == 0x10c) s.elements[it.b] else s.table(it.b).itemSlice();
             if (!memory.fits(from.len, src, n)) return trap(vm, if (op == 0x10c and s.m.version == .v8) "element segment out of bounds" else msg);
             @memmove(dst, from[@intCast(src)..][0..dst.len]);
         },
@@ -527,7 +527,7 @@ fn aggregate(vm: *VM, s: *Instance, index: u32, len: Raw) E!V {
     const data = try vm.heap.payloadAllocator().alloc(Raw, @intCast(len));
     errdefer vm.heap.payloadAllocator().free(data);
     const obj = try vm.heap.object(V.nil, .{ .wasm_aggregate = .{ .owner = s.owner, .index = index, .fields = data } });
-    Object.from(obj).extensible = false;
+    Object.from(obj).flags.extensible = false;
     vm.heap.external_since_gc +|= data.len * @sizeOf(Raw);
     return obj;
 }

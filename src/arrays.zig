@@ -68,7 +68,7 @@ pub fn isArray(vm: *VM, v: V) Error!bool {
 pub fn newArray(vm: *VM, len: usize) Error!V {
     if (len > std.math.maxInt(u32)) return vm.rangeError("Invalid array length");
     const result = try vm.array(&.{});
-    Object.from(result).length = @intCast(len);
+    Object.from(result).data.array.length = @intCast(len);
     return result;
 }
 
@@ -101,7 +101,7 @@ fn create(vm: *VM, source: V, len: usize) Error!V {
 fn has(vm: *VM, obj: V, i: usize) Error!bool {
     if (obj.isObject()) {
         const arr = Object.from(obj);
-        if (arr.data == .array and i < arr.items.items.len and !arr.items.items[i].is(V.empty)) return true;
+        if (arr.data == .array and i < arr.itemSlice().len and !arr.itemSlice()[i].is(V.empty)) return true;
     }
     return objects.has(vm, obj, try indexString(vm, i));
 }
@@ -109,8 +109,8 @@ fn has(vm: *VM, obj: V, i: usize) Error!bool {
 pub fn put(vm: *VM, obj: V, i: usize, value: V) Error!void {
     if (obj.isObject()) {
         const arr = Object.from(obj);
-        if (arr.data == .array and arr.extensible and arr.array_flags.length_writable and !arr.array_flags.sparse_indices and
-            i == arr.items.items.len and i <= arr.length and i < std.math.maxInt(u32))
+        if (arr.data == .array and arr.flags.extensible and arr.array_flags.length_writable and !arr.array_flags.sparse_indices and
+            i == arr.itemSlice().len and i <= arr.indexedLength() and i < std.math.maxInt(u32))
         {
             try arr.append(&vm.heap, value);
             if (vm.options.dialect.native_syntax) arr.observeElement(value);
@@ -230,7 +230,7 @@ fn sparseIndices(vm: *VM, source: V, start: usize, len: usize, purpose: Traversa
     if (purpose == .join or purpose == .concat) {
         if (root.data != .array) return null;
     }
-    if (root.items.items.len -| start >= (len - start) / 2) return null;
+    if (root.itemSlice().len -| start >= (len - start) / 2) return null;
     if (purpose == .concat and (!purpose.concat.isObject() or Object.from(purpose.concat).data != .array)) return null;
     var local: std.ArrayList(usize) = .empty;
     const indices = if (purpose == .gather) purpose.gather else &local;
@@ -241,8 +241,8 @@ fn sparseIndices(vm: *VM, source: V, start: usize, len: usize, purpose: Traversa
         if (purpose == .concat and current.is(purpose.concat)) return null;
         const obj = Object.from(current);
         if ((obj.data != .array and obj.data != .ordinary) or objects.restricted(vm, current)) return null;
-        if (obj.data == .array and start < obj.items.items.len) {
-            for (obj.items.items[start..@min(end, obj.items.items.len)], start..) |item, i| {
+        if (obj.data == .array and start < obj.itemSlice().len) {
+            for (obj.itemSlice()[start..@min(end, obj.itemSlice().len)], start..) |item, i| {
                 if (item.is(V.empty)) continue;
                 if (purpose == .join and item.isObject()) return null;
                 try indices.append(vm.temp(), i);
@@ -274,7 +274,7 @@ fn sparseIndices(vm: *VM, source: V, start: usize, len: usize, purpose: Traversa
     return .{ .keys = indices.items[0..n], .end = end };
 }
 
-const max_join_bytes = 128 * 1024 * 1024;
+const max_join_bytes = ops.max_string_bytes;
 fn separators(vm: *VM, out: *text.Bytes, sep: Name, count: usize) Error!void {
     if (count == 0 or sep.len == 0) return;
     if (count > (max_join_bytes -| out.items.len) / sep.len) return vm.rangeError("Invalid string length");
@@ -292,43 +292,30 @@ fn separators(vm: *VM, out: *text.Bytes, sep: Name, count: usize) Error!void {
     }
 }
 
-const StringJoin = struct {
-    parts: []const V,
-    separator: Name,
-    pub fn fill(s: StringJoin, out: []u8) void {
-        var pos: usize = 0;
-        for (s.parts, 0..) |item, i| {
-            if (i != 0) {
-                @memcpy(out[pos..][0..s.separator.len], s.separator);
-                pos += s.separator.len;
-            }
-            if (item.nullish()) continue;
-            const data = item.bytes();
-            @memcpy(out[pos..][0..data.len], data);
-            pos += data.len;
-        }
-        std.debug.assert(pos == out.len);
-    }
-};
-
 /// Validate all elements before skipping any reads. A hole, accessor or
 /// conversion that could run JS needs the ordinary ordered property walk.
 fn joinStrings(vm: *VM, array: *Object, len: usize, sep: Name) Error!?V {
-    if (array.data != .array or len == 0 or len > array.items.items.len or array.array_flags.sparse_indices or
-        vm.options.fuel != 0 or vm.options.interrupt != null) return null;
-    const parts = array.items.items[0..len];
-    var ascii = @import("text.zig").len(sep) == sep.len;
-    var size = sep.len *| (len - 1);
+    if (array.data != .array or len == 0 or len > array.itemSlice().len or array.array_flags.sparse_indices or
+        vm.metered() or vm.options.parent_interrupt != null) return null;
+    const parts = array.itemSlice()[0..len];
+    const Parts = @import("string_parts.zig");
+    const bytes = sep.len *| (len - 1);
+    // A large separator can overflow before a later element is read.
+    // Leave the order of errors and conversions to the ordinary walk.
+    if (bytes > max_join_bytes) return null;
+    var measured = Parts{ .bytes = bytes, .units = text.len(sep) * (len - 1) };
+    var separate = sep.len != 0;
     for (parts) |part| {
-        if (part.nullish()) continue;
-        if (!part.isString()) return null;
-        const str = part.ptr(@import("value.zig").String);
-        ascii = ascii and str.length == str.data.len;
-        size +|= str.data.len;
+        if (part.nullish()) {
+            separate = true;
+        } else if (!measured.add(part)) return null;
     }
-    if (size > max_join_bytes) return vm.rangeError("Invalid string length");
     if (len == 1 and parts[0].isString()) return parts[0];
-    return try vm.heap.fillString(size, ascii, StringJoin{ .parts = parts, .separator = sep });
+    return try vm.heap.fillString(measured.bytes, measured.units, Parts.Writer{
+        .items = parts,
+        .separator = if (separate) sep else null,
+        .integers = measured.integers,
+    });
 }
 
 pub fn join(vm: *VM, obj: V, len: usize, args: []const V, locale: bool) Error!V {
@@ -373,12 +360,26 @@ pub fn join(vm: *VM, obj: V, len: usize, args: []const V, locale: bool) Error!V 
 
 /// Continue a native forEach after an observable change to the input.
 /// The captured length and first unvisited index must survive the exit.
-pub fn finishForEach(vm: *VM, obj: V, callback: V, start: usize, end: usize) Error!void {
+pub fn finishForEach(vm: *VM, obj: V, callback: V, start: usize, end: usize, rooted: bool) Error!void {
     for (start..end) |i| {
         try vm.tick();
         if (!try has(vm, obj, i)) continue;
-        _ = try vm.call(callback, V.undef, &.{ try vm.getIndex(obj, i), V.int(i), obj });
+        const args = [_]V{ try vm.getIndex(obj, i), V.int(i), obj };
+        _ = if (rooted)
+            try vm.callRooted(obj, callback, V.undef, &args, V.undef)
+        else
+            try vm.call(callback, V.undef, &args);
     }
+}
+
+fn callbackParent(vm: *VM, obj: V, args: []const V, dst: V) ?V {
+    if (vm.gc_block != 1 or !directArray(vm, obj)) return null;
+    if (!dst.is(V.undef) and (!vm.protectors.array_species or !directArray(vm, dst))) return null;
+    const f = vm.frame orelse return null;
+    const native = f.callback orelse return null;
+    if (native.native.family != .array or native.construct or native.console != null or !native.receiver.is(obj)) return null;
+    if (!vm.canRootCall(native.callee, obj, args, args[0])) return null;
+    return native.callee;
 }
 
 fn callbackMethod(vm: *VM, obj: V, len: usize, name: Name, args: []const V) Error!V {
@@ -400,8 +401,8 @@ fn callbackMethod(vm: *VM, obj: V, len: usize, name: Name, args: []const V) Erro
     defer if (inspect_map) {
         const out = Object.from(dst);
         out.array_flags.profile = .smi;
-        out.array_flags.had_holes = out.length != out.items.items.len;
-        out.observeLiteral(out.items.items);
+        out.array_flags.had_holes = out.indexedLength() != out.itemSlice().len;
+        out.observeLiteral(out.itemSlice());
     };
     if (filter and vm.options.dialect.native_syntax and vm.protectors.array_species and directArray(vm, obj) and
         directArray(vm, dst) and !Object.from(obj).array_flags.sparse_indices)
@@ -409,13 +410,18 @@ fn callbackMethod(vm: *VM, obj: V, len: usize, name: Name, args: []const V) Erro
     if (map or filter) {
         if (try @import("execution.zig").arrayCallback(vm, obj, len, callback, if (map) .map else .filter, dst, V.undef)) |result| return result;
     }
+    const parent = callbackParent(vm, obj, args, dst);
     var count: usize = 0;
     for (0..len) |k| {
         try vm.tick();
         const i = if (reverse) len - 1 - k else k;
         if (!find and !try has(vm, obj, i)) continue;
         const item = try vm.getIndex(obj, i);
-        const value = try vm.call(callback, receiver, &.{ item, V.int(i), obj });
+        const inputs = [_]V{ item, V.int(i), obj };
+        const value = if (parent) |callee|
+            try vm.callRooted(callee, callback, receiver, &inputs, dst)
+        else
+            try vm.call(callback, receiver, &inputs);
         if (map) {
             try put(vm, dst, i, value);
         } else if (ops.truthy(value)) {
@@ -437,12 +443,17 @@ fn reduce(vm: *VM, obj: V, len: usize, reverse: bool, args: []const V) Error!V {
     if (!ops.callable(callback)) return vm.typeError("Expected a reducer");
     var acc = if (args.len > 1) args[1] else V.empty;
     if (!reverse) if (try @import("execution.zig").arrayCallback(vm, obj, len, callback, .reduce, V.undef, acc)) |result| return result;
+    const parent = callbackParent(vm, obj, args, V.undef);
     for (0..len) |k| {
         try vm.tick();
         const i = if (reverse) len - 1 - k else k;
         if (!try has(vm, obj, i)) continue;
         const item = try vm.getIndex(obj, i);
-        acc = if (acc.is(V.empty)) item else try vm.call(callback, V.undef, &.{ acc, item, V.int(i), obj });
+        const inputs = [_]V{ acc, item, V.int(i), obj };
+        acc = if (acc.is(V.empty)) item else if (parent) |callee|
+            try vm.callRooted(callee, callback, V.undef, &inputs, V.undef)
+        else
+            try vm.call(callback, V.undef, &inputs);
     }
     if (acc.is(V.empty)) return vm.typeError("Reduce of empty array with no initial value");
     return acc;
@@ -546,43 +557,68 @@ const sorting_impl = @import("array_sort.zig");
 const small_sort_size = 32;
 
 fn packedPrefix(array: *Object, length: usize, comptime for_read: bool) bool {
-    if (array.data != .array or array.array_flags.sparse_indices or array.items.items.len < length or array.length < length) return false;
-    for (array.items.items[0..length]) |item| {
+    if (array.data != .array or array.array_flags.sparse_indices or array.itemSlice().len < length or array.indexedLength() < length) return false;
+    for (array.itemSlice()[0..length]) |item| {
         if (item.is(V.empty) or (for_read and item.is(V.undef))) return false;
     }
     return true;
 }
 
 pub fn canSortPacked(value: V, cmp: V) bool {
-    if (!value.isObject() or !cmp.isObject() or Object.from(cmp).function_code == null) return false;
+    if (!value.isObject() or !cmp.isObject() or Object.from(cmp).functionCode() == null) return false;
     const array = Object.from(value);
-    return array.length <= small_sort_size and packedPrefix(array, array.length, true);
+    if (array.data != .array) return false;
+    const length = array.indexedLength();
+    return length <= small_sort_size and packedPrefix(array, length, true);
 }
 
-/// Called with collection blocked just like an ordinary array method. Copy
-/// every element before entering JS. A callback may replace the backing
-/// store, shorten the array or change any descriptor. Inspect the live
-/// prefix again before committing and never replay a comparison.
+/// The caller checked every index for an own element other than
+/// undefined and blocked collection as for an ordinary array method.
 pub fn sortPacked(vm: *VM, value: V, cmp: V) Error!void {
     std.debug.assert(vm.gc_block != 0);
+    _ = try sortDense(vm, value, Object.from(value).indexedLength(), cmp, false, vm.canRootCallback(cmp));
+}
+
+// A pure comparison can operate on private writable storage. All other
+// comparisons see a snapshot. Recheck the live prefix before committing
+// because a callback can replace the buffer, shrink it or install setters.
+fn sortDense(vm: *VM, value: V, length: usize, cmp: V, copy: bool, rootable: bool) Error!V {
+    if (length < 2 and !copy) return value;
     const array = Object.from(value);
-    const length = array.length;
-    if (length < 2) return;
-    var values: [small_sort_size]V = undefined;
-    const items = values[0..length];
-    @memcpy(items, array.items.items[0..length]);
-    try sorting_impl.ordinary(vm, items, cmp);
+    const source = array.itemSlice()[0..length];
+    if (copy or !array.array_flags.frozen) {
+        if (try sorting_impl.Direct.inspect(vm, cmp, source)) |plan| {
+            const result = if (copy) try vm.array(source) else value;
+            if (!copy) try array.writableElements(&vm.heap, length);
+            plan.sort(vm, Object.from(result).itemSlice()[0..length]);
+            return result;
+        }
+    }
+
+    var small: [small_sort_size]V = undefined;
+    const items = if (length <= small.len) small[0..length] else try vm.temp().alloc(V, length);
+    @memcpy(items, source);
+    try sorting_impl.ordinary(vm, items, cmp, if (rootable) value else null);
+    if (copy) return vm.array(items);
     if (!array.array_flags.frozen and packedPrefix(array, length, false)) {
         try array.writableElements(&vm.heap, length);
-        @memcpy(array.items.items[0..length], items);
+        @memcpy(array.itemSlice()[0..length], items);
     } else {
         for (items, 0..) |item, i| try set(vm, value, i, item);
     }
+    return value;
 }
 
-fn sort(vm: *VM, obj: V, len: usize, cmp: V, copy: bool) Error!V {
+fn sort(vm: *VM, obj: V, len: usize, args: []const V, copy: bool) Error!V {
+    const cmp = arg(args, 0);
     if (!copy and len <= 1) return obj;
     if (vm.options.dialect.d8 and len > std.math.maxInt(u30)) return vm.rangeError("Invalid array length");
+    if (!vm.metered() and vm.options.parent_interrupt == null and !vm.options.dialect.native_syntax and
+        vm.heap.budget == null and packedPrefix(Object.from(obj), len, true))
+    {
+        const parent = !cmp.is(V.undef) and callbackParent(vm, obj, args, V.undef) != null;
+        return sortDense(vm, obj, len, cmp, copy, parent);
+    }
     const result = if (copy) try newArray(vm, len) else obj;
     var items: std.ArrayList(V) = .empty;
     var start: usize = 0;
@@ -610,7 +646,8 @@ fn sort(vm: *VM, obj: V, len: usize, cmp: V, copy: bool) Error!V {
         count += 1;
     }
     @memset(items.items[count..], V.undef);
-    try sorting_impl.ordinary(vm, items.items[0..count], cmp);
+    const rootable = !cmp.is(V.undef) and callbackParent(vm, obj, args, V.undef) != null;
+    try sorting_impl.ordinary(vm, items.items[0..count], cmp, if (rootable) result else null);
     for (items.items, 0..) |item, i| {
         if (copy) try put(vm, result, i, item) else try set(vm, result, i, item);
     }
@@ -688,27 +725,36 @@ pub fn canPush(vm: *VM, arr: *const Object, n: usize) bool {
 }
 
 pub fn pushable(arr: *const Object, n: usize) bool {
-    return arr.data == .array and arr.items.items.len == arr.length and arr.extensible and
-        arr.array_flags.length_writable and !arr.array_flags.sparse_indices and n <= std.math.maxInt(u32) - arr.length;
+    return arr.data == .array and arr.itemSlice().len == arr.indexedLength() and arr.flags.extensible and
+        arr.array_flags.length_writable and !arr.array_flags.sparse_indices and n <= std.math.maxInt(u32) - arr.indexedLength();
 }
-pub fn push(vm: *VM, arr: *Object, args: []const V) Error!V {
-    try arr.writableElements(&vm.heap, arr.items.items.len + args.len);
-    arr.items.appendSliceAssumeCapacity(args);
+pub inline fn push(vm: *VM, arr: *Object, args: []const V) Error!V {
+    const items = arr.itemList();
+    // Callers proved pushable and checked the prototype chain. A single
+    // element in spare, private storage only needs the GC write barrier.
+    // Keep prototype invalidation and copy-on-write in writableElements.
+    if (args.len == 1 and items.items.len < items.capacity and
+        !arr.array_flags.watched and !arr.array_flags.intrinsic_prototype and
+        (arr.elementStorage() == .dynamic or arr.elementStorage() == .embedded))
+    {
+        arr.remember();
+    } else try arr.writableElements(&vm.heap, items.items.len + args.len);
+    items.appendSliceAssumeCapacity(args);
     if (vm.options.dialect.native_syntax) for (args) |arg_value| arr.observeElement(arg_value);
-    arr.length = @intCast(arr.items.items.len);
-    return V.int(arr.length);
+    arr.data.array.length = @intCast(items.items.len);
+    return V.int(arr.indexedLength());
 }
 
 /// No change on a miss. Sparse tails, inherited values and watched
 /// arrays go through the full Get/Delete/Set sequence.
 pub fn popPacked(arr: *Object) ?V {
     if (arr.data != .array or !arr.array_flags.length_writable or arr.array_flags.sealed or arr.array_flags.sparse_indices or
-        arr.array_flags.watched or arr.store_barrier or arr.items.items.len != arr.length) return null;
-    if (arr.length == 0) return V.undef;
-    const last = arr.items.items[arr.length - 1];
+        arr.array_flags.watched or arr.array_flags.store_barrier or arr.itemSlice().len != arr.indexedLength()) return null;
+    if (arr.indexedLength() == 0) return V.undef;
+    const last = arr.itemSlice()[arr.indexedLength() - 1];
     if (last.is(V.empty)) return null;
-    arr.length -= 1;
-    arr.items.items.len = arr.length;
+    arr.data.array.length -= 1;
+    arr.itemList().items.len = arr.indexedLength();
     return last;
 }
 
@@ -748,7 +794,7 @@ pub fn invoke(vm: *VM, name: Name, this: V, args: []const V) Error!V {
         if (try @import("array_move.zig").apply(vm, kind, obj, args)) |result| return result;
     }
     if (eq(name, "reverse")) return reverseArray(vm, obj, len);
-    if (sorting) return sort(vm, obj, len, first, eq(name, "toSorted"));
+    if (sorting) return sort(vm, obj, len, args, eq(name, "toSorted"));
     if (eq(name, "splice") or eq(name, "toSpliced")) return splice(vm, obj, len, args, eq(name, "toSpliced"));
     if (eq(name, "with") or eq(name, "toReversed")) {
         const change = eq(name, "with");

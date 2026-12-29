@@ -39,7 +39,7 @@ pub fn create(vm: *VM, target: V, kind: Kind) Error!V {
         .map_keys, .map_values, .map_entries, .set_values, .set_entries => Object.from(target).collection().pin(vm.heap.collections),
         else => {},
     }
-    return vm.object(prototypeKind(kind), .{ .iterator = .{ .target = target, .kind = kind } });
+    return vm.heap.iteratorRecord(vm.proto(prototypeKind(kind)), .{ .target = target, .kind = kind }) catch |err| vm.allocationError(err);
 }
 
 pub inline fn standardArray(vm: *const VM, value: V) bool {
@@ -67,11 +67,39 @@ pub fn plainEnumeration(vm: *VM, value: V) Error!?V {
         if (!proto.is(vm.proto(.object))) return null;
         const parent = Object.from(proto);
         if (parent.data != .ordinary or !parent.proto.is(V.nil)) return null;
-        for (0..parent.props.count()) |i| {
-            const d = parent.props.at(i);
-            if (d.enumerable and d.symbol.is(V.undef)) return null;
+        // Verify the holder independently of the receiver's layout.
+        // Adding a key or changing a descriptor retires its revision.
+        if (parent.header.revision == 0 or vm.heap.enumeration_parent != parent.header.revision) {
+            for (0..parent.props.count()) |i| {
+                const d = parent.props.at(i);
+                if (d.enumerable and d.symbol.is(V.undef)) return null;
+            }
+            vm.heap.enumeration_parent = vm.heap.revision(parent) orelse 0;
         }
     }
+    const keys = try enumerationKeys(vm, obj, names) orelse return null;
+    // Keep the receiver and the shape at the start of enumeration.
+    // Only the null-prototype case needs a separate list of holders.
+    std.debug.assert(obj.props.layout == null or obj.shape != shapes.dictionary);
+    const iter = vm.heap.iteratorRecord(vm.proto(prototypeKind(.enumerate)), .{
+        .target = keys,
+        .kind = .enumerate,
+        .next_method = if (proto.is(V.nil)) V.undef else value,
+        .extra = if (obj.props.layout != null) V.int(obj.shape) else V.undef,
+    }) catch |err| return vm.allocationError(err);
+    if (proto.is(V.nil)) try Object.from(iter).itemList().append(vm.heap.payloadAllocator(), value);
+    return iter;
+}
+
+inline fn enumerationKeys(vm: *VM, obj: *Object, names: []const mem.Name) Error!?V {
+    const slot = &vm.heap.enumeration_keys[(obj.shape >> 1) % vm.heap.enumeration_keys.len];
+    if (obj.props.layout != null and obj.shape != shapes.dictionary and slot.shape == obj.shape and Object.from(slot.keys).realm == vm.realm)
+        return slot.keys;
+    return slowKeys(vm, obj, names);
+}
+
+fn slowKeys(vm: *VM, obj: *Object, names: []const mem.Name) Error!?V {
+    const slot = &vm.heap.enumeration_keys[(obj.shape >> 1) % vm.heap.enumeration_keys.len];
     // Numeric own names require sorting before string keys. A dictionary
     // can have symbols and non-enumerable properties interleaved with them.
     for (names) |name| if (objects.arrayIndex(name) != null) return null;
@@ -85,29 +113,33 @@ pub fn plainEnumeration(vm: *VM, value: V) Error!?V {
         keys[len] = try vm.str(name);
         len += 1;
     }
-    const iter = try create(vm, try vm.array(keys[0..len]), .enumerate);
-    const record = Object.from(iter);
-    try record.items.append(vm.heap.payloadAllocator(), value);
-    if (!proto.is(V.nil)) try record.items.append(vm.heap.payloadAllocator(), proto);
-    if (obj.props.layout != null) {
-        std.debug.assert(obj.shape != shapes.dictionary);
-        record.data.iterator.extra = V.int(obj.shape);
-    }
-    return iter;
+    const array = try vm.array(keys[0..len]);
+    if (obj.props.layout != null) slot.* = .{ .shape = obj.shape, .keys = array };
+    return array;
+}
+
+/// Reconstruct the original holder path, even if JS has changed the
+/// receiver's prototype since the enumeration began.
+pub fn enumerationHolders(record: *const Object, pair: *[2]V) []const V {
+    const iter = record.data.iterator;
+    std.debug.assert(iter.kind == .enumerate);
+    if (iter.next_method.is(V.undef)) return record.itemSlice();
+    pair.* = .{ iter.next_method, record.realm.?.proto(.object) };
+    return pair;
 }
 
 /// An unchanged compact layout proves every pending key still names an
 /// enumerable own property. On a miss retain the original index.
-fn plainStep(record: *Object) ?Result {
+inline fn plainStep(record: *Object) ?Result {
     const iter = record.data.iterator;
     if (iter.kind != .enumerate or !iter.extra.isNumber()) return null;
     if (iter.done) return .{};
-    const keys = Object.from(iter.target).items.items;
+    const keys = Object.from(iter.target).itemSlice();
     if (iter.index == keys.len) {
         iter.done = true;
         return .{};
     }
-    const holder = Object.from(record.items.items[0]);
+    const holder = Object.from(if (iter.next_method.is(V.undef)) record.itemSlice()[0] else iter.next_method);
     if (!iter.extra.is(V.int(holder.shape))) return null;
     const key = keys[iter.index];
     iter.index += 1;
@@ -153,7 +185,7 @@ pub fn from(vm: *VM, value: V, enumerate: bool) Error!V {
         var current = value;
         while (!current.nullish()) : (current = try objects.getPrototype(vm, current)) {
             if ((try chain.getOrPut(vm.temp(), current)).found_existing) return vm.rangeError("Cyclic prototype chain");
-            try record.items.append(vm.heap.payloadAllocator(), current);
+            try record.itemList().append(vm.heap.payloadAllocator(), current);
             for (try objects.keys(vm, current, false, .strings)) |key| {
                 if ((try seen.getOrPut(vm.temp(), key.bytes())).found_existing) continue;
                 if (!current.isObject() or Object.from(current).data != .proxy) {
@@ -202,10 +234,31 @@ pub fn fromResult(vm: *VM, iter: V) Error!V {
 }
 
 pub fn result(vm: *VM, r: Result) Error!V {
-    const obj = try vm.object(.object, .ordinary);
-    try vm.put(obj, "value", r.value);
-    try vm.put(obj, "done", V.boolean(r.done));
-    return obj;
+    // Share only the ordered layout. Every step, including a repeated
+    // terminal step, needs its own mutable pair of properties.
+    const fields = [_]V{ r.value, V.boolean(r.done) };
+    return vm.heap.createRecord(vm.proto(.object), &vm.realm.iterator_result, &fields, .constructor, 0) catch |err| return vm.allocationError(err);
+}
+
+// A populated dense slot needs no prototype walk. Leave the cursor
+// untouched on a hole, a proxy or any other potentially observable read.
+// The receiver and length are live even for a repeatedly bound method.
+pub fn denseStep(value: V) ?Result {
+    if (!value.isObject() or Object.from(value).data != .iterator) return null;
+    const it = Object.from(value).data.iterator;
+    if (it.kind != .values) return null;
+    if (it.done) return .{};
+    if (!it.target.isObject() or Object.from(it.target).data != .array) return null;
+    const array = Object.from(it.target);
+    const i = it.index;
+    if (i >= array.indexedLength()) {
+        it.done = true;
+        return .{};
+    }
+    const items = array.itemSlice();
+    if (i >= items.len or items[i].is(V.empty)) return null;
+    it.index = i + 1;
+    return .{ .value = items[i], .done = false };
 }
 
 pub fn fromAsync(vm: *VM, value: V) Error!V {
@@ -358,7 +411,34 @@ fn ordinarySnapshot(holders: []const V) bool {
     return true;
 }
 
-pub fn advance(vm: *VM, value: V, read_done: bool) Error!Result {
+// Neither fast path can call JS. A miss must leave the cursor intact
+// for the descriptor lookup, indexed getter or user-supplied next method.
+pub inline fn advance(vm: *VM, value: V, read_done: bool) Error!Result {
+    return advanceFrom(.native, vm, value, read_done);
+}
+
+pub inline fn advanceFrom(access: objects.Access, vm: *VM, value: V, read_done: bool) Error!Result {
+    if (value.isObject() and Object.from(value).data == .iterator) {
+        if (plainStep(Object.from(value))) |step| return step;
+        if (denseStep(value)) |step| return step;
+    }
+    return slowAdvance(access, vm, value, read_done);
+}
+
+// The built-in synchronous generator adapter keeps all live values in
+// its suspension. Other native methods can have untraced local state.
+fn rootedNext(vm: *VM, method: V, target: V) bool {
+    if (vm.canRootCallback(method)) return true;
+    if (vm.gc_block != 1 or vm.wasm_run != null or vm.running_finalizer or
+        !method.isObject() or !target.isObject()) return false;
+    const fn_obj = Object.from(method);
+    const obj = Object.from(target);
+    return fn_obj.realm == vm.realm and obj.realm == vm.realm and
+        fn_obj.data == .native and fn_obj.data.native.family == .generator and
+        !fn_obj.data.native.data.is(V.yes) and obj.data == .generator and !obj.data.generator.async_fn;
+}
+
+fn slowAdvance(access: objects.Access, vm: *VM, value: V, read_done: bool) Error!Result {
     if (!value.isObject() or Object.from(value).data != .iterator) return vm.typeError("Invalid iterator receiver");
     const iter = Object.from(value).data.iterator;
     if (iter.done) return .{};
@@ -370,7 +450,10 @@ pub fn advance(vm: *VM, value: V, read_done: bool) Error!Result {
     switch (iter.kind) {
         .regexp => return @import("regexp.zig").nextMatch(vm, iter),
         .custom => {
-            const step = try vm.call(iter.next_method, target, &.{});
+            const step = if (access == .frame and rootedNext(vm, iter.next_method, target))
+                try vm.callRooted(value, iter.next_method, target, &.{}, V.undef)
+            else
+                try vm.call(iter.next_method, target, &.{});
             return unpack(vm, iter, step, read_done);
         },
         .string => {
@@ -381,12 +464,12 @@ pub fn advance(vm: *VM, value: V, read_done: bool) Error!Result {
             }
         },
         .enumerate => {
-            if (plainStep(Object.from(value))) |r| return r;
-            const keys = Object.from(target).items.items;
+            const keys = Object.from(target).itemSlice();
             while (iter.index < keys.len) {
                 const key = keys[iter.index];
                 iter.index += 1;
-                const holders = Object.from(value).items.items;
+                var pair: [2]V = undefined;
+                const holders = enumerationHolders(Object.from(value), &pair);
                 if (vm.options.dialect.d8) {
                     // d8 checks the current prototype path for each
                     // candidate. Deleting a pending key may expose a new
@@ -411,13 +494,7 @@ pub fn advance(vm: *VM, value: V, read_done: bool) Error!Result {
         },
         .values, .keys, .entries => {
             const typed = @import("typed_arrays.zig");
-            if (target.isObject() and Object.from(target).data == .array and iter.kind == .values) {
-                const items = Object.from(target).items.items;
-                if (i < items.len and !items[i].is(V.empty)) {
-                    iter.index = i + 1;
-                    return .{ .value = items[i], .done = false };
-                }
-            }
+
             const size = if (typed.isTyped(target)) blk: {
                 const view = Object.from(target).data.view.*;
                 const bytes = view.byteLength() orelse return vm.typeError("Cannot perform Array Iterator.prototype.next on a detached or out-of-bounds ArrayBuffer");
@@ -427,14 +504,14 @@ pub fn advance(vm: *VM, value: V, read_done: bool) Error!Result {
                 iter.index = i + 1;
                 const val = switch (iter.kind) {
                     .keys => V.int(i),
-                    .values => try vm.getIndex(target, i),
-                    else => try vm.array(&.{ V.int(i), try vm.getIndex(target, i) }),
+                    .values => try vm.getIndexFrom(access, target, i),
+                    else => try vm.array(&.{ V.int(i), try vm.getIndexFrom(access, target, i) }),
                 };
                 return .{ .value = val, .done = false };
             }
         },
         else => {
-            const items = Object.from(target).items.items;
+            const items = Object.from(target).itemSlice();
             while (iter.index + 1 < items.len) {
                 const key = items[iter.index];
                 const val = items[iter.index + 1];

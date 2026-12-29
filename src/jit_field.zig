@@ -61,7 +61,7 @@ pub fn constructed(vm: *rt.Engine, code: *bc.Code, receiver: V) void {
             code.sealed_layout = first;
             break :blk first;
         };
-        if (initial.names.ptr != base.names.ptr) return;
+        if (!initial.sameNames(base)) return;
         var selected = initial.current();
         for (fields, 0..) |d, i| selected = selected.observe(i, d.value);
         obj.adoptLayout(selected);
@@ -79,7 +79,7 @@ pub fn constructed(vm: *rt.Engine, code: *bc.Code, receiver: V) void {
         code.field_family = fresh;
         break :blk fresh;
     };
-    if (family.base.names.ptr != layout.names.ptr) return;
+    if (!family.base.sameNames(layout)) return;
     const id = family.current.id;
     const kind = Family.kind(id);
     const widened = join(kind, value);

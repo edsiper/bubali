@@ -11,8 +11,8 @@ const watch = @import("jit_watch.zig");
 const limit = watch.limit;
 
 pub fn read(f: *rt.Frame, obj: *const Object, index: u32) ?V {
-    if (index < obj.items.items.len) {
-        const value = obj.items.items[index];
+    if (index < obj.itemSlice().len) {
+        const value = obj.itemSlice()[index];
         if (!value.is(V.empty)) return value;
     }
     if (!obj.array_flags.sparse_indices and clear(f, obj)) return V.undef;
@@ -42,7 +42,7 @@ fn clearChain(vm: *rt.Engine, start: V, objects: *[limit]*Object) ?usize {
         if (n == limit or !cursor.isObject()) return null;
         const obj = Object.from(cursor);
         if (obj.realm != realm or cursor.is(realm.bindings()) or cursor.is(realm.global)) return null;
-        if ((obj.data != .array and obj.data != .ordinary) or obj.items.items.len != 0 or obj.array_flags.sparse_indices) return null;
+        if ((obj.data != .array and obj.data != .ordinary) or obj.itemSlice().len != 0 or obj.array_flags.sparse_indices) return null;
         for (obj.props.keys()) |key| if (@import("objects.zig").arrayIndex(key) != null) return null;
         objects[n] = obj;
         cursor = obj.proto;
@@ -97,11 +97,11 @@ pub fn numericStorage(feedback: bc.Feedback) ?Object.Elements {
 /// changing any element. Large literals already have a shared read-only
 /// representation and their owner keeps the backing storage alive.
 fn numericArray(array: *Object) bc.Feedback {
-    switch (array.elements) {
+    switch (array.elementStorage()) {
         .embedded => {
-            for (array.items.items) |v| if (!v.isNumber()) return .generic;
-            array.elements = .numeric_inline;
-            array.store_barrier = true;
+            for (array.itemSlice()) |v| if (!v.isNumber()) return .generic;
+            array.data.array.elements = .numeric_inline;
+            array.array_flags.store_barrier = true;
             return .numeric_inline_element;
         },
         .numeric_inline => return .numeric_inline_element,
@@ -119,20 +119,20 @@ pub fn observeReturn(f: *rt.Frame, ins: bc.Inst, array: *Object, key: V) void {
     const ret = f.code.insts[pc + 1];
     const site = &f.code.insts[pc];
     if (ret.op != .ret or ret.a != ins.a) {
-        if (f.code.baseline == null) return;
+        if (!f.code.hasFeedback()) return;
         const offset = immediate(f.code, pc) orelse return;
-        if (offset >= array.items.items.len) {
+        if (offset >= array.itemSlice().len) {
             site.feedback = .generic;
         } else if (ins.feedback == .cold) {
             site.feedback = numericArray(array);
         } else if (numericStorage(ins.feedback)) |storage| {
             // A write between training calls rules out this speculation.
-            if (storage != array.elements) site.feedback = .generic;
+            if (storage != array.elementStorage()) site.feedback = .generic;
         }
         return;
     }
     const index = key.asNum();
-    const data = array.items.items;
+    const data = array.itemSlice();
     if (index >= 0 and index < @as(f64, @floatFromInt(data.len)) and @trunc(index) == index and
         !data[@intFromFloat(index)].is(V.empty))
     {
@@ -160,8 +160,8 @@ pub fn returnMiss(ptr: *anyopaque, pc: bc.Index) callconv(.c) bc.Status {
         const i = normalized.asNum();
         // A canonical decimal string performs no observable coercion.
         // Keep the numeric path installed and read the actual element.
-        if (raw.isString() and array.data == .array and i < @as(f64, @floatFromInt(array.items.items.len))) {
-            const value = array.items.items[@intFromFloat(i)];
+        if (raw.isString() and array.data == .array and i < @as(f64, @floatFromInt(array.itemSlice().len))) {
+            const value = array.itemSlice()[@intFromFloat(i)];
             if (!value.is(V.empty)) {
                 f.registers[key.a] = normalized;
                 f.registers[ins.a] = value;
@@ -170,8 +170,8 @@ pub fn returnMiss(ptr: *anyopaque, pc: bc.Index) callconv(.c) bc.Status {
             }
         }
         if (array.data == .array and !array.array_flags.sparse_indices and i >= 0 and
-            i < @as(f64, @floatFromInt(array.items.items.len)) and @trunc(i) == i and
-            array.items.items[@intFromFloat(i)].is(V.empty) and clear(f, array))
+            i < @as(f64, @floatFromInt(array.itemSlice().len)) and @trunc(i) == i and
+            array.itemSlice()[@intFromFloat(i)].is(V.empty) and clear(f, array))
         {
             // Any later compilation must allow holes, including after
             // an indexed prototype mutation retires this image.
@@ -270,8 +270,8 @@ pub fn fixed(vm: *rt.Engine, code: *const bc.Code, pc: bc.Index) ?Fixed {
             const f = vm.frame orelse return null;
             if (f.code != code or !f.callee.isObject()) return null;
             const obj = Object.from(f.callee);
-            if (obj.data != .function or load.b >= obj.data.function.captures.len) return null;
-            break :blk obj.data.function.captures[load.b].ptr(@import("value.zig").Cell).value;
+            if (obj.data != .function or load.b >= obj.data.function.context.captures.len) return null;
+            break :blk obj.data.function.context.captures[load.b].ptr(@import("value.zig").Cell).value;
         },
         .read_global => @import("jit_view.zig").global(vm, code, pc, read_op.b) orelse return null,
         else => return null,
@@ -279,7 +279,7 @@ pub fn fixed(vm: *rt.Engine, code: *const bc.Code, pc: bc.Index) ?Fixed {
     if (!base.isObject()) return null;
     const array = Object.from(base);
     if (array.data != .array or array.realm != vm.realm or array.array_flags.sparse_indices) return null;
-    const data = array.items.items;
+    const data = array.itemSlice();
     const slot: u32 = @intFromFloat(offset);
     if (slot >= data.len or data.len >= 1 << 31) return null;
     const v = data[slot];
@@ -301,18 +301,18 @@ pub const Insertion = struct {
         const vm = f.vm;
         const obj = Object.from(s.base.read(f, spills));
         const offset = s.key.read(f, spills).asNum();
-        if (!(offset >= 0 and offset < @as(f64, @floatFromInt(obj.length)))) return V.empty.bits;
+        if (!(offset >= 0 and offset < @as(f64, @floatFromInt(obj.indexedLength())))) return V.empty.bits;
         const index: u32 = @intFromFloat(offset);
-        const n = obj.items.items.len;
-        if (index >= obj.items.capacity or index > n + 16 or !obj.extensible or
+        const n = obj.itemSlice().len;
+        if (index >= obj.itemList().capacity or index > n + 16 or !obj.flags.extensible or
             obj.array_flags.sparse_indices or obj.array_flags.intrinsic_prototype or
             obj.realm != vm.realm or !obj.denseIndex(index) or
             !@import("property_cache.zig").prototypesClear(vm, obj)) return V.empty.bits;
         if (index >= n) {
-            obj.items.items.len = index + 1;
-            @memset(obj.items.items[n..index], V.empty);
+            obj.itemList().items.len = index + 1;
+            @memset(obj.itemSlice()[n..index], V.empty);
         }
-        obj.items.items[index] = s.input.read(f, spills);
+        obj.itemSlice()[index] = s.input.read(f, spills);
         vm.stats.indexed_insertions += 1;
         return V.undef.bits;
     }
@@ -327,7 +327,9 @@ pub const Resize = struct {
     // arrays with spare writable storage can bypass the runtime.
     const Flags = @FieldType(Object, "array_flags");
     pub const flags_required: u16 = 1 << @bitOffsetOf(Flags, "length_writable");
-    pub const flags_mask = flags_required | (1 << @bitOffsetOf(Flags, "watched")) |
+    pub const blocked: u16 = 1 << @bitOffsetOf(Flags, "store_barrier");
+    pub const intercepted = blocked | (1 << @bitOffsetOf(Flags, "watched"));
+    pub const flags_mask = flags_required | intercepted |
         (1 << @bitOffsetOf(Flags, "intrinsic_prototype")) | (1 << @bitOffsetOf(Flags, "sealed")) |
         (1 << @bitOffsetOf(Flags, "frozen")) | (1 << @bitOffsetOf(Flags, "sparse_indices"));
     comptime {
@@ -337,19 +339,27 @@ pub const Resize = struct {
     const Source = @import("jit_resume.zig").Source;
     base: Source,
     input: Source,
-    push: bool,
 
-    pub fn run(f: *rt.Frame, s: *const Resize, spills: [*]const V) callconv(.c) u64 {
+    inline fn array(f: *rt.Frame, s: *const Resize, spills: [*]const V) ?*Object {
+        const receiver = s.base.read(f, spills);
+        if (!receiver.isObject()) return null;
+        const arr = Object.from(receiver);
+        if (arr.data != .array or arr.realm != f.vm.realm or arr.array_flags.intrinsic_prototype or
+            arr.array_flags.watched or arr.array_flags.store_barrier) return null;
+        return arr;
+    }
+
+    pub fn pop(f: *rt.Frame, s: *const Resize, spills: [*]const V) callconv(.c) u64 {
+        const arr = array(f, s, spills) orelse return V.empty.bits;
+        return (@import("arrays.zig").popPacked(arr) orelse V.empty).bits;
+    }
+
+    pub fn push(f: *rt.Frame, s: *const Resize, spills: [*]const V) callconv(.c) u64 {
         const arrays = @import("arrays.zig");
         const vm = f.vm;
-        const receiver = s.base.read(f, spills);
-        if (!receiver.isObject()) return V.empty.bits;
-        const arr = Object.from(receiver);
-        if (arr.data != .array or arr.realm != vm.realm or arr.array_flags.intrinsic_prototype or
-            arr.array_flags.watched or arr.store_barrier) return V.empty.bits;
-        if (!s.push) return (arrays.popPacked(arr) orelse return V.empty.bits).bits;
+        const arr = array(f, s, spills) orelse return V.empty.bits;
         if (arr.array_flags.sealed or !arrays.canPush(vm, arr, 1)) return V.empty.bits;
-        if (arr.items.items.len == arr.items.capacity) {
+        if (arr.itemSlice().len == arr.itemList().capacity) {
             if (vm.needsSafepoint()) return V.empty.bits;
             f.needs_poll = true;
         }
@@ -359,6 +369,13 @@ pub const Resize = struct {
         return (arrays.push(vm, arr, &.{input}) catch return V.empty.bits).bits;
     }
 };
+
+/// Keep the extra guards off overwrite-only sites. Developer element
+/// profiles require every insertion to go through the observing helper.
+pub fn inlineInsert(ins: bc.Inst, hooks: *const @import("jit.zig").Hooks) bool {
+    if (ins.op != .set or ins.feedback != .missing_store or hooks.tier_controls or hooks.global == null) return false;
+    return (ins.cache() orelse return false).dense_insert;
+}
 
 // A store trained on a present element can hit a hole after delete.
 pub fn observeStore(f: *rt.Frame, obj: *const Object) void {
@@ -377,9 +394,9 @@ pub fn observeStore(f: *rt.Frame, obj: *const Object) void {
 pub fn insert(f: *rt.Frame, obj: *Object, index: u32, value: V) rt.Error!bool {
     const vm = f.vm;
     const site = &f.code.insts[f.pc];
-    const n = obj.items.items.len;
-    if (!obj.denseIndex(index) or (index >= obj.length and !obj.array_flags.length_writable) or
-        !obj.extensible or obj.array_flags.sparse_indices) return false;
+    const n = obj.itemSlice().len;
+    if (!obj.denseIndex(index) or (index >= obj.indexedLength() and !obj.array_flags.length_writable) or
+        !obj.flags.extensible or obj.array_flags.sparse_indices) return false;
     var plain = clear(f, obj);
     if (!plain and site.feedback != .generic) {
         var chain: [limit]*Object = undefined;
@@ -395,17 +412,18 @@ pub fn insert(f: *rt.Frame, obj: *Object, index: u32, value: V) rt.Error!bool {
         return false;
     }
     if (site.feedback == .cold) site.feedback = .missing_store;
+    if (site.cache()) |cache| cache.dense_insert = true;
 
     // Reserve before publishing the new length. A sparse gap in the
     // initialized prefix contains holes, never actual undefined values.
-    try obj.writableElements(&vm.heap, index + 1);
+    try obj.writableIndex(&vm.heap, index, value);
     if (index >= n) {
-        obj.items.items.len = index + 1;
-        @memset(obj.items.items[n..index], V.empty);
-        if (index > obj.length) obj.array_flags.had_holes = true;
-        obj.length = @max(obj.length, index + 1);
+        obj.itemList().items.len = index + 1;
+        @memset(obj.itemSlice()[n..index], V.empty);
+        if (index > obj.indexedLength()) obj.array_flags.had_holes = true;
+        obj.data.array.length = @max(obj.indexedLength(), index + 1);
     }
-    obj.items.items[index] = value;
+    obj.itemSlice()[index] = value;
     if (vm.options.dialect.native_syntax) obj.observeElement(value);
     if (f.optimized) vm.stats.indexed_insertions += 1;
     return true;

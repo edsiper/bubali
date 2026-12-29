@@ -159,8 +159,8 @@ pub const Site = struct {
         padding: u1 = 0,
     };
     fn store(site: Site, vm: *VM, obj: *Object) Error!void {
-        try obj.items.ensureUnusedCapacity(vm.heap.payloadAllocator(), width);
-        inline for (fields) |key| obj.items.appendAssumeCapacity(@field(site, key));
+        try obj.itemList().ensureUnusedCapacity(vm.heap.payloadAllocator(), width);
+        inline for (fields) |key| obj.itemList().appendAssumeCapacity(@field(site, key));
     }
     fn load(values: []const V) Site {
         var site: Site = undefined;
@@ -178,7 +178,7 @@ pub const Site = struct {
 pub fn method(vm: *VM, key: Name, this: V) Error!V {
     if (eq(key, "CallSite")) return vm.typeError("CallSite cannot be constructed");
     if (!this.isObject() or Object.from(this).data != .callsite) return vm.typeError("Expected CallSite receiver");
-    const site = Site.load(Object.from(this).items.items);
+    const site = Site.load(Object.from(this).itemSlice());
     const flags: Site.FrameFlags = @bitCast(@as(u8, @intFromFloat(site.flags.asNum())));
     if (eq(key, "toString")) return site.display;
     if (eq(key, "getFunctionName")) return site.name;
@@ -252,7 +252,7 @@ const Capture = struct {
         const n = native.native;
         // Error construction captures after converting the message. If a
         // conversion itself threw, its JS activation precedes the constructor.
-        if (n.family == .constructor and c.obj != null and c.obj.?.items.items.len == 2 and std.mem.endsWith(u8, n.name, "Error")) return;
+        if (n.family == .constructor and c.obj != null and c.obj.?.itemSlice().len == 2 and std.mem.endsWith(u8, n.name, "Error")) return;
         const vm = c.vm;
         if (n.family == .host or n.family == .console or n.family == .number_static) {
             // Host callbacks receive the global object on a bare call.
@@ -332,7 +332,7 @@ const Capture = struct {
         // outermost new expression and constructors installing fields
         // or private brands still have observable frames.
         if (vm.options.dialect.d8 and c.sample == null and code.kind == .derived and code.default_ctor and
-            f.callee.isObject() and Object.from(f.callee).items.items.len == 0)
+            f.callee.isObject() and Object.from(f.callee).itemSlice().len == 0)
         {
             if (f.parent) |parent| {
                 if ((parent.code.kind == .derived and parent.code.default_ctor and parent.registers[1].is(V.empty)) or
@@ -367,7 +367,7 @@ const Capture = struct {
             const info = &unit.script;
             origin = info.origin;
             url = info.url;
-            const start = info.offsetOf(if (vm.options.dialect.d8 and code.constructor_source.len != 0) code.constructor_source else code.source);
+            const start = info.offsetOf(if (vm.options.dialect.d8 and code.tables().constructor_source.len != 0) code.tables().constructor_source else code.source);
             enclosing = try info.location(unit.arena.allocator(), start);
             dynamic = info.dynamic and start == 0;
             if (c.obj != null) {
@@ -389,8 +389,8 @@ const Capture = struct {
                 if (!d.accessor and d.value.isString()) name = if (d.value.bytes().len > 0) d.value else V.nil;
             }
         }
-        const inferred = name.is(V.nil) and code.debug_name.len != 0;
-        if (inferred) name = try vm.str(code.debug_name);
+        const inferred = name.is(V.nil) and code.tables().debug_name.len != 0;
+        if (inferred) name = try vm.str(code.tables().debug_name);
         if (origin != null and (script or dynamic)) name = try vm.str("eval");
         const receiver = f.registers[1];
         const init = code.field_init and vm.options.dialect.d8;
@@ -406,8 +406,8 @@ const Capture = struct {
         };
         const id = if (name.isString()) name.bytes() else "";
         const alias = if (script or init or flags.constructor) null else methodName(receiver, f.callee, id);
-        const class = if (flags.top or flags.constructor or init or receiver.is(V.empty)) "" else if (vm.options.dialect.d8 and ops.callable(receiver) and Object.from(receiver).function_code != null) blk: {
-            const fn_name = Object.from(receiver).function_code.?.name;
+        const class = if (flags.top or flags.constructor or init or receiver.is(V.empty)) "" else if (vm.options.dialect.d8 and ops.callable(receiver) and Object.from(receiver).functionCode() != null) blk: {
+            const fn_name = Object.from(receiver).functionCode().?.name;
             break :blk if (fn_name.len != 0) fn_name else "Function";
         } else objects.diagnosticClass(receiver);
         var prefix: Name = id;
@@ -518,7 +518,7 @@ fn snapshot(vm: *VM, holder: V, name: Name, skip: V) Error!void {
     var c = Capture{ .vm = vm, .obj = obj, .left = depth orelse 0, .skip = skip };
     // A pending formatting marker distinguishes an empty trace from
     // a trace previously reduced to a single cached value.
-    try obj.items.appendSlice(vm.heap.payloadAllocator(), &.{ V.undef, V.int(name.len) });
+    try obj.itemList().appendSlice(vm.heap.payloadAllocator(), &.{ V.undef, V.int(name.len) });
     try c.bytes.appendSlice(a, name);
     if (obj.props.get("message")) |desc| {
         if (desc.value.isString() and desc.value.bytes().len > 0) {
@@ -527,7 +527,7 @@ fn snapshot(vm: *VM, holder: V, name: Name, skip: V) Error!void {
         }
     }
     try c.frames();
-    obj.items.items[0] = try vm.str(c.bytes.items);
+    obj.itemSlice()[0] = try vm.str(c.bytes.items);
 }
 /// A distinct, ordinary new.target acts as the constructor to skip in
 /// the shell. Reflect.construct can supply a function absent from the
@@ -587,8 +587,8 @@ pub const Origin = struct { file: V = V.undef, line: V = V.zero, column: V = V.z
 pub fn exceptionOrigin(value: V) Origin {
     if (!value.isObject()) return .{};
     const obj = Object.from(value);
-    if (obj.data != .error_object or obj.items.items.len < 2 + Site.width) return .{};
-    const first = Site.load(obj.items.items[2..][0..Site.width]);
+    if (obj.data != .error_object or obj.itemSlice().len < 2 + Site.width) return .{};
+    const first = Site.load(obj.itemSlice()[2..][0..Site.width]);
     if (!first.file.isString() or !first.line.isNumber() or !first.column.isNumber()) return .{};
     return .{ .file = first.file, .line = first.line, .column = first.column };
 }
@@ -596,8 +596,8 @@ pub fn exceptionOrigin(value: V) Origin {
 pub fn stack(value: V) V {
     if (!value.isObject()) return V.undef;
     const obj = Object.from(value);
-    if (obj.data != .error_object or obj.items.items.len == 0) return V.undef;
-    return obj.items.items[0];
+    if (obj.data != .error_object or obj.itemSlice().len == 0) return V.undef;
+    return obj.itemSlice()[0];
 }
 fn formatName(vm: *VM, receiver: V, raw: V, length: usize) Error!V {
     const n = try vm.get(receiver, "name");
@@ -621,24 +621,24 @@ pub fn forShadowRealm(vm: *VM, value: V) Error!V {
 fn formatted(vm: *VM, holder: V, receiver: V) Error!V {
     const raw = stack(holder);
     const obj = Object.from(holder);
-    if (vm.formatting_stack or obj.data != .error_object or obj.items.items.len <= 1) return raw;
+    if (vm.formatting_stack or obj.data != .error_object or obj.itemSlice().len <= 1) return raw;
     vm.formatting_stack = true;
     defer vm.formatting_stack = false;
     const ctor = (obj.realm orelse vm.realm).error_ctor;
     const hook = try vm.get(ctor, "prepareStackTrace");
-    if (obj.items.items.len <= 1) return stack(holder);
+    if (obj.itemSlice().len <= 1) return stack(holder);
     var result = raw;
     if (ops.callable(hook)) {
-        const values = try vm.temp().alloc(V, (obj.items.items.len - 2) / Site.width);
+        const values = try vm.temp().alloc(V, (obj.itemSlice().len - 2) / Site.width);
         for (values, 0..) |*item, i| {
             item.* = try vm.heap.object(try proto(vm), .callsite);
-            try Object.from(item.*).items.appendSlice(vm.heap.payloadAllocator(), obj.items.items[2 + i * Site.width ..][0..Site.width]);
+            try Object.from(item.*).itemList().appendSlice(vm.heap.payloadAllocator(), obj.itemSlice()[2 + i * Site.width ..][0..Site.width]);
         }
         result = try vm.call(hook, ctor, &.{ receiver, try vm.array(values) });
-    } else if (vm.options.dialect.d8 and obj.items.items.len > 1 and raw.isString()) {
+    } else if (vm.options.dialect.d8 and obj.itemSlice().len > 1 and raw.isString()) {
         // Only name is looked up lazily. Preserve the message from the
         // original capture even if the getter modifies or deletes stack.
-        const length: usize = @intFromFloat(obj.items.items[1].asNum());
+        const length: usize = @intFromFloat(obj.itemSlice()[1].asNum());
         result = formatName(vm, receiver, raw, length) catch |err| blk: {
             if (err != error.Exception) return err;
             vm.exception = V.undef;
@@ -647,8 +647,8 @@ fn formatted(vm: *VM, holder: V, receiver: V) Error!V {
             break :blk try vm.str(try std.mem.concat(vm.temp(), u8, &.{ "<error>", bytes[end..] }));
         };
     }
-    obj.items.items.len = 1;
-    obj.items.items[0] = result;
+    obj.itemList().items.len = 1;
+    obj.itemSlice()[0] = result;
     return result;
 }
 pub fn invoke(vm: *VM, n: mem.Native, this: V, input: V) Error!V {
@@ -657,13 +657,13 @@ pub fn invoke(vm: *VM, n: mem.Native, this: V, input: V) Error!V {
         var holder = this;
         if (vm.stack_targets.isObject()) {
             const map = Object.from(vm.stack_targets);
-            if (map.collection().get(map.items.items, this)) |i| holder = map.items.items[i + 1];
+            if (map.collection().get(map.itemSlice(), this)) |i| holder = map.itemSlice()[i + 1];
         }
         const obj = Object.from(holder);
         if (obj.data != .error_object) return V.undef;
         if (eq(n.name, "get stack")) return formatted(vm, holder, this);
-        obj.items.clearRetainingCapacity();
-        try obj.items.append(vm.heap.payloadAllocator(), input);
+        obj.itemList().clearRetainingCapacity();
+        try obj.itemList().append(vm.heap.payloadAllocator(), input);
         return V.undef;
     }
     if (!this.isObject()) return vm.typeError("Error stack requires an object");

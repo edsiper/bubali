@@ -26,7 +26,7 @@ pub const Context = struct {
         const obj = Object.from(fn_value);
         if (obj.data != .function or obj.realm != ctx.vm.realm) return null;
         if (index < s.m.string_builtins.len and s.m.string_builtins[index].len != 0) return null;
-        const code = obj.function_code orelse return null;
+        const code = obj.functionCode() orelse return null;
         code.prepare(ctx.vm) catch return null;
         if (code.tiering.request != .normal) return null;
         const sig = s.m.signature(index);
@@ -52,7 +52,7 @@ pub fn matches(vm: *VM, s: *Instance, guards: []const w.ImportGuard) bool {
         if (!value.isObject()) return false;
         const obj = Object.from(value);
         if (obj.header.revision != g.revision or obj.realm != vm.realm) return false;
-        if (vm.options.dialect.native_syntax and obj.function_code.?.tiering.request != .normal) return false;
+        if (vm.options.dialect.native_syntax and obj.functionCode().?.tiering.request != .normal) return false;
     }
     return true;
 }

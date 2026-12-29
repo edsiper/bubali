@@ -75,8 +75,8 @@ fn boundaryError(vm: *VM, label: Name, reason: V) Error!V {
     const err = vm.typeError(message);
     if (err == error.Exception and copied.isString()) {
         const obj = Object.from(vm.exception);
-        obj.items.clearRetainingCapacity();
-        try obj.items.append(vm.heap.payloadAllocator(), copied);
+        obj.itemList().clearRetainingCapacity();
+        try obj.itemList().append(vm.heap.payloadAllocator(), copied);
     }
     return err;
 }
@@ -144,7 +144,7 @@ pub fn invoke(vm: *VM, n: mem.Native, this: V, args: []const V) Error!V {
     const first = b.arg(args, 0);
     if (eq(n.name, "fail")) return boundaryError(vm, "Cannot import in ShadowRealm", first);
     if (eq(n.name, "imported")) {
-        const request = Object.from(n.data).items.items;
+        const request = Object.from(n.data).itemSlice();
         const key = request[1].bytes();
         if (!first.isObject() or !try objects.has(vm, first, key))
             return vm.typeError(try std.mem.concat(vm.temp(), u8, &.{ "The requested module '", request[0].bytes(), "' does not provide an export named '", key, "'" }));

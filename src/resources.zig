@@ -40,12 +40,12 @@ pub fn install(vm: *VM) Error!void {
 
 pub fn create(vm: *VM, async_stack: bool) Error!V {
     const stack = try vm.object(if (async_stack) .async_disposable else .disposable, .{ .resources = .{ .async_stack = async_stack } });
-    try Object.from(stack).items.append(vm.heap.payloadAllocator(), V.empty);
+    try Object.from(stack).itemList().append(vm.heap.payloadAllocator(), V.empty);
     return stack;
 }
 
 fn push(vm: *VM, stack: V, item: V, method: V, kind: Kind) Error!void {
-    try Object.from(stack).items.appendSlice(vm.heap.payloadAllocator(), &.{ item, method, V.int(@backingInt(kind)) });
+    try Object.from(stack).itemList().appendSlice(vm.heap.payloadAllocator(), &.{ item, method, V.int(@backingInt(kind)) });
 }
 
 pub fn use(vm: *VM, stack: V, item: V, async_hint: bool) Error!void {
@@ -66,7 +66,7 @@ pub fn use(vm: *VM, stack: V, item: V, async_hint: bool) Error!void {
 }
 
 pub fn suppress(vm: *VM, stack: V, reason: V) Error!void {
-    const slot = &Object.from(stack).items.items[0];
+    const slot = &Object.from(stack).itemSlice()[0];
     if (slot.is(V.empty)) {
         slot.* = reason;
     } else {
@@ -91,9 +91,9 @@ fn call(vm: *VM, item: V, method: V, kind: Kind) Error!V {
 pub fn next(vm: *VM, stack: V) Error!V {
     const obj = Object.from(stack);
     const state = &obj.data.resources;
-    while (obj.items.items.len > 1) {
-        const index = obj.items.items.len - 3;
-        const slots = obj.items.items[index..];
+    while (obj.itemSlice().len > 1) {
+        const index = obj.itemSlice().len - 3;
+        const slots = obj.itemSlice()[index..];
         const kind: Kind = @fromBackingInt(@as(u8, @intFromFloat(slots[2].asNum())));
         const sync = kind == .sync or ((kind == .adopt or kind == .deferred) and !state.async_stack);
         if (sync and state.needs_await and !state.has_awaited) {
@@ -102,7 +102,7 @@ pub fn next(vm: *VM, stack: V) Error!V {
         }
         const item = slots[0];
         const method = slots[1];
-        obj.items.shrinkRetainingCapacity(index);
+        obj.itemList().shrinkRetainingCapacity(index);
         if (kind == .placeholder) {
             state.needs_await = true;
             continue;
@@ -126,8 +126,8 @@ pub fn next(vm: *VM, stack: V) Error!V {
         state.needs_await = false;
         return promises.wrap(vm, V.undef, false);
     }
-    const reason = obj.items.items[0];
-    obj.items.items[0] = V.empty;
+    const reason = obj.itemSlice()[0];
+    obj.itemSlice()[0] = V.empty;
     if (!reason.is(V.empty)) {
         vm.exception = reason;
         return error.Exception;
@@ -180,7 +180,7 @@ fn checked(vm: *VM, n: mem.Native, receiver: V, args: []const V) Error!V {
     if (state.disposed) return vm.referenceError("Stack is already disposed");
     if (eq(name, "move")) {
         const result = try create(vm, async_stack);
-        std.mem.swap(std.ArrayList(V), &obj.items, &Object.from(result).items);
+        std.mem.swap(std.ArrayList(V), obj.itemList(), Object.from(result).itemList());
         state.disposed = true;
         return result;
     }
@@ -199,7 +199,7 @@ fn checked(vm: *VM, n: mem.Native, receiver: V, args: []const V) Error!V {
 pub fn invoke(vm: *VM, n: mem.Native, this: V, args: []const V) Error!V {
     if (eq(n.name, "done")) return V.undef;
     if (eq(n.name, "next") or eq(n.name, "throw")) {
-        const data = Object.from(n.data).items.items;
+        const data = Object.from(n.data).itemSlice();
         if (eq(n.name, "throw")) try suppress(vm, data[0], arg(args, 0));
         try runAsync(vm, data[0], data[1]);
         return V.undef;

@@ -31,7 +31,7 @@ fn emptyBuffer(vm: *VM, m: V, resizable: bool) Error!V {
         .wasm_memory = m,
         .mapped = linux and !l.shared,
     } });
-    if (l.shared) Object.from(buffer).extensible = false;
+    if (l.shared) Object.from(buffer).flags.extensible = false;
     return buffer;
 }
 pub fn create(vm: *VM, l: w.Limits) Error!V {
@@ -43,7 +43,7 @@ pub fn create(vm: *VM, l: w.Limits) Error!V {
     const size: usize = @as(usize, @intCast(l.min)) * w.page;
     if (l.shared) {
         try vm.heap.checkGrowth(maximum(l) * w.page);
-        const block = shared.Block.linear(vm.a, size, maximum(l) * w.page) catch return vm.rangeError("Out of memory: cannot reserve shared WebAssembly.Memory");
+        const block = shared.Block.linear(vm.sharedAllocator(), size, maximum(l) * w.page) catch return vm.rangeError("Out of memory: cannot reserve shared WebAssembly.Memory");
         errdefer block.release();
         try vm.heap.retainShared(block);
         b.bytes = block.bytes;
@@ -129,10 +129,10 @@ pub fn createTable(vm: *VM, owner: V, t: w.Table, initial: V) Error!V {
     return v;
 }
 pub fn growTable(vm: *VM, o: *Object, delta: u64, initial: V) Error!?usize {
-    const old = o.items.items.len;
+    const old = o.itemSlice().len;
     const limit = @min(table_limit, o.data.wasm_table.limits.max orelse table_limit);
     if (delta > limit - old) return null;
-    try o.items.appendNTimes(vm.heap.payloadAllocator(), initial, @intCast(delta));
+    try o.itemList().appendNTimes(vm.heap.payloadAllocator(), initial, @intCast(delta));
     vm.heap.external_since_gc +|= @as(usize, @intCast(delta)) * @sizeOf(V);
     return old;
 }

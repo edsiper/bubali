@@ -24,7 +24,22 @@ pub const Analysis = struct {
     slots: Slots,
     tail: Index = bc.none,
     second_tail: Index = bc.none,
+
+    pub fn nested(a: Analysis, code: *const bc.Code) bool {
+        return a.second_tail != bc.none and code.insts[a.tail].a > code.insts[a.second_tail].a;
+    }
 };
+
+/// Test reads at this instruction alone. Branch destinations have
+/// no live inputs for this query. Unknown effects still read all slots.
+pub fn reads(ins: bc.Inst, r: Index) bool {
+    if (ins.handler != bc.none or r >= @bitSizeOf(Mask)) return true;
+    return switch (ins.op) {
+        .loop, .jump => false,
+        .if_true, .if_false, .if_nullish, .if_not_nullish, .if_defined => ins.a == r,
+        else => Flow(Mask).before(ins, &.{}, 0, 0) & bit(r) != 0,
+    };
+}
 
 pub fn bit(r: usize) Mask {
     return Flow(Mask).mark(r);
@@ -33,6 +48,32 @@ pub fn bit(r: usize) Mask {
 pub fn analyze(a: std.mem.Allocator, code: *const bc.Code, reflect: bool) !Analysis {
     if (code.regs <= @bitSizeOf(u64)) return Flow(u64).scan(a, code, reflect);
     return Flow(Mask).scan(a, code, reflect);
+}
+
+// A straight-line expression can end just before any branch or
+// backedge. Bound the cost even for functions with many nested loops.
+// If the sets have not converged, keep every register on all exits.
+pub fn expressions(a: std.mem.Allocator, code: *const bc.Code) ![]const u64 {
+    std.debug.assert(code.regs <= 64);
+    const live = try a.alloc(u64, code.insts.len);
+    @memset(live, 0);
+    const visible = Flow(u64).visibleSlots(code, true);
+    for (0..8) |_| {
+        var changed = false;
+        var next: u64 = std.math.maxInt(u64);
+        var i = code.insts.len;
+        while (i > 0) {
+            i -= 1;
+            next = Flow(u64).before(code.insts[i], live, next, 0) | visible;
+            if (next != live[i]) {
+                changed = true;
+                live[i] = next;
+            }
+        }
+        if (!changed) return live;
+    }
+    @memset(live, std.math.maxInt(u64));
+    return live;
 }
 
 // Pay for a wide live set only for functions whose virtual registers
@@ -66,6 +107,7 @@ fn Flow(comptime Bits: type) type {
                 .write_local => rest | (a & ~initialized) | b,
                 .write_up => next | b,
                 .write_global => if (ins.d == 0) next | b | c else all,
+                .argument_get => rest | b | if (ins.e == 0) c else 0,
                 .get => rest | b | c | mark(ins.d),
                 .set => next | a | b | c | mark(ins.d),
                 .index_key, .add, .sub, .mul, .div, .mod, .pow, .band, .bor, .bxor, .shr, .ushr, .shl, .eq, .ne, .strict_eq, .strict_ne, .lt, .le, .gt, .ge => rest | b | c,
@@ -85,18 +127,23 @@ fn Flow(comptime Bits: type) type {
             };
         }
 
-        /// Discover up to two disjoint loops in the first reverse pass.
-        /// A later loop can keep inputs live across the earlier loop, so
-        /// both backedges must converge. Straight-line code still takes
-        /// just one pass.
-        fn scan(a: std.mem.Allocator, code: *const bc.Code, reflect: bool) !Analysis {
-            std.debug.assert(code.regs <= @bitSizeOf(Bits));
+        fn visibleSlots(code: *const bc.Code, reflect: bool) Bits {
             var visible: Bits = 7;
             if (reflect and !code.strict and code.kind == .function) {
                 const pairs = code.reflectedParameters();
                 var i: usize = 1;
                 while (i < pairs.len) : (i += 2) visible |= mark(pairs[i].a);
             }
+            return visible;
+        }
+
+        /// Discover up to two disjoint loops in the first reverse pass.
+        /// A later loop can keep inputs live across the earlier loop, so
+        /// both backedges must converge. Straight-line code still takes
+        /// just one pass.
+        fn scan(a: std.mem.Allocator, code: *const bc.Code, reflect: bool) !Analysis {
+            std.debug.assert(code.regs <= @bitSizeOf(Bits));
+            const visible = visibleSlots(code, reflect);
             // A write to a var binding reads its previous value only
             // to reject a TDZ marker. Such bindings start as undefined.
             // A lexical declaration reusing the same register invalidates
@@ -127,9 +174,9 @@ fn Flow(comptime Bits: type) type {
                     if (discover and ins.op == .loop) {
                         if (ins.a >= i or second_tail != bc.none) return error.Unsupported;
                         if (tail != bc.none) {
-                            // A shared header, nested loop or intersecting
-                            // range needs a different builder.
-                            if (i >= code.insts[tail].a) return error.Unsupported;
+                            // Allow strict nesting for paths that exit before
+                            // either latch. Reject shared or crossing headers.
+                            if (i >= code.insts[tail].a and ins.a <= code.insts[tail].a) return error.Unsupported;
                             second_tail = tail;
                         }
                         tail = @intCast(i);

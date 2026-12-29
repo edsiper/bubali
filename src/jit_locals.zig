@@ -28,6 +28,7 @@ fn transfer(c: *const bc.Code, inst: bc.Inst, state: Mask) Mask {
         .read_local => if (c.isBoxed(inst.b)) state | a else state | a | b,
         .argument,
         .arguments,
+        .argument_get,
         .callee,
         .closure,
         .array,

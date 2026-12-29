@@ -165,7 +165,7 @@ fn integer(v: V) ?i64 {
 fn bytes(v: V, kind: bc.Indexed, start: i64) ?[]const u8 {
     if (start < 0 or !v.isObject()) return null;
     const obj = Object.from(v);
-    if (obj.direct_kind != kind) return null;
+    if (obj.directKind() != kind) return null;
     const view = obj.data.view;
     const buffer = view.direct_buffer;
     const index: usize = @intCast(start);

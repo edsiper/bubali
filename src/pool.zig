@@ -95,6 +95,12 @@ pub const Pages = struct {
 };
 
 pub fn Pool(comptime T: type) type {
+    return PoolWithMetadata(T, struct {});
+}
+
+/// Optional page-local state shares the lifetime of the page's slots.
+/// A page acquired from the shared cache starts with fresh metadata.
+pub fn PoolWithMetadata(comptime T: type, comptime Metadata: type) type {
     return struct {
         const Self = @This();
         const Free = struct { next: ?*Free };
@@ -105,6 +111,7 @@ pub fn Pool(comptime T: type) type {
             free: ?*Free = null,
             used: usize = 0,
             cursor: usize = 0,
+            meta: Metadata = .{},
         };
         const capacity = (bytes - @sizeOf(Header)) / @sizeOf(T);
         const Page = struct {
@@ -121,6 +128,14 @@ pub fn Pool(comptime T: type) type {
         pages: usize = 0,
         budget: ?*@import("heap_budget.zig") = null,
 
+        fn containing(item: *const T) *Page {
+            return @ptrFromInt(@intFromPtr(item) & ~@as(usize, bytes - 1));
+        }
+
+        pub fn metadata(item: *const T) *Metadata {
+            return &containing(item).info.meta;
+        }
+
         fn push(self: *Self, page: *Page) void {
             page.info.prev = null;
             page.info.next = self.available;
@@ -134,7 +149,8 @@ pub fn Pool(comptime T: type) type {
             if (next) |n| n.info.prev = prev;
         }
 
-        fn newPage(self: *Self, source: *Pages) !*Page {
+        // Keep page acquisition out of the common slot allocation path.
+        noinline fn newPage(self: *Self, source: *Pages) !*Page {
             const p = @as(*Page, @ptrCast(try source.take()));
             p.info = .{};
             self.push(p);
@@ -142,7 +158,7 @@ pub fn Pool(comptime T: type) type {
             return p;
         }
 
-        pub fn create(self: *Self, source: *Pages) !*T {
+        pub inline fn create(self: *Self, source: *Pages) !*T {
             if (self.budget) |b| try b.charge(@sizeOf(T));
             errdefer if (self.budget) |b| b.release(@sizeOf(T));
             const page = self.available orelse try self.newPage(source);
@@ -166,7 +182,18 @@ pub fn Pool(comptime T: type) type {
             std.debug.assert(limit != 0);
             // Check the entire request before publishing the first slot.
             if (self.budget) |b| try b.check(limit *| @sizeOf(T));
-            const page = self.available orelse try self.newPage(source);
+            var page = self.available orelse try self.newPage(source);
+            // A full cursor with holes can only return one slot per call.
+            // Keep those holes for individual allocations if a contiguous
+            // block is already resident. Use the pool's spare first, since
+            // exactly one empty page may be on the available list.
+            if (page.info.cursor == capacity and limit >= 8) {
+                if (self.spare) |spare| {
+                    page = spare;
+                } else if (source.resident() != 0) {
+                    page = try self.newPage(source);
+                }
+            }
             const h = &page.info;
             if (h.cursor == capacity) return @as(*[1]T, @ptrCast(try self.create(source)));
             const n = @min(capacity - h.cursor, limit);
@@ -185,17 +212,19 @@ pub fn Pool(comptime T: type) type {
 
         /// Return a slot, optionally reclaiming preceding slots in one
         /// step when the first object is at the bump cursor. Earlier slots
-        /// may be free. A visitor must establish ownership by address
-        /// before inspecting any contents. A rejected slot stays intact.
+        /// may be free. The visitor reports the length of the suffix it
+        /// owns and must prove ownership before reading slot contents.
         pub fn destroyBatch(self: *Self, source: *Pages, ptr: *T, visitor: anytype) usize {
             const address = @intFromPtr(ptr);
-            const page: *Page = @ptrFromInt(address & ~@as(usize, bytes - 1));
+            const page = containing(ptr);
             const h = &page.info;
             std.debug.assert(h.used != 0 and (address - @intFromPtr(&page.slots)) % @sizeOf(T) == 0);
             if (h.used == capacity) self.push(page);
             var removed: usize = 1;
             if (@TypeOf(visitor) != void and &page.slots[h.cursor - 1] == ptr) {
-                while (removed < h.cursor and removed < h.used and visitor.take(&page.slots[h.cursor - removed - 1])) removed += 1;
+                const limit = @min(h.cursor, h.used);
+                removed += visitor.takeSuffix(page.slots[h.cursor - limit .. h.cursor - 1]);
+                std.debug.assert(removed <= limit);
                 h.cursor -= removed;
                 @memset(page.slots[h.cursor..][0..removed], undefined);
             } else {
@@ -293,14 +322,52 @@ test "batch slots survive fragmented pages and can be freed in any order" {
     for (again) |*item| pool.destroy(&pages, item);
 }
 
+test "batches prefer resident blocks to scattered slots and respect the budget" {
+    const Record = struct { words: [16]u64 };
+    const a = std.testing.allocator;
+    var pages = Pages{ .a = a };
+    defer pages.deinit();
+    var budget = @import("heap_budget.zig"){ .parent = a, .limit = 4 * page_bytes };
+    var pool = Pool(Record){ .budget = &budget };
+    defer pool.deinit(&pages);
+    const first = try pool.createBatch(&pages, 512);
+    const n = first.len;
+    const second = try pool.createBatch(&pages, n);
+    const third = try pool.createBatch(&pages, n);
+    for (second) |*item| pool.destroy(&pages, item);
+    for (third) |*item| pool.destroy(&pages, item);
+    pool.destroy(&pages, &first[3]);
+    try std.testing.expectEqual(1, pages.resident());
+    try std.testing.expectError(error.OutOfMemory, pool.createBatch(&pages, 4 * n));
+    try std.testing.expectEqual((n - 1) * @sizeOf(Record), budget.used);
+
+    const spare = try pool.createBatch(&pages, n);
+    try std.testing.expectEqual(n, spare.len);
+    try std.testing.expect(spare.ptr == second.ptr);
+    const idle = try pool.createBatch(&pages, n);
+    try std.testing.expectEqual(n, idle.len);
+    try std.testing.expect(idle.ptr == third.ptr);
+    try std.testing.expect(&first[3] == try pool.create(&pages));
+    try std.testing.expectEqual(3, pages.total);
+    try std.testing.expectEqual(3 * n * @sizeOf(Record), budget.used);
+    for (first) |*item| pool.destroy(&pages, item);
+    for (spare) |*item| pool.destroy(&pages, item);
+    for (idle) |*item| pool.destroy(&pages, item);
+    try std.testing.expectEqual(0, budget.used);
+}
+
 test "suffix release stops at surviving and recycled slots" {
     const Record = struct { id: usize, other: usize };
     const Range = struct {
         limit: usize,
         calls: usize = 0,
-        pub fn take(self: *@This(), item: *Record) bool {
-            self.calls += 1;
-            return @intFromPtr(item) >= self.limit;
+        pub fn takeSuffix(self: *@This(), items: []Record) usize {
+            var count: usize = 0;
+            while (count < items.len) : (count += 1) {
+                self.calls += 1;
+                if (@intFromPtr(&items[items.len - count - 1]) < self.limit) break;
+            }
+            return count;
         }
     };
     const a = std.testing.allocator;

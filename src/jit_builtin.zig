@@ -7,6 +7,7 @@ const mem = @import("heap.zig");
 const rt = @import("vm.zig");
 const jit = @import("jit.zig");
 const arrays = @import("arrays.zig");
+const iterator = @import("iterator.zig");
 const strings = @import("strings.zig");
 const String = @import("value.zig").String;
 const tables = @import("collections.zig");
@@ -27,6 +28,10 @@ fn classify(f: *rt.Frame, site: *const bc.Inst, n: *const mem.Native, info: *bc.
     if (n.family == .intl_bound and site.e >= 2 and Object.from(n.data).data.intl.kind == .Collator)
         return .collator_compare;
     if (n.family == .constructor and eq(name, "BigInt") and site.e >= 1) return .to_bigint;
+    if (n.family == .constructor and site.e == 1 and eq(name, "String")) return .string_call;
+    if (n.family == .constructor and site.e == 1 and eq(name, "Number")) return .number_call;
+    if (n.family == .constructor and site.e == 1 and eq(name, "Boolean")) return .boolean_call;
+    if (n.family == .global and site.e == 1 and eq(name, "queueMicrotask")) return .queue_microtask;
     if (n.family == .array_static and eq(name, "isArray")) return .is_array;
     if (n.family == .object_static and eq(name, "hasOwn") and site.e >= 2) return .has_own;
     if (n.family == .object_static and eq(name, "assign") and site.e == 2) return .object_assign;
@@ -36,6 +41,13 @@ fn classify(f: *rt.Frame, site: *const bc.Inst, n: *const mem.Native, info: *bc.
         if (eq(name, "seal")) return .object_seal;
     }
     if (site.c == bc.none) return .unsupported;
+    if (n.family == .function and site.e == 1 and eq(name, "bind")) return .function_bind;
+    if (n.family == .string and site.e == 2 and eq(name, "replace")) {
+        // String searches can still use the native tail transfer in
+        // an inlined wrapper. Only train this stub for RegExp searches.
+        const search = f.registers[site.d];
+        if (search.isObject() and Object.from(search).data == .regexp) return .string_replace;
+    }
     switch (n.family) {
         .fast_api => return @import("fast_api.zig").classify(f, site, n),
         .array_static => if (eq(name, "from")) return .array_from,
@@ -49,6 +61,10 @@ fn classify(f: *rt.Frame, site: *const bc.Inst, n: *const mem.Native, info: *bc.
         .object => if (eq(name, "hasOwnProperty")) return .own_method,
         .function => if (eq(name, "call")) {
             const target = f.registers[site.c];
+            if (site.e == 1 and target.is(f.vm.realm.array_values)) {
+                info.via_call = true;
+                return .array_values;
+            }
             if (site.e > 1) {
                 if (@import("jit_math_call.zig").classify(f.vm, target, site.e - 1)) |op| {
                     info.math_op = op;
@@ -62,7 +78,7 @@ fn classify(f: *rt.Frame, site: *const bc.Inst, n: *const mem.Native, info: *bc.
                     return kind;
                 }
             }
-            if (target.isObject() and Object.from(target).function_code != null) return .function_call;
+            if (target.isObject() and Object.from(target).functionCode() != null) return .function_call;
         },
         .promise_static => if (eq(name, "resolve")) return .promise_resolve,
         .promise => if (eq(name, "then")) return .promise_then,
@@ -88,6 +104,7 @@ fn classify(f: *rt.Frame, site: *const bc.Inst, n: *const mem.Native, info: *bc.
         },
         .typed_array => if (eq(name, "slice") and site.e <= 2) return .typed_slice,
         .array => {
+            if (site.e == 0 and eq(name, "values")) return .array_values;
             if (eq(name, "concat")) return .array_concat;
             if (eq(name, "slice")) return .array_slice;
             if (eq(name, "includes")) return .array_includes;
@@ -115,7 +132,20 @@ fn classify(f: *rt.Frame, site: *const bc.Inst, n: *const mem.Native, info: *bc.
 
 pub fn observe(f: *rt.Frame, site: *bc.Inst, callee: *Object) void {
     if (site.op != .call or site.builtinCall().intrinsic != .unobserved or callee.realm != f.vm.realm) return;
-    if (callee.data == .bound) return @import("jit_math_call.zig").observeBound(f, site, callee);
+    if (callee.data == .bound) {
+        // Record the identity of the native target. A loop can bind the
+        // same method to a different iterator on every trip.
+        const target = Object.from(callee.data.bound.target);
+        if (target.realm == f.vm.realm and target.data == .native and target.data.native.family == .iterator and
+            target.data.native.data.is(f.vm.proto(.array_iterator)) and eq(target.data.native.name, "next"))
+        {
+            const revision = f.vm.heap.revision(target) orelse return;
+            site.record(.builtin, .{ .intrinsic = .bound_next, .revision = revision });
+            if (f.optimized) f.code.tiering.invalidated = true;
+            return;
+        }
+        return @import("jit_math_call.zig").observeBound(f, site, callee);
+    }
     if (callee.data != .native) return;
     @import("jit_bound.zig").observe(f, site, callee.data.native);
     var info = bc.Inst.Builtin{};
@@ -147,7 +177,7 @@ pub fn observeForward(f: *rt.Frame, site: *bc.Inst) void {
         Object.from(builtin).realm != f.vm.realm) return;
     const target = f.registers[site.c];
     if (!target.isObject() or Object.from(target).realm != f.vm.realm) return;
-    const code = Object.from(target).function_code orelse return;
+    const code = Object.from(target).functionCode() orelse return;
     const unit = f.code.owner orelse return;
     code.prepare(f.vm) catch return;
     if (code.owner == unit) _ = unit.rememberTarget(f.vm, site, code);
@@ -209,7 +239,7 @@ fn hasOwn(vm: *rt.Engine, value: V, key: V) ?V {
         const n = key.asNum();
         if (n < 0 or n >= 4294967295.0 or !(n == @trunc(n))) return null;
         const i: u32 = @intFromFloat(n);
-        if (i < obj.items.items.len and !obj.items.items[i].is(V.empty)) return V.yes;
+        if (i < obj.itemSlice().len and !obj.itemSlice()[i].is(V.empty)) return V.yes;
         if (obj.array_flags.sparse_indices) return null;
         return V.no;
     }
@@ -217,6 +247,8 @@ fn hasOwn(vm: *rt.Engine, value: V, key: V) ?V {
     const bytes = key.bytes();
     if (!namedTable(obj, bytes)) return null;
     if (obj.data == .array and eq(bytes, "length")) return V.yes;
+    if (obj.data == .ordinary and obj.shape > @import("shapes.zig").array and key.isString())
+        return V.boolean(@import("property_cache.zig").ownSlot(&vm.heap, obj, key) != null);
     return V.boolean(obj.props.contains(bytes));
 }
 
@@ -272,7 +304,7 @@ fn read(vm: *rt.Engine, kind: Kind, recv: V, first: V, second: V) ?V {
             // Neither operation produces a heap string. The number
             // guard rules out ToPrimitive and its possible side effects.
             if (!recv.isString() or !first.isNumber()) return null;
-            return strings.char(vm, @tagName(op), recv.bytes(), first, recv.ptr(String)) catch unreachable;
+            return strings.characterCode(vm, recv.ptr(String), first.asNum(), op == .codePointAt);
         },
         .own_method => return hasOwn(vm, recv, first),
         .has_own, .own_call => {
@@ -283,8 +315,8 @@ fn read(vm: *rt.Engine, kind: Kind, recv: V, first: V, second: V) ?V {
             if (!recv.isObject()) return null;
             const obj = Object.from(recv);
             if (if (kind == .set_has) obj.data != .set else obj.data != .map) return null;
-            const index = obj.collection().get(obj.items.items, tables.normalized(first));
-            if (kind == .map_get) return if (index) |i| obj.items.items[i + 1] else V.undef;
+            const index = obj.collection().get(obj.itemSlice(), tables.normalized(first));
+            if (kind == .map_get) return if (index) |i| obj.itemSlice()[i + 1] else V.undef;
             return V.boolean(index != null);
         },
         else => unreachable,
@@ -305,9 +337,34 @@ fn updateCollection(f: *rt.Frame, kind: Kind, recv: V, key: V, value: V) rt.Erro
             f.needs_poll = true;
             return recv;
         },
-        .map_delete, .set_delete => return V.boolean(obj.collection().remove(obj.items.items, tables.normalized(key))),
+        .map_delete, .set_delete => return V.boolean(obj.collection().remove(obj.itemSlice(), tables.normalized(key))),
         else => unreachable,
     }
+}
+
+// Primitive conversions need no JS frame. Symbols need a TypeError
+// from the original Number call and objects can invoke user code.
+inline fn convert(vm: *rt.Engine, value: V, comptime kind: Kind) ?V {
+    if (!vm.canSkipBuiltin() or vm.options.parent_interrupt != null) return null;
+    if (kind == .boolean_call) return V.boolean(@import("operations.zig").truthy(value));
+    return switch (value.tag()) {
+        .number => value,
+        .bigint => V.num(@import("bigint.zig").get(value).toFloat(f64, .nearest_even)[0]),
+        .primitive, .string => V.num(vm.number(value) catch unreachable),
+        else => null,
+    };
+}
+
+inline fn stringCall(f: *rt.Frame, first: V, comptime in_region: bool) rt.Error!?V {
+    const vm = f.vm;
+    // Keep Symbol's descriptive form, BigInt formatting and any
+    // user-defined conversion in the regular native call frame.
+    if (!vm.canSkipBuiltin() or (in_region and vm.options.parent_interrupt != null)) return null;
+    if (first.isString()) return first;
+    if (!first.isNumber() and first.tag() != .primitive) return null;
+    if (in_region and vm.needsSafepoint()) return null;
+    f.needs_poll = true;
+    return try @import("operations.zig").stringValue(vm, first);
 }
 
 // Both call paths consume evaluated arguments. Object coercions and
@@ -360,7 +417,7 @@ fn integrity(f: *rt.Frame, value: V, freeze: bool) rt.Error!?V {
     const vm = f.vm;
     if (!value.isObject() or vm.needsSafepoint() or !vm.canSkipBuiltin()) return null;
     const obj = Object.from(value);
-    if (obj.data != .ordinary or obj.realm != vm.realm or !obj.extensible or
+    if (obj.data != .ordinary or obj.realm != vm.realm or !obj.flags.extensible or
         obj.array_flags.intrinsic_prototype or obj.array_flags.watched or
         value.is(vm.realm.global) or value.is(vm.realm.bindings())) return null;
     const layout = obj.props.layout orelse return null;
@@ -381,7 +438,26 @@ pub const Inline = struct {
     first: Source,
     second: Source,
 
-    pub fn run(f: *rt.Frame, plan: *const Inline, spills: [*]const V) callconv(.c) u64 {
+    pub fn entry(plan: *const Inline) usize {
+        return switch (plan.kind) {
+            .array_index_of => @intFromPtr(&Search(.index_of).invoke),
+            .array_last_index_of => @intFromPtr(&Search(.last_index_of).invoke),
+            .array_includes => @intFromPtr(&Search(.includes).invoke),
+            else => @intFromPtr(&run),
+        };
+    }
+    fn Search(comptime mode: @import("array_search.zig").Mode) type {
+        return struct {
+            pub fn invoke(f: *rt.Frame, plan: *const Inline, spills: [*]const V) callconv(.c) u64 {
+                const recv = plan.receiver.read(f, spills);
+                const needle = plan.first.read(f, spills);
+                const arg = plan.second.read(f, spills);
+                return @import("array_search.zig").read(f.vm, mode, recv, needle, arg).bits;
+            }
+        };
+    }
+
+    fn run(f: *rt.Frame, plan: *const Inline, spills: [*]const V) callconv(.c) u64 {
         const recv = plan.receiver.read(f, spills);
         const first = plan.first.read(f, spills);
         const second = plan.second.read(f, spills);
@@ -426,12 +502,27 @@ pub const Inline = struct {
                 };
                 return (result orelse V.empty).bits;
             },
+            inline .number_call, .boolean_call => |kind| return (convert(f.vm, first, kind) orelse V.empty).bits,
+            .string_call => {
+                const result = stringCall(f, first, true) catch |err| {
+                    f.failure = err;
+                    return V.empty.bits;
+                };
+                return (result orelse V.empty).bits;
+            },
+            .string_replace => {
+                const result = @import("regexp.zig").regionReplace(f, recv, first, second) catch |err| {
+                    f.failure = err;
+                    return V.empty.bits;
+                };
+                return (result orelse V.empty).bits;
+            },
             inline .regexp_exec, .regexp_test => |op| {
                 // A straight-line region can defer scratch cleanup to
                 // the next poll. Leave a loop before scratch can grow
                 // unboundedly across iterations without a real frame.
                 if (plan.repeating and f.vm.scratch_used) return V.empty.bits;
-                const result = @import("regexp.zig").inlineExec(f, recv, first, op == .regexp_test, true) catch |err| {
+                const result = @import("regexp.zig").inlineExec(f, recv, first, if (op == .regexp_test) .test_match else .array, true) catch |err| {
                     f.failure = err;
                     return V.empty.bits;
                 };
@@ -442,12 +533,30 @@ pub const Inline = struct {
     }
 };
 
-fn apply(comptime kind: Kind, f: *rt.Frame, ins: *bc.Inst) rt.Error!?V {
+pub fn execIndex(f: *rt.Frame, ins: *bc.Inst) rt.Error!?V {
+    // A new target or an observable resource limit needs the complete
+    // call, including any allocations and conversions it may perform.
+    if (!f.vm.canSkipBuiltin() or f.vm.options.parent_interrupt != null or f.vm.heap.budget != null or
+        f.vm.needsSafepoint() or ins.builtinCall().intrinsic != .regexp_exec or ins.builtinCall().revision == 0) return null;
+    return apply(.regexp_exec, f, ins, true);
+}
+
+fn apply(comptime kind: Kind, f: *rt.Frame, ins: *bc.Inst, comptime projected: bool) rt.Error!?V {
     const vm = f.vm;
     const regs = f.registers;
     const callee = regs[ins.b];
     if (!f.inline_allowed or !callee.isObject()) return null;
     const fn_obj = Object.from(callee);
+    if (kind == .bound_next) {
+        if (fn_obj.realm != vm.realm or fn_obj.data != .bound or !vm.canSkipBuiltin() or
+            vm.options.parent_interrupt != null or vm.wasm_run != null or vm.needsSafepoint() or
+            vm.options.max_call_depth -| vm.call_depth < 2 or !vm.nativeRoom(2) or vm.heap.budget != null) return null;
+        const bound = fn_obj.data.bound;
+        if (Object.from(bound.target).header.revision != ins.builtinCall().revision) return null;
+        const step = iterator.denseStep(bound.receiver) orelse return null;
+        f.needs_poll = true;
+        return try iterator.result(vm, step);
+    }
     if (fn_obj.header.revision != ins.builtinCall().revision or fn_obj.realm != vm.realm) return null;
     const recv = if (ins.c == bc.none) V.undef else regs[ins.c];
     const first = if (ins.e == 0) V.undef else regs[ins.d];
@@ -486,6 +595,8 @@ fn apply(comptime kind: Kind, f: *rt.Frame, ins: *bc.Inst) rt.Error!?V {
             const state = Object.from(fn_obj.data.native.data).data.intl;
             return try @import("intl_collator.zig").compare(vm, state, first.bytes(), second.bytes());
         },
+        .string_call => return stringCall(f, first, false),
+        .number_call, .boolean_call => return convert(f.vm, first, kind),
         .to_bigint => {
             // The full native call supplies the frame for ToPrimitive
             // and for any observable RangeError, TypeError or SyntaxError.
@@ -514,17 +625,44 @@ fn apply(comptime kind: Kind, f: *rt.Frame, ins: *bc.Inst) rt.Error!?V {
             return if (copied) first else null;
         },
         .promise_resolve => return @import("promises.zig").inlineResolve(f, recv, first),
+        .function_bind => {
+            if (!recv.isObject() or !vm.canSkipBuiltin() or vm.options.parent_interrupt != null or
+                vm.wasm_run != null or vm.needsSafepoint() or vm.heap.budget != null) return null;
+            // A compact callable stores both length and name as own data.
+            // A proxy or a change to an accessor requires full dispatch.
+            const target = Object.from(recv);
+            if (target.realm != vm.realm or target.props.callable() == null) return null;
+            switch (target.data) {
+                .native, .bound, .function => {},
+                else => return null,
+            }
+            f.needs_poll = true;
+            return try @import("builtins.zig").bind(vm, recv, &.{first});
+        },
+        .queue_microtask => {
+            if (!vm.canSkipBuiltin() or vm.options.parent_interrupt != null or !@import("operations.zig").callable(first)) return null;
+            f.needs_poll = true;
+            return try @import("builtins.zig").queueMicrotask(vm, first);
+        },
         .promise_then => return @import("promises.zig").inlineThen(f, recv, first, if (ins.e > 1) regs[ins.d + 1] else V.undef),
         .regexp_test, .regexp_exec => {
             if (!first.isString()) return null;
-            return @import("regexp.zig").inlineExec(f, recv, first, kind == .regexp_test, false);
+            return @import("regexp.zig").inlineExec(f, recv, first, if (kind == .regexp_test) .test_match else if (projected) .index else .array, false);
         },
         .map_delete, .map_set, .set_delete, .set_add => return updateCollection(f, kind, recv, first, if (ins.e < 2) V.undef else regs[ins.d + 1]),
-        .json_parse => {
-            if (!first.isString()) return null;
+        .array_values => {
+            // The revision guards Function.prototype.call in the forwarded
+            // form. Check its actual target and both call frames as well.
+            const forwarded = ins.builtinCall().via_call;
+            if (forwarded and (!recv.is(vm.realm.array_values) or vm.options.max_call_depth -| vm.call_depth < 2 or !vm.nativeRoom(2))) return null;
+            const array = if (forwarded) first else recv;
+            if (!array.isObject() or !vm.canSkipBuiltin() or vm.options.parent_interrupt != null or
+                vm.wasm_run != null or vm.needsSafepoint() or vm.heap.budget != null) return null;
             f.needs_poll = true;
-            return vm.realm.json_cache.read(vm, first);
+            return try iterator.create(vm, array, .values);
         },
+        .string_replace => return @import("regexp.zig").inlineReplace(f, recv, first, regs[ins.d + 1]),
+        .json_parse => return @import("json.zig").inlineParse(f, callee, recv, first),
         .json_stringify => {
             f.needs_poll = true;
             return @import("json.zig").stringifyPlain(vm, first);
@@ -550,12 +688,12 @@ fn apply(comptime kind: Kind, f: *rt.Frame, ins: *bc.Inst) rt.Error!?V {
             const arr = Object.from(recv);
             if (!arrays.pushable(arr, ins.e) or !@import("jit_indexed.zig").clear(f, arr)) return null;
             const args = regs[ins.d..][0..ins.e];
-            if (ins.feedback == .number and !arr.store_barrier and !arr.array_flags.watched and arr.items.capacity - arr.items.items.len >= args.len) {
+            if (ins.feedback == .number and !arr.array_flags.store_barrier and !arr.array_flags.watched and arr.itemList().capacity - arr.itemSlice().len >= args.len) {
                 for (args) |v| std.debug.assert(v.isNumber());
-                arr.items.appendSliceAssumeCapacity(args);
+                arr.itemList().appendSliceAssumeCapacity(args);
                 if (vm.options.dialect.native_syntax) for (args) |v| arr.observeElement(v);
-                arr.length = @intCast(arr.items.items.len);
-                return V.int(arr.length);
+                arr.data.array.length = @intCast(arr.itemSlice().len);
+                return V.int(arr.indexedLength());
             }
             f.needs_poll = true;
             return try arrays.push(vm, arr, args);
@@ -567,7 +705,9 @@ fn apply(comptime kind: Kind, f: *rt.Frame, ins: *bc.Inst) rt.Error!?V {
         },
         .charAt, .at, .codePointAt, .charCodeAt => {
             if (!recv.isString() or !first.isNumber()) return null;
-            if (kind == .charAt or kind == .at) f.needs_poll = true;
+            if (kind == .codePointAt or kind == .charCodeAt)
+                return strings.characterCode(vm, recv.ptr(String), first.asNum(), kind == .codePointAt);
+            f.needs_poll = true;
             return try strings.char(vm, @tagName(kind), recv.bytes(), first, recv.ptr(String));
         },
         else => unreachable,
@@ -618,10 +758,13 @@ pub fn stub(kind: Kind) jit.Stub {
                         return .deopt;
                     }
                 }
-                // Matcher limits can capture a stack before the helper
-                // returns an exception to the normal dispatch loop.
-                if (operation == .regexp_test or operation == .regexp_exec or operation == .fast_api or operation == .fast_api_undefined) f.pc = pc;
-                const result = apply(operation, f, ins) catch |err| {
+                // A callback, parse error or matcher limit can capture the
+                // stack before we return to the normal dispatch loop.
+                switch (operation) {
+                    .string_replace, .json_parse, .regexp_test, .regexp_exec, .fast_api, .fast_api_undefined => f.pc = pc,
+                    else => {},
+                }
+                const result = apply(operation, f, ins, false) catch |err| {
                     f.pc = pc;
                     f.failure = err;
                     return .failed;
@@ -629,6 +772,7 @@ pub fn stub(kind: Kind) jit.Stub {
                 if (result) |value| {
                     f.registers[ins.a] = value;
                     f.vm.stats.inline_hits += 1;
+                    if (operation == .string_replace and f.deopt_requested) return @import("execution.zig").deoptAfter(f);
                     return .done;
                 }
                 return @import("execution.zig").callFallback(ptr, pc);
@@ -653,7 +797,7 @@ test "forwarded call feedback retains local code identities and resets with the 
         \\function via(fn,v){return fn.call(r,v)}
         \\via(a,1);via(b,2);via(twice,4);via(own,5);via(new Proxy(a,{}),6);via
     , "forward-train.js");
-    const code = Object.from(via).function_code.?;
+    const code = Object.from(via).functionCode().?;
     const site = for (code.insts) |*ins| {
         if (ins.op == .call) break ins;
     } else return error.MissingCall;
@@ -739,4 +883,175 @@ test "inline precise sums reload next and close on an invalid summand" {
     try std.testing.expectEqualStrings("true,true,14,22,2,close,13,TypeError", result.bytes());
     try std.testing.expect(vm.stats.inlined_sums > 400);
     try std.testing.expect(vm.stats.view_sums >= 500);
+}
+
+test "Number and Boolean guard the evaluated constructor and preserve conversion effects" {
+    if (!bc.supported) return error.SkipZigTest;
+    var vm = try rt.Engine.init(std.testing.allocator, .{});
+    defer vm.deinit();
+    const fn_value = try vm.eval(
+        \\function numeric(fn,x){return fn(x)}
+        \\function flag(fn,x){return fn(x)}
+        \\for(let i=0;i<120;i++){numeric(Number,i);flag(Boolean,i)}
+        \\numeric
+    , "conversion-feedback.js");
+    const code = Object.from(fn_value).functionCode().?;
+    const site = for (code.insts) |*ins| {
+        if (ins.op == .call) break ins;
+    } else return error.MissingCall;
+    try std.testing.expectEqual(Kind.number_call, site.builtinCall().intrinsic);
+    try std.testing.expect(vm.stats.inline_hits > 40);
+    try vm.collect();
+    const result = try vm.eval(
+        \\let calls=0;
+        \\const item={ [Symbol.toPrimitive](hint){calls++; if(hint!=="number")throw hint;return 5n} };
+        \\const out=[numeric(Number,item),numeric(Number,9007199254740995n),numeric(Number," 0xff "),
+        \\  1/numeric(Number,-0),flag(Boolean,item),flag(Boolean,0n),flag(Boolean,NaN)];
+        \\try{numeric(Number,Symbol("x"))}catch(e){out.push(e.name)}
+        \\try{numeric(Number,{valueOf(){calls++;throw "stop"}})}catch(e){out.push(e)}
+        \\out.push(numeric(x=>x+1,19),flag(()=>7,0),calls);
+        \\out.join()
+    , "conversion-recovery.js");
+    try std.testing.expectEqualStrings("5,9007199254740996,255,-Infinity,true,false,false,TypeError,stop,20,7,2", result.bytes());
+}
+
+test "String fast calls check the evaluated constructor and preserve conversion effects" {
+    if (!bc.supported) return error.SkipZigTest;
+    var vm = try rt.Engine.init(std.testing.allocator, .{});
+    defer vm.deinit();
+    const fn_value = try vm.eval(
+        \\function convert(fn, x) { return fn(x); }
+        \\for (let i=0; i<120; i++) convert(String, i);
+        \\convert
+    , "string-feedback.js");
+    const code = Object.from(fn_value).functionCode().?;
+    const site = for (code.insts) |*ins| {
+        if (ins.op == .call) break ins;
+    } else return error.MissingCall;
+    try std.testing.expectEqual(Kind.string_call, site.builtinCall().intrinsic);
+    try std.testing.expect(vm.stats.inline_hits > 40);
+    try vm.collect();
+    const result = try vm.eval(
+        \\let calls=0;
+        \\const item = { [Symbol.toPrimitive](hint) { calls++; return hint; } };
+        \\const out = [convert(String, item), convert(String, Symbol("abc")),
+        \\  convert(String, -0), convert(String, 3n), convert(x => x + "!", "late")];
+        \\try { convert(String, {toString() { calls++; throw "stop"; }}) }
+        \\catch (e) { out.push(e); }
+        \\out.push(calls); out.join()
+    , "string-effects.js");
+    try std.testing.expectEqualStrings("string,Symbol(abc),0,3,late!,stop,2", result.bytes());
+}
+
+test "String replacement validates the live nested methods at a hot call site" {
+    if (!bc.supported) return error.SkipZigTest;
+    var vm = try rt.Engine.init(std.testing.allocator, .{});
+    defer vm.deinit();
+    const fn_value = try vm.eval(
+        \\const rx = /a/g;
+        \\function subst(s, r, v) { return s.replace(r, v); }
+        \\for (let i=0; i<120; i++) subst("abaca", rx, "A");
+        \\subst
+    , "replace-feedback.js");
+    const code = Object.from(fn_value).functionCode().?;
+    const site = for (code.insts) |*ins| {
+        if (ins.op == .call) break ins;
+    } else return error.MissingCall;
+    try std.testing.expectEqual(Kind.string_replace, site.builtinCall().intrinsic);
+    try std.testing.expect(vm.stats.inline_hits > 40);
+    try std.testing.expectEqual(120, vm.stats.regexp_fast_replace);
+    try vm.collect();
+    try std.testing.expectEqualStrings("01", (try vm.eval(
+        \\subst("aa", rx, (s, i) => i)
+    , "replace-callback.js")).bytes());
+    try std.testing.expectEqual(121, vm.stats.regexp_fast_replace);
+    const result = try vm.eval(
+        \\const proto = RegExp.prototype, sym = Symbol.replace;
+        \\const saved = proto[sym], exec = proto.exec;
+        \\let calls = 0;
+        \\proto[sym] = function (s, v) { calls++; return v + s; };
+        \\const out = [subst("aa", rx, "!")];
+        \\proto[sym] = saved;
+        \\proto.exec = () => { calls++; return null; };
+        \\out.push(subst("aa", rx, "!"));
+        \\proto.exec = exec;
+        \\try { subst("aa", rx, () => { calls++; throw "stop"; }); }
+        \\catch (e) { out.push(e); }
+        \\out.push(subst("aa", rx, "!"), calls);
+        \\out.join()
+    , "replace-effects.js");
+    try std.testing.expectEqualStrings("!aa,aa,stop,!!,3", result.bytes());
+}
+
+test "forwarded values and bind specialize separately and recheck the live functions" {
+    if (!bc.supported) return error.SkipZigTest;
+    var vm = try rt.Engine.init(std.testing.allocator, .{});
+    defer vm.deinit();
+    const value = try vm.eval(
+        \\function open(method, array) {
+        \\    let iterator = method.call(array);
+        \\    return iterator.next.bind(iterator);
+        \\}
+        \\for (let i = 0; i < 190; ++i) {
+        \\    const get = open(Array.prototype.values, [i]);
+        \\    if (get().value !== i || !get().done) throw Error();
+        \\}
+        \\open
+    , "open-iterator.js");
+    const code = Object.from(value).functionCode().?;
+    var forwarded = false;
+    var bound = false;
+    for (code.insts) |ins| {
+        if (ins.op != .call) continue;
+        const site = ins.builtinCall();
+        if (site.intrinsic == .array_values and site.via_call) forwarded = true;
+        if (site.intrinsic == .function_bind) bound = true;
+    }
+    try std.testing.expect(forwarded and bound);
+    try std.testing.expect(vm.stats.inline_hits > 250);
+    try vm.collect();
+    const result = try vm.eval(
+        \\const obj = {value: 81};
+        \\function other() { return {item: this, next() { return this.item.value; }}; }
+        \\const get = open(other, obj);
+        \\[get.name, get.length, get(), open(Array.prototype.values, "xy")().value].join()
+    , "change-iterator.js");
+    try std.testing.expectEqualStrings("bound next,0,81,x", result.bytes());
+}
+
+test "bound array iteration guards fresh receivers, holes and exhausted iterators" {
+    if (!bc.supported) return error.SkipZigTest;
+    var vm = try rt.Engine.init(std.testing.allocator, .{});
+    defer vm.deinit();
+    const fn_value = try vm.eval(
+        \\function values(a) { return a.values(); }
+        \\function take(next) { return next(); }
+        \\for (let i=0; i<150; i++) {
+        \\    const it = values([i, i+1]), read = it.next.bind(it);
+        \\    if (take(read).value !== i || take(read).value !== i+1 || !take(read).done) throw Error();
+        \\}
+        \\take
+    , "steps.js");
+    const code = Object.from(fn_value).functionCode().?;
+    const site = for (code.insts) |*ins| {
+        if (ins.op == .call) break ins;
+    } else return error.MissingCall;
+    try std.testing.expectEqual(Kind.bound_next, site.builtinCall().intrinsic);
+    try std.testing.expect(vm.stats.inline_hits > 240);
+    try vm.collect();
+    const result = try vm.eval(
+        \\const a = [1, , 3], p = Object.create(Array.prototype);
+        \\let n = 0;
+        \\Object.defineProperty(p, 1, {get() { n++; throw "once"; }});
+        \\Object.setPrototypeOf(a, p);
+        \\const it = values(a), read = it.next.bind(it);
+        \\const out = [take(read).value];
+        \\try { take(read); } catch (e) { out.push(e); }
+        \\out.push(take(read).value);
+        \\const end = take(read);
+        \\a.push(4); end.done = 42;
+        \\out.push(take(read).done, n, take((x => x).bind(null, "other")));
+        \\out.join()
+    , "step-effects.js");
+    try std.testing.expectEqualStrings("1,once,3,true,1,other", result.bytes());
 }

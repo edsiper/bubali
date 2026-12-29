@@ -47,18 +47,18 @@ pub fn invoke(vm: *VM, name: mem.Name, this: V, args: []const V) Error!V {
         if (key.is(held)) return vm.typeError("FinalizationRegistry.prototype.register: target and holdings must not be same");
         const token = b.arg(args, 2);
         if (!token.is(V.undef) and !weakKey(vm, token)) return vm.typeError("Invalid unregister token");
-        try obj.items.appendSlice(vm.heap.payloadAllocator(), &.{ key, held, token });
+        try obj.itemList().appendSlice(vm.heap.payloadAllocator(), &.{ key, held, token });
         return V.undef;
     }
     var out: usize = 0;
-    const cells = obj.items.items;
+    const cells = obj.itemSlice();
     var i: usize = 0;
     while (i < cells.len) : (i += 3) {
         if (cells[i + 2].is(key)) continue;
         if (i != out) @memcpy(cells[out..][0..3], cells[i..][0..3]);
         out += 3;
     }
-    obj.items.shrinkRetainingCapacity(out);
+    obj.itemList().shrinkRetainingCapacity(out);
     return V.boolean(out != cells.len);
 }
 
@@ -67,8 +67,8 @@ pub fn cleanup(vm: *VM, registry: V) Error!void {
     // Remove each record before calling the callback. It can unregister
     // other cells, append new ones or re-enter the VM.
     var i: usize = 0;
-    while (i < obj.items.items.len) {
-        const cells = obj.items.items;
+    while (i < obj.itemSlice().len) {
+        const cells = obj.itemSlice();
         if (!cells[i].is(V.empty)) {
             i += 3;
             continue;
@@ -76,7 +76,7 @@ pub fn cleanup(vm: *VM, registry: V) Error!void {
         const held = cells[i + 1];
         const end = cells.len - 3;
         if (i != end) @memcpy(cells[i..][0..3], cells[end..][0..3]);
-        obj.items.shrinkRetainingCapacity(end);
+        obj.itemList().shrinkRetainingCapacity(end);
         _ = try vm.call(obj.data.registry.callback, V.undef, &.{held});
         i = 0;
     }
@@ -87,7 +87,7 @@ pub fn cleanup(vm: *VM, registry: V) Error!void {
 pub fn discardCleared(registry: V) void {
     const obj = Object.from(registry);
     obj.data.registry.queued = false;
-    const cells = obj.items.items;
+    const cells = obj.itemSlice();
     var out: usize = 0;
     var i: usize = 0;
     while (i < cells.len) : (i += 3) {
@@ -95,5 +95,5 @@ pub fn discardCleared(registry: V) void {
         if (out != i) @memcpy(cells[out..][0..3], cells[i..][0..3]);
         out += 3;
     }
-    obj.items.shrinkRetainingCapacity(out);
+    obj.itemList().shrinkRetainingCapacity(out);
 }

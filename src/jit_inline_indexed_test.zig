@@ -1137,7 +1137,7 @@ test "SSA absence revision survives a callee reset and detaches on active caller
         \\Object.defineProperty(obj,"w",{get(){throw 7}});
         \\ask
     , "caller.js");
-    const code = @import("heap.zig").Object.from(top).function_code.?;
+    const code = @import("heap.zig").Object.from(top).functionCode().?;
     _ = try vm.eval(
         \\function read(o,k){let v=o[k];return v==null ? 11 : v}
         \\let warm={a:1,b:2};

@@ -24,9 +24,9 @@ pub fn init(vm: *VM, s: *State, o: V) Error!void {
 
 pub fn bound(vm: *VM, receiver: V, name: Name) Error!V {
     const obj = Object.from(receiver);
-    if (obj.items.items.len == 0) try obj.items.appendNTimes(vm.heap.payloadAllocator(), V.undef, keys.len);
+    if (obj.itemSlice().len == 0) try obj.itemList().appendNTimes(vm.heap.payloadAllocator(), V.undef, keys.len);
     for (keys, 0..) |key, i| if (eq(key, name)) {
-        const slot = &obj.items.items[i];
+        const slot = &obj.itemSlice()[i];
         if (slot.is(V.undef)) slot.* = try b.native(vm, .intl_bound, "", @intFromBool(i == 0), receiver);
         return slot.*;
     };
@@ -75,9 +75,9 @@ fn adopt(vm: *VM, obj: *Object, input: V) Error!V {
                 start = entry.end;
             }
         }
-        try obj.items.ensureTotalCapacity(vm.heap.payloadAllocator(), keys.len + boundaries.items.len);
-        obj.items.shrinkRetainingCapacity(keys.len);
-        obj.items.appendSliceAssumeCapacity(boundaries.items);
+        try obj.itemList().ensureTotalCapacity(vm.heap.payloadAllocator(), keys.len + boundaries.items.len);
+        obj.itemList().shrinkRetainingCapacity(keys.len);
+        obj.itemList().appendSliceAssumeCapacity(boundaries.items);
     }
     s.input = value;
     reset(s);
@@ -91,14 +91,14 @@ fn advance(obj: *Object) V {
     var status: seg.Status = .none;
     if (eq(kind, "word")) {
         const i = keys.len + 2 * s.cursor;
-        if (i >= obj.items.items.len) return V.int(-1);
-        s.extra = obj.items.items[i];
-        s.bound = obj.items.items[i + 1];
+        if (i >= obj.itemSlice().len) return V.int(-1);
+        s.extra = obj.itemSlice()[i];
+        s.bound = obj.itemSlice()[i + 1];
         s.cursor += 1;
         return s.extra;
     } else if (eq(kind, "line")) {
-        if (s.cursor + keys.len >= obj.items.items.len) return V.int(-1);
-        const pos = obj.items.items[s.cursor + keys.len].asNum();
+        if (s.cursor + keys.len >= obj.itemSlice().len) return V.int(-1);
+        const pos = obj.itemSlice()[s.cursor + keys.len].asNum();
         if (pos < 0) status = .number;
         s.cursor += 1;
         s.extra = V.num(@abs(pos));
@@ -116,7 +116,7 @@ fn advance(obj: *Object) V {
 
 pub fn invoke(vm: *VM, obj: *Object, callee: V, input: V) Error!V {
     const s = obj.data.intl;
-    const methods = obj.items.items;
+    const methods = obj.itemSlice();
     if (callee.is(methods[0])) return adopt(vm, obj, input);
     if (callee.is(methods[1])) {
         reset(s);

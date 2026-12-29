@@ -158,7 +158,9 @@ fn joinBlock(as: anytype, g: *const ir.Graph, join: *const ir.Join) !void {
 /// selects a different bucket. Even a pair of zeros must miss.
 pub const MethodCache = struct {
     pub const count = 16;
-    pub const shift = 8;
+    // Project a few address bits near the size of a receiver. The full
+    // tagged key is still mandatory, even after a bucket was trained.
+    pub const shift = 7;
     pub const revision_shift = 32;
     pub const values = 8 * count;
     pub const ordinals = 2 * values;
@@ -295,14 +297,6 @@ pub const MethodCache = struct {
             try as.ssaMove(.{ .spill = first + cache.staging() }, dst);
             try as.ssaMove(.{ .spill = first + cache.staging() + 1 }, dst + 1);
         } else if (cache.arms > 1) {
-            if (arm == 0) {
-                const fill = try as.decisionJump();
-                as.resolveCall(cache.hits[0]);
-                try as.ssaMethodOrdinal();
-                for (0..cache.arms - 1) |i| cache.hits[i] = try as.ssaMethodIs(@intCast(i));
-                cache.hits[cache.arms - 1] = try as.decisionJump();
-                as.resolveCall(fill);
-            }
             try as.ssaSetMethodOrdinal(arm);
         }
         cache.current += 1;
@@ -324,8 +318,7 @@ pub const MethodCache = struct {
     // complete key and live closure per target. The mapping need not
     // be one-to-one. A collision retrains that arm after full checks.
     fn rank(cache: *MethodCache, steps: []const ir.Step, paths: usize) void {
-        if (cache.arms < 2 or cache.arms != paths) return;
-        cache.direct = true;
+        cache.direct = cache.arms >= 2 and cache.arms == paths;
         // Heat determines probe order only. Prefer the later arm on
         // ties, preserving the existing two-target scan order.
         for (0..cache.arms) |arm| {
@@ -342,7 +335,7 @@ pub const MethodCache = struct {
         const m = g.method orelse return .{};
         for (steps, 0..) |s, i| if (s.op == .property and s.op.property == m.property) {
             var cache = dispatch(steps, i);
-            if (m.by_path) cache.rank(steps, m.property.alternatives.len);
+            cache.rank(steps, if (m.by_path) m.property.alternatives.len else 0);
             return cache;
         };
         return .{};
@@ -398,6 +391,14 @@ pub const MethodCache = struct {
         try as.ssaSave(sources[step.result].spill, false);
         try as.ssaCount(@offsetOf(@import("vm.zig").Stats, "ssa_method_hits"));
         if (cache.arms != 0) try as.ssaCount(as.hooks.property_hits_offset.?);
+        // Dispatch here while the hit is still on the fallthrough path.
+        // The fill stores the original arm number. Only the order of
+        // these comparisons depends on heat.
+        if (cache.arms > 1) {
+            try as.ssaMethodOrdinal();
+            for (cache.order[0 .. cache.arms - 1]) |arm|
+                cache.hits[arm] = try as.ssaMethodIs(arm);
+        }
         const done = try as.decisionJump();
         as.resolveCall(miss);
         // An unsuccessful fill leaves the region. The full check on a
@@ -410,7 +411,7 @@ pub const MethodCache = struct {
             if (!try emitPath(as, step, sources, failures, .key, storage)) try emitKnown(as, step, sources, failures, false);
         } else try emitStep(as, step, sources, failures, true, storage);
         try as.ssaMethodValue();
-        if (cache.arms == 0) as.resolveCall(done) else cache.hits[0] = done;
+        if (cache.arms == 0) as.resolveCall(done) else cache.hits[cache.order[cache.arms - 1]] = done;
     }
 };
 
@@ -433,7 +434,7 @@ pub const PathTable = struct {
             for (p.alternatives) |path| {
                 const shape = path.layout.?.id;
                 const rev = path.links[0];
-                const bucket = (if (revision) rev else shape) & 7;
+                const bucket = (if (revision) rev else shape >> 1) & 7;
                 if (used.isSet(bucket)) continue :projection;
                 const entry = Entry{ .key = @as(u64, rev) << 32 | shape, .address = path.address };
                 // Fill holes with a real key. Its projection selects its
@@ -471,25 +472,51 @@ fn emitPath(as: anytype, s: ir.Step, values: []const recovery.Source, misses: *s
 /// frame, preserving effects of all previous operations in this region.
 fn emitStep(as: anytype, s: ir.Step, values: []const recovery.Source, misses: *std.ArrayList(u32), loaded: bool, storage: *recovery.Storage) !void {
     if (s.op == .property and s.result != 0 and try emitPath(as, s, values, misses, if (loaded) .loaded else .source, storage)) return;
+    if (s.op == .keyed and s.op.keyed.refill) {
+        const Cached = @import("jit_named.zig").Keyed;
+        var miss: std.ArrayList(u32) = .empty;
+        try emitKnown(as, s, values, &miss, loaded);
+        const done = try as.decisionJump();
+        for (miss.items) |at| as.resolveCall(at);
+        const plan = try storage.arena.allocator().create(Cached);
+        plan.* = .{ .base = values[s.x], .key = values[s.y] };
+        try as.ssaLeaf(s.live_regs, @intFromPtr(plan), @intFromPtr(&Cached.read), misses);
+        try as.ssaSave(values[s.result].spill, false);
+        as.resolveCall(done);
+        return;
+    }
     if (s.op != .wide) return emitKnown(as, s, values, misses, loaded);
 
+    const Lookup = @import("jit_named.zig").Lookup;
     const read = s.op.wide;
+    const plan = try storage.arena.allocator().create(Lookup);
+    plan.* = .{ .key = read.key, .base = values[s.x], .storage = storage };
+    plan.table.init();
     var done: ?u32 = null;
     if (read.primitive != null or read.object != .absent) {
         var miss: std.ArrayList(u32) = .empty;
-        var fast = s;
-        fast.op = if (read.primitive) |p| .{ .primitive = p } else switch (read.object) {
-            .field => |p| .{ .field = p },
-            .property => |p| .{ .property = p },
-            .absent => unreachable,
-        };
-        try emitKnown(as, fast, values, &miss, loaded);
+        // Lookup.run refills an image-local table. Its only persistent
+        // facts are layout IDs and offsets for this name.
+        if (!as.hooks.tier_controls and read.primitive == null and read.object == .field and
+            read.object.field.inherited == null and read.object.field.entry.shape > @import("shapes.zig").array)
+        {
+            const field = read.object.field;
+            plan.table.learn(field.entry);
+            for (field.alternatives) |entry| plan.table.learn(entry);
+            try as.ssaShapeRead(values[s.x], &plan.table, &miss);
+            try as.ssaSave(values[s.result].spill, false);
+        } else {
+            var fast = s;
+            fast.op = if (read.primitive) |p| .{ .primitive = p } else switch (read.object) {
+                .field => |p| .{ .field = p },
+                .property => |p| .{ .property = p },
+                .absent => unreachable,
+            };
+            try emitKnown(as, fast, values, &miss, loaded);
+        }
         done = try as.decisionJump();
         for (miss.items) |at| as.resolveCall(at);
     }
-    const Lookup = @import("jit_named.zig").Lookup;
-    const plan = try storage.arena.allocator().create(Lookup);
-    plan.* = .{ .key = read.key, .base = values[s.x] };
     try as.ssaLeaf(s.live_regs, @intFromPtr(plan), @intFromPtr(&Lookup.run), misses);
     try as.ssaSave(values[s.result].spill, false);
     if (done) |at| as.resolveCall(at);
@@ -781,7 +808,13 @@ pub fn lower(as: anytype, g: *const ir.Graph, dest: bc.Index, storage: *recovery
     const backing_base = base + if (checked == null) @as(u32, 0) else MethodCache.values;
     // Keep the saved registers outside tagged spills and both
     // method tables. Restore them before every exit from this region.
-    const bytes = backing_base + if (g.pins_backing) @as(u32, 16) else 0;
+    const reserved = backing_base + if (g.pins_backing) @as(u32, 16) else 0;
+    // A skipped construction leaves the extra spill empty. A bailout
+    // bypasses the epilogue that makes this pair available again.
+    const reuse = @import("jit_array_reuse.zig").candidate(g, steps);
+    const pair_slot: u16 = @intCast(registers + reserved / 8);
+    const bytes = reserved + @as(u32, if (reuse != null) 16 else 0);
+    var reusable: ?*@import("jit_construct.zig").Inline.PrivateArray = null;
     try as.ssaStack(bytes, true);
     if (g.pins_backing) try as.ssaPreserveBacking(backing_base, true);
     // An adjacent property read already left the evaluated callee in
@@ -798,6 +831,7 @@ pub fn lower(as: anytype, g: *const ir.Graph, dest: bc.Index, storage: *recovery
     try as.guardInlineDepth(g.depth, &entry);
     try as.ssaDepth(g.depth, &entry);
     if (loaded and as.hooks.inline_counters) try as.ssaCount(as.hooks.inline_hits.?);
+    if (reuse != null) try as.ssaMove(.{ .literal = bc.Value.empty }, pair_slot);
     var recipes = Recipes{ .temp = g.a, .owned = storage.arena.allocator(), .sources = g.sources.items };
     var element_guard: ?usize = null;
     var nullish_arm: ?u32 = null;
@@ -807,9 +841,37 @@ pub fn lower(as: anytype, g: *const ir.Graph, dest: bc.Index, storage: *recovery
     const slot_bases = if (as.hooks.tier_controls) [2]?*const ir.Field{ null, null } else g.slot_bases;
     var direct_slot: ?usize = null;
     var forwarded: ?usize = null;
+    var switch_end: usize = 0;
+    // Bitwise arithmetic leaves the low word in EAX or W0, even after
+    // copying its numeric result to an SSA register or spill. Only the
+    // next operation can reuse it. Reset at every other instruction.
+    var word: ir.Id = 0;
     for (steps, 0..) |s, step_index| {
+        const previous_word = word;
+        word = 0;
+        if (step_index < switch_end) continue;
+        if (s.branch != null and (s.op == .identity or s.op == .strict or s.op == .compare)) {
+            const length = try @import("jit_switch.zig").lower(as, g, steps[step_index..], storage.arena.allocator());
+            if (length != 0) {
+                switch_end = step_index + length;
+                continue;
+            }
+        }
         switch (s.op) {
-            .elided => continue,
+            .elided => {
+                word = previous_word;
+                continue;
+            },
+            .verified_constructor => |forwarded_constructor| {
+                if (as.hooks.inline_counters) {
+                    const Stats = @import("vm.zig").Stats;
+                    try as.ssaCount(@offsetOf(Stats, "constructor_hits"));
+                    try as.ssaCount(@offsetOf(Stats, "ssa_constructors"));
+                    try as.ssaCount(@offsetOf(Stats, "ssa_virtual_constructors"));
+                    if (forwarded_constructor) try as.ssaCount(@offsetOf(Stats, "forwarded_constructors"));
+                }
+                continue;
+            },
             .verified_call => {
                 if (as.hooks.inline_counters) try as.ssaCount(as.hooks.inline_hits.?);
                 continue;
@@ -826,7 +888,8 @@ pub fn lower(as: anytype, g: *const ir.Graph, dest: bc.Index, storage: *recovery
                 continue;
             },
             .tail_invoke => {
-                try as.ssaPoint(try recipes.point(g.pc, g.root, s.before.?));
+                const point = try recipes.point(g.pc, g.root, s.before.?);
+                try as.ssaPoint(try recovery.Transfer.init(recipes.owned, point));
                 if (g.pins_backing) try as.ssaPreserveBacking(backing_base, false);
                 try as.ssaTailInvoke(g.slots, bytes);
                 try success.append(as.allocator, try as.decisionJump());
@@ -864,6 +927,7 @@ pub fn lower(as: anytype, g: *const ir.Graph, dest: bc.Index, storage: *recovery
                     if (checked) |h| if (steps[h].op.header == loop) {
                         header_body = false;
                     };
+                    if (loop.advance_backing) try as.ssaNextItem();
                     try as.jumpBack(loop.label);
                 }
                 continue;
@@ -873,12 +937,23 @@ pub fn lower(as: anytype, g: *const ir.Graph, dest: bc.Index, storage: *recovery
                 continue;
             },
             .edge => |edge| {
-                if (edge.branch != null or edge.primitive != null) continue; // Fused predicate.
+                if (edge.branch != null or edge.primitive != null) {
+                    if (edge.word_input == previous_word) word = previous_word;
+                    continue;
+                }
                 if (edge.copy_at != 0) try edgeCopies(as, g, g.steps.items[edge.copy_at - 1].op.join, edge);
                 edge.branch = if (edge.condition == .always) try as.decisionJump() else try as.ssaBranch(g.sources.items[s.x], edge.condition == .yes);
                 continue;
             },
             .join => |join| {
+                // Carry a non-destructive AND test across a taken
+                // branch only with one incoming edge and no copies.
+                const edge = join.edges;
+                if (edge.word_input != 0 and edge.redirected == null and edge.next == null and edge.primitive == null and edge.copy_at == 0) {
+                    for (join.results) |id| {
+                        if (id != 0) break;
+                    } else word = edge.word_input;
+                }
                 try joinBlock(as, g, join);
                 continue;
             },
@@ -906,6 +981,13 @@ pub fn lower(as: anytype, g: *const ir.Graph, dest: bc.Index, storage: *recovery
         } else if (s.op == .reduction) {
             const v = g.sources.items;
             try s.op.reduction.emit(as, storage, .{ v[s.x], v[s.y], v[s.z] }, s.live_regs, failures);
+            try as.ssaSave(v[s.result].spill, false);
+        } else if (s.op == .dense_sum) {
+            const ArraySum = @import("jit_dense_sum.zig");
+            const v = g.sources.items;
+            const plan = try storage.arena.allocator().create(ArraySum);
+            plan.* = s.op.dense_sum.bind(.{ v[s.x], v[s.y], v[s.z] });
+            try as.ssaLeaf(s.live_regs, @intFromPtr(plan), @intFromPtr(&ArraySum.read), failures);
             try as.ssaSave(v[s.result].spill, false);
         } else if (s.op == .memo) {
             const Inline = @import("jit_function.zig").Memo.Inline;
@@ -938,11 +1020,15 @@ pub fn lower(as: anytype, g: *const ir.Graph, dest: bc.Index, storage: *recovery
             plan.* = .{ .target = g.sources.items[s.x], .source = g.sources.items[s.y], .assign = s.op.copy_record == .assign };
             try as.ssaLeaf(s.live_regs, @intFromPtr(plan), @intFromPtr(&Copy.commit), failures);
         } else if (s.op == .enumeration) {
-            const Enum = @import("iterator.zig").Enumeration;
-            const plan = try storage.arena.allocator().create(Enum);
-            plan.* = .{ .input = g.sources.items[s.x] };
-            const entry_point = if (s.op.enumeration == .start) &Enum.start else &Enum.step;
-            try as.ssaLeaf(s.live_regs, @intFromPtr(plan), @intFromPtr(entry_point), failures);
+            if (s.directEnumeration()) {
+                try as.ssaEnumNext(g.sources.items[s.x], g.sources.items[s.y], failures);
+            } else {
+                const Enum = @import("iterator.zig").Enumeration;
+                const plan = try storage.arena.allocator().create(Enum);
+                plan.* = .{ .input = g.sources.items[s.x] };
+                const entry_point = if (s.op.enumeration == .start) &Enum.start else &Enum.step;
+                try as.ssaLeaf(s.live_regs, @intFromPtr(plan), @intFromPtr(entry_point), failures);
+            }
             try as.ssaSave(g.sources.items[s.result].spill, false);
         } else if (s.op == .new_literal) {
             const Literal = @import("jit_literal.zig").Plan;
@@ -953,6 +1039,16 @@ pub fn lower(as: anytype, g: *const ir.Graph, dest: bc.Index, storage: *recovery
             plan.* = .{ .code = state.code, .pc = state.pc, .inputs = inputs };
             try as.ssaLeaf(s.live_regs, @intFromPtr(plan), @intFromPtr(&Literal.commit), failures);
             try as.ssaSave(g.sources.items[s.result].spill, false);
+        } else if (s.op == .construct and s.op.construct.reusePrototype()) {
+            // Both receivers are virtual and this use needs no additional
+            // inherited slot check. There is no allocation or call to make.
+            try as.ssaMove(g.sources.items[s.y], g.sources.items[s.result].spill);
+            if (as.hooks.inline_counters) {
+                const Stats = @import("vm.zig").Stats;
+                try as.ssaCount(@offsetOf(Stats, "constructor_hits"));
+                if (s.op.construct.program.instance.forwarded != null)
+                    try as.ssaCount(@offsetOf(Stats, "forwarded_constructors"));
+            }
         } else if (s.op == .construct) {
             const Inline = @import("jit_construct.zig").Inline;
             const plan = try storage.arena.allocator().create(Inline);
@@ -962,7 +1058,9 @@ pub fn lower(as: anytype, g: *const ir.Graph, dest: bc.Index, storage: *recovery
                 .program = alloc.program,
                 .fields = try recovery.Inputs.init(storage.arena.allocator(), alloc.fields, v),
                 .callee = v[s.x],
-                .prior_instance = if (s.y == 0) null else v[s.y],
+                .prior_result = if (s.y == 0) null else v[s.y],
+                .prior_is_prototype = alloc.prior_is_prototype,
+                .expected_revision = alloc.prototype_guard orelse 0,
             };
             if (alloc.literal) |lit| {
                 const a = storage.arena.allocator();
@@ -983,8 +1081,29 @@ pub fn lower(as: anytype, g: *const ir.Graph, dest: bc.Index, storage: *recovery
                     parent.extra = extra;
                 }
             }
-            try as.ssaLeaf(s.live_regs, @intFromPtr(plan), if (g.construction_receiver == s.result) @intFromPtr(&Inline.begin) else plan.entry(), failures);
-            try as.ssaSave(v[s.result].spill, false);
+            if (reuse == step_index) {
+                const pair = try storage.arena.allocator().create(Inline.PrivateArray);
+                pair.* = .{ .site = plan };
+                reusable = pair;
+                try as.ssaLeaf(s.live_regs, @intFromPtr(pair), @intFromPtr(&Inline.PrivateArray.acquire), failures);
+                try as.ssaSave(pair_slot, false);
+                try as.ssaSave(v[s.result].spill, false);
+            } else if (alloc.discard) |discard| {
+                const check = try storage.arena.allocator().create(Inline.CheckDiscard);
+                check.* = .{ .site = plan, .links = discard.links };
+                try as.ssaLeaf(s.live_regs, @intFromPtr(check), @intFromPtr(&Inline.CheckDiscard.validate), failures);
+            } else {
+                const entry_point = if (g.construction_receiver == s.result)
+                    @intFromPtr(&Inline.begin)
+                else if (alloc.prechecked())
+                    @intFromPtr(&Inline.check)
+                else if (alloc.prototype_guard != null)
+                    @intFromPtr(&Inline.validate)
+                else
+                    plan.entry();
+                try as.ssaLeaf(s.live_regs, @intFromPtr(plan), entry_point, failures);
+                try as.ssaSave(v[s.result].spill, false);
+            }
         } else if (s.op == .metadata) {
             const Read = @import("jit_view.zig").Read;
             const plan = try storage.arena.allocator().create(Read);
@@ -1011,6 +1130,13 @@ pub fn lower(as: anytype, g: *const ir.Graph, dest: bc.Index, storage: *recovery
             plan.* = .{ .receiver = v[s.x], .key = v[s.y] };
             try as.ssaLeaf(s.live_regs, @intFromPtr(plan), @intFromPtr(&Membership.run), failures);
             try as.ssaSave(v[s.result].spill, false);
+        } else if (s.op == .replace_literal) {
+            const Plan = @import("regexp.zig").LiteralReplace.Projected;
+            const v = g.sources.items;
+            const proj = try storage.arena.allocator().create(Plan);
+            proj.* = .{ .site = s.op.replace_literal, .code = s.before.?.code, .callee = v[s.y], .subject = v[s.x] };
+            try as.ssaLeaf(s.live_regs, @intFromPtr(proj), @intFromPtr(&Plan.run), failures);
+            try as.ssaSave(v[s.result].spill, false);
         } else if (s.op == .builtin_op) {
             const Inline = @import("jit_builtin.zig").Inline;
             const plan = try storage.arena.allocator().create(Inline);
@@ -1024,7 +1150,7 @@ pub fn lower(as: anytype, g: *const ir.Graph, dest: bc.Index, storage: *recovery
                 done = try as.decisionJump();
                 for (slow) |at| as.resolveCall(at);
             }
-            try as.ssaLeaf(s.live_regs, @intFromPtr(plan), @intFromPtr(&Inline.run), failures);
+            try as.ssaLeaf(s.live_regs, @intFromPtr(plan), plan.entry(), failures);
             if (s.result != 0) try as.ssaSave(v[s.result].spill, false);
             if (done) |at| as.resolveCall(at);
         } else if (s.op == .transition) {
@@ -1046,7 +1172,12 @@ pub fn lower(as: anytype, g: *const ir.Graph, dest: bc.Index, storage: *recovery
                 try as.ssaCount(@offsetOf(@import("vm.zig").Stats, "transition_hits"));
             } else {
                 const plan = try storage.arena.allocator().create(Plan);
-                plan.* = .{ .cache = t.cache.*, .key = t.key, .base = v[s.x], .input = v[s.y] };
+                plan.* = .{
+                    .cache = try t.cache.snapshot(storage.arena.allocator()),
+                    .key = if (t.key.is(bc.Value.empty)) v[s.z] else .{ .literal = t.key },
+                    .base = v[s.x],
+                    .input = v[s.y],
+                };
                 try as.ssaLeaf(s.live_regs, @intFromPtr(plan), plan.entry(t.check), failures);
             }
             if (as.hooks.inline_counters) try as.ssaCount(@offsetOf(@import("vm.zig").Stats, "ssa_transitions"));
@@ -1057,22 +1188,23 @@ pub fn lower(as: anytype, g: *const ir.Graph, dest: bc.Index, storage: *recovery
             const Resize = @import("jit_indexed.zig").Resize;
             const plan = try storage.arena.allocator().create(Resize);
             const v = g.sources.items;
-            plan.* = .{ .base = v[s.x], .input = v[s.y], .push = s.op.resize == .push };
+            plan.* = .{ .base = v[s.x], .input = v[s.y] };
             // Every miss precedes publication. The ordinary resize helper
             // handles growth and write barriers, then rejoins at the same
             // result slot. Native syntax also observes element kinds there.
             var pushed: ?u32 = null;
-            if (nesting != 0 and as.hooks.global != null and !as.hooks.tier_controls and
-                // Predecessors use full graph indices, including a forwarded target.
-                arrayPushGuard(g.steps.items, step_index + @intFromBool(loaded)))
-            {
+            // Outside loops, require a dominating trained lookup.
+            // Inside a loop, emit any missing receiver guards locally.
+            const validated = arrayPushGuard(g.steps.items, step_index + @intFromBool(loaded));
+            if (s.op.resize == .push and as.hooks.global != null and !as.hooks.tier_controls and (nesting != 0 or validated)) {
                 var slow: std.ArrayList(u32) = .empty;
-                try as.ssaPushSpare(plan.base, plan.input, &slow);
+                try as.ssaPushSpare(plan.base, plan.input, validated, &slow);
                 try as.ssaCount(@offsetOf(@import("vm.zig").Stats, "ssa_spare_pushes"));
                 pushed = try as.decisionJump();
                 for (slow.items) |at| as.resolveCall(at);
             }
-            try as.ssaLeaf(s.live_regs, @intFromPtr(plan), @intFromPtr(&Resize.run), failures);
+            const resize = if (s.op.resize == .push) &Resize.push else &Resize.pop;
+            try as.ssaLeaf(s.live_regs, @intFromPtr(plan), @intFromPtr(resize), failures);
             if (pushed) |at| as.resolveCall(at);
             try as.ssaSave(v[s.result].spill, false);
         } else {
@@ -1134,10 +1266,20 @@ pub fn lower(as: anytype, g: *const ir.Graph, dest: bc.Index, storage: *recovery
                 direct_slot = step_index;
                 as.cold.forwarded += 1;
             } else {
+                if (previous_word != 0 and s.x == previous_word and s.op == .arithmetic) {
+                    // Loading a dynamic right operand can reuse the
+                    // scratch register holding the converted left one.
+                    step.word_input = s.op.arithmetic == .bnot or g.sources.items[s.y] == .literal;
+                }
                 if (forward or (step.prepared and !s.prepared)) as.cold.forwarded += 1;
                 if (s.op == .property and g.method != null and g.method.?.property == s.op.property) {
                     try method.lookup(as, g, step, failures, forward, storage);
                 } else try emitStep(as, step, g.sources.items, failures, forward, storage);
+                if (s.op == .word_test and s.op.word_test == .band and s.branch != null) {
+                    word = s.x;
+                    s.branch.?.word_input = s.x;
+                }
+                if (s.op == .arithmetic and s.op.arithmetic.bitwise()) word = s.result;
             }
             if (checked) |h| if (step_index == h + 3) {
                 // On a collision the full guard runs. Publish the key
@@ -1195,8 +1337,10 @@ pub fn lower(as: anytype, g: *const ir.Graph, dest: bc.Index, storage: *recovery
                 @offsetOf(@import("vm.zig").Stats, "runtime_key_hits")),
             .element, .put_element => try as.ssaCount(as.hooks.element_hits_offset.?),
             .view => try as.ssaCount(@offsetOf(@import("vm.zig").Stats, "typed_hits")),
-            .construct => |alloc| {
+            .construct => |alloc| if (!alloc.prechecked()) {
                 try as.ssaCount(@offsetOf(@import("vm.zig").Stats, "ssa_constructors"));
+                if (alloc.prototype_guard != null or alloc.discard != null) try as.ssaCount(@offsetOf(@import("vm.zig").Stats, "ssa_virtual_constructors"));
+                if (alloc.discard != null) try as.ssaCount(@offsetOf(@import("vm.zig").Stats, "ssa_discarded"));
                 if (alloc.literal != null) try as.ssaCount(@offsetOf(@import("vm.zig").Stats, "ssa_literals"));
             },
             .enumeration => |op| if (op == .start) try as.ssaCount(@offsetOf(@import("vm.zig").Stats, "ssa_enumerations")),
@@ -1220,6 +1364,9 @@ pub fn lower(as: anytype, g: *const ir.Graph, dest: bc.Index, storage: *recovery
             },
             else => {},
         };
+        if (s.op == .construct) {
+            if (s.op.construct.discard) |discard| discard.jump.branch = try as.decisionJump();
+        }
         const receiver = if (s.op == .receiver_test) s.branch else null;
         if (misses.items.len > start or receiver != null) {
             if (exits.getLastOrNull()) |last| {
@@ -1233,12 +1380,19 @@ pub fn lower(as: anytype, g: *const ir.Graph, dest: bc.Index, storage: *recovery
     }
     std.debug.assert(nesting == 0 and element_guard == null and nullish_arm == null);
     std.debug.assert(method.current == method.arms and method.repeated == null);
+    if (reusable) |pair| {
+        try as.ssaLoad(.{ .spill = pair_slot });
+        try as.ssaReturnPrivate(&pair.spare);
+    }
     try as.ssaLoad(g.sources.items[g.result]);
     try as.store(dest);
     try as.ssaCount(@offsetOf(@import("vm.zig").Stats, "ssa_hits"));
     if (g.pins_backing) try as.ssaPreserveBacking(backing_base, false);
     try as.ssaStack(bytes, false);
-    try success.append(as.allocator, try as.decisionJump());
+    if (g.next_pc == bc.none)
+        try success.append(as.allocator, try as.decisionJump())
+    else
+        try as.jumpTo(g.next_pc);
 
     for (masks.items) |edge| {
         const s = steps[edge.step];
@@ -1248,7 +1402,15 @@ pub fn lower(as: anytype, g: *const ir.Graph, dest: bc.Index, storage: *recovery
         try as.jumpBack(edge.resume_at);
         try exits.append(g.a, .{ .state = s.before.?, .end = misses.items.len, .receiver = null });
     }
-    if (exits.items.len != 0) {
+    if (g.next_pc != bc.none and misses.items.len != 0) {
+        // Only the final allocation can fail after the chain's checks.
+        // Propagate OOM or restart at the outer call. All input registers
+        // are still intact and there are no inlined frames to reconstruct.
+        std.debug.assert(!g.pins_backing and masks.items.len == 0);
+        for (misses.items) |at| as.resolveCall(at);
+        try as.ssaStack(bytes, false);
+        try as.guardedBuiltin(&recovery.restart, g.pc);
+    } else if (exits.items.len != 0) {
         var pads: std.ArrayList(u32) = .empty;
         var start: usize = 0;
         for (exits.items, 0..) |exit, i| {
@@ -1366,17 +1528,22 @@ test "SSA sibling method reuse requires a complete proof of the same layout and 
     try std.testing.expect(!sharesHeader(proof, use));
 }
 
-test "SSA direct method probes use feedback order without moving the target labels" {
+test "SSA method probes and cached ordinals use heat without moving target labels" {
     var codes: [4]bc.Code = undefined;
     var steps: [4]ir.Step = undefined;
     for (&steps, &codes, [_]u32{ 2, 44, 5, 44 }) |*step, *code, heat| {
         code.heat = heat;
         step.* = .{ .op = .{ .target = code } };
     }
-    var m = MethodCache{ .arms = 2 };
+    var m = MethodCache{ .arms = 1 };
     for (0..4) |i| m.targets[i] = i;
+    m.rank(&steps, 1);
+    try std.testing.expect(!m.direct);
+    try std.testing.expectEqual(0, m.order[0]);
+    m.arms = 2;
     m.rank(&steps, 3);
     try std.testing.expect(!m.direct);
+    try std.testing.expectEqualSlices(u8, &.{ 1, 0 }, m.order[0..2]);
     try std.testing.expectEqual(MethodCache.bytes, m.storageBytes());
     m.rank(&steps, 2);
     try std.testing.expect(m.direct);
@@ -1390,6 +1557,9 @@ test "SSA direct method probes use feedback order without moving the target labe
     m.rank(&steps, 4);
     try std.testing.expectEqualSlices(u8, &.{ 3, 1, 2, 0 }, m.order[0..4]);
     try std.testing.expectEqual(112, m.storageBytes());
+    m.rank(&steps, 0);
+    try std.testing.expect(!m.direct);
+    try std.testing.expectEqualSlices(u8, &.{ 3, 1, 2, 0 }, m.order[0..4]);
     try std.testing.expectEqualSlices(usize, &.{ 0, 1, 2, 3 }, m.targets[0..4]);
 }
 

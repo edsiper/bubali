@@ -42,7 +42,7 @@ pub fn load(vm: *rt.Engine, r: *fmt.Reader, s: *opt.State) Error!void {
 
 pub fn validate(obj: *mem.Object) Error!void {
     const s = obj.data.intl;
-    const items = obj.items.items;
+    const items = obj.itemSlice();
     switch (s.kind) {
         .Collator => {
             const Sensitivity = @FieldType(@import("../collation.zig").Options, "sensitivity");
@@ -52,7 +52,7 @@ pub fn validate(obj: *mem.Object) Error!void {
         .SegmentIterator => {
             if (!s.input.isObject()) return error.InvalidSnapshot;
             const segments = mem.Object.from(s.input);
-            if (segments.data != .intl or segments.data.intl.kind != .Segments or s.cursor > segments.items.items.len / 3) return error.InvalidSnapshot;
+            if (segments.data != .intl or segments.data.intl.kind != .Segments or s.cursor > segments.itemSlice().len / 3) return error.InvalidSnapshot;
         },
         .Segments, .Segmenter => {
             if (std.meta.stringToEnum(@import("../segmentation.zig").Mode, s.str("granularity")) == null) return error.InvalidSnapshot;

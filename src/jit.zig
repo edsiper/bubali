@@ -141,6 +141,7 @@ pub const Hooks = struct {
     span_loop: ?span.Hook = null,
     cumulative_loop: ?cumulative.Hook = null,
     iterator_commit: ?Stub = null,
+    iterator_open: ?Stub = null,
     prepare_output: ?*const fn (*anyopaque, *const loop.Output) callconv(.c) bc.Status = null,
     commit_output: ?Stub = null,
     limited_offset: ?u32 = null,
@@ -155,6 +156,7 @@ pub const Hooks = struct {
     spill_entries: ?u32 = null,
     poll_offset: ?u32 = null,
     args_offset: ?u32 = null,
+    callee_offset: ?u32 = null,
     captures_offset: ?u32 = null,
     property_hits_offset: ?u32 = null,
     prototype_hits_offset: ?u32 = null,
@@ -431,16 +433,19 @@ pub fn compile(a: Allocator, code: *const bc.Code, tier: bc.Tier, hooks: *const 
     var written: usize = 0;
     var recursive_sites: u32 = 0;
     const recursive = if (tier == .optimized and hooks.recursive_guard != null and hooks.args_offset != null and hooks.recursive_hits != null)
-        try @import("jit_function.zig").Plan.analyze(temp, code)
+        if (code.has_tail_calls)
+            if (enable_ssa and !hooks.tier_controls) try @import("jit_function.zig").Plan.analyzeTail(temp, code, a, &inline_data) else null
+        else
+            try @import("jit_function.zig").Plan.analyze(temp, code, null)
     else
         null;
-    const memo = if (recursive != null and recursive.?.params == 1 and recursive.?.calls > 1)
+    const memo = if (recursive != null and recursive.?.tail_guard == null and recursive.?.params == 1 and recursive.?.calls > 1)
         try a.create(@import("jit_function.zig").Memo)
     else
         null;
     errdefer if (memo) |table| a.destroy(table);
     if (memo) |table| table.* = .{ .binding = recursive.?.binding };
-    const parameters = if (tier == .optimized and hooks.engine != null and hooks.args_offset != null)
+    const parameters = if (hooks.engine != null and hooks.args_offset != null)
         @import("jit_parameters.zig").analyze(code, joins)
     else
         null;
@@ -569,8 +574,39 @@ pub fn compile(a: Allocator, code: *const bc.Code, tier: bc.Tier, hooks: *const 
             continue;
         }
         const previous: ?bc.Inst = if (tier == .optimized and i > 0 and !joins[i]) code.insts[i - 1] else null;
+        if (enable_ssa and tier == .optimized and ins.op == .regexp) {
+            const Replace = @import("regexp.zig").LiteralReplace;
+            if (Replace.plan(code, pc, joins)) |replacement| {
+                const end = pc + 3;
+                joins[end] = true;
+                const miss = try as.loopStub(@as(u64, @bitCast(replacement)), &Replace.run, end);
+                as.recursivePatch(miss, as.position());
+                specialized += 1;
+            }
+        }
+        // The next instruction owns the only route out of this factory.
+        // Array builders need the full record before checking aliases.
+        if (ins.op == .iterator and ins.c == 0 and ins.feedback == .array_values and hooks.iterator_open != null) {
+            if (plans.get(pc + 1)) |plan| {
+                if (plan.iterator_index != 0 and plan.output == null and plan.regions[0].kind == .dense and code.insts[pc + 1].b == ins.a) {
+                    try as.guardedBuiltin(hooks.iterator_open.?, pc);
+                    @memset(known, false);
+                    continue;
+                }
+            }
+        }
         switch (ins.op) {
             .constant => {
+                if (tier == .optimized and ins.c == 0) {
+                    if (@import("jit_switch.zig").analyze(code, joins, pc)) |selection| {
+                        try selection.emit(a, &inline_data, code, &as);
+                        skip_end = selection.end;
+                        skip_offset = offsets[i];
+                        @memset(known, false);
+                        specialized += 1;
+                        continue;
+                    }
+                }
                 if (ins.c == 1) {
                     known[ins.a] = false;
                     continue;
@@ -604,7 +640,7 @@ pub fn compile(a: Allocator, code: *const bc.Code, tier: bc.Tier, hooks: *const 
                     },
                 }
             },
-            .read_global, .write_global, .resolve_global => {
+            .read_global, .typeof_global, .write_global, .resolve_global => {
                 const key = if (ins.op == .write_global) ins.a else ins.b;
                 if (tier == .optimized and hooks.global != null and key < code.globals.len and (ins.op != .write_global or ins.d == 0)) {
                     const slot = &code.globals[key];
@@ -635,8 +671,35 @@ pub fn compile(a: Allocator, code: *const bc.Code, tier: bc.Tier, hooks: *const 
                 if (hooks.captures_offset != null) try as.cell(ins, pc) else try as.slow(ins.op, pc);
                 if (ins.op == .read_up) known[ins.a] = false;
             },
+            .get_super => {
+                // A property reference uses the actual callee's home object.
+                // A constructor call can inherit a different super owner.
+                if (ins.b == 0 and hooks.callee_offset != null)
+                    try as.superBase(ins.a, pc, hooks.callee_offset.?)
+                else
+                    try as.slow(ins.op, pc);
+                known[ins.a] = false;
+            },
+            .callee => {
+                // Closures with different captures can share the same image.
+                if (hooks.callee_offset) |offset| try as.callee(ins.a, offset) else try as.slow(ins.op, pc);
+                known[ins.a] = false;
+            },
+            // Object destructuring accepts primitives except null and
+            // undefined. Fail before the first computed key is evaluated.
+            .require_object => if (!known[ins.a]) try as.requireObject(ins, pc),
             .argument => {
                 if (hooks.args_offset != null) try as.argument(ins) else try as.slow(ins.op, pc);
+                known[ins.a] = false;
+            },
+            .argument_get => {
+                // The compiler only uses this opcode for unmapped reads.
+                // A previous miss may have exposed the arguments object.
+                const length = ins.argumentsLength(code);
+                if (tier == .optimized and hooks.args_offset != null and (length or ins.e == 0)) {
+                    try as.argumentGet(ins, pc, length);
+                    specialized += 1;
+                } else try as.slow(ins.op, pc);
                 known[ins.a] = false;
             },
             .call, .construct => {
@@ -653,7 +716,7 @@ pub fn compile(a: Allocator, code: *const bc.Code, tier: bc.Tier, hooks: *const 
                     try as.guardedBuiltin(if (ins.feedback == .short_array) arrays.stub(true) else arrays.stub(false), pc);
                     inline_sites += 1;
                 } else if (tier == .optimized and enable_inline and hooks.builtin_stub != null and ins.builtinCall().revision != 0) {
-                    if (ins.builtinCall().intrinsic == .to_bigint) global_call_sites = true;
+                    if (ins.builtinCall().intrinsic.globalConversion()) global_call_sites = true;
                     if (enable_ssa and hooks.field_slots != null and hooks.property_hits_offset != null and
                         ins.builtinCall().intrinsic == .function_call and ins.extra_targets != 0)
                     {
@@ -685,6 +748,12 @@ pub fn compile(a: Allocator, code: *const bc.Code, tier: bc.Tier, hooks: *const 
                         try as.numericPlan(&plan, ins, pc, null, null);
                     } else if (ins.builtinCall().intrinsic.readsCharacter() and hooks.character_hits != null and hooks.characters != null and hooks.small_strings != null) {
                         try as.characterRead(ins, hooks.builtin_stub.?(ins.builtinCall().intrinsic), pc, null);
+                    } else if (enable_ssa and ins.builtinCall().intrinsic == .regexp_exec) {
+                        const index = @import("jit_regexp_index.zig");
+                        if (try index.Program.analyze(temp, code, joins, pc, locals)) |plan| {
+                            joins[plan.next()] = true;
+                            try as.branchBuiltin(@bitCast(plan), &index.run, plan.next());
+                        } else try as.guardedBuiltin(hooks.builtin_stub.?(.regexp_exec), pc);
                     } else try as.guardedBuiltin(hooks.builtin_stub.?(ins.builtinCall().intrinsic), pc);
                     inline_sites += 1;
                 } else if (tier == .optimized and enable_inline and hooks.field_slots != null and hooks.property_hits_offset != null and ins.callTarget() != null and
@@ -729,6 +798,7 @@ pub fn compile(a: Allocator, code: *const bc.Code, tier: bc.Tier, hooks: *const 
                     const extra: []const *bc.Code = if (ins.extra_targets == 0) &.{} else code.owner.?.extra.items[ins.extra_targets - 1].items();
                     const delegate = ins.op == .construct and extra.len != 0;
                     var composed = false;
+                    var chained = false;
                     for (0..if (delegate) 1 else 1 + extra.len) |k| {
                         var candidate = ins;
                         if (k > 0) candidate.record(.target, extra[k - 1]);
@@ -760,11 +830,14 @@ pub fn compile(a: Allocator, code: *const bc.Code, tier: bc.Tier, hooks: *const 
                                 // A missed outer target falls through to the
                                 // next candidate before executing any effects.
                                 if (!nested) candidate.extra_targets = 0;
-                                if (try @import("jit_inline.zig").Graph.analyze(inline_arena.allocator(), code, pc, candidate, hooks.engine.?)) |*graph| choose: {
+                                if (try @import("jit_inline.zig").Graph.analyzeWithLocals(inline_arena.allocator(), code, pc, candidate, hooks.engine.?, locals)) |*graph| choose: {
                                     if (partial and !decision.?.extendsCoverage(graph)) break :choose;
                                     const storage = try @import("jit_resume.zig").Storage.ensure(a, &inline_data);
                                     const loaded = success.items.len == 0 and try as.cold.forward(&as, code, pc, ins.b, offsets);
-                                    try @import("jit_inline_lower.zig").lower(&as, graph, ins.a, storage, &success, loaded);
+                                    chained = graph.next_pc != bc.none;
+                                    if (chained) joins[graph.next_pc] = true;
+                                    const dest = if (chained) code.insts[graph.next_pc - 1].a else ins.a;
+                                    try @import("jit_inline_lower.zig").lower(&as, graph, dest, storage, &success, loaded);
                                     composed = nested;
                                     inline_sites += graph.calls;
                                     continue;
@@ -819,7 +892,7 @@ pub fn compile(a: Allocator, code: *const bc.Code, tier: bc.Tier, hooks: *const 
                         // A partial inline miss still knows the candidate
                         // code. Its guards can clobber the result register,
                         // so reload the original callee from the frame.
-                        const loaded = success.items.len == 0 and try as.cold.forward(&as, code, pc, ins.b, offsets);
+                        const loaded = !chained and success.items.len == 0 and try as.cold.forward(&as, code, pc, ins.b, offsets);
                         try as.knownCall(target_stub.?, ins, .{ .pc = pc, .result = @intCast(ins.a), .count = @intCast(ins.e) }, loaded);
                         specialized += 1;
                     } else if (hooks.engine != null and @import("jit_global.zig").direct(ins)) {
@@ -859,7 +932,7 @@ pub fn compile(a: Allocator, code: *const bc.Code, tier: bc.Tier, hooks: *const 
                         continue;
                     }
                     if (ins.e != 0 or keyed) {
-                        const key = if (keyed) cache.guarded_key else code.constants[ins.e - 1];
+                        const key = if (keyed) cache.key.computed else code.constants[ins.e - 1];
                         if (!keyed and ins.op == .get and hooks.path_hits != null and hooks.global != null) paths = path.Cache.reads(cache, key);
                         for (cache.entries) |entry| {
                             if (entry.shape == 0 or entry.key != key.bits) break;
@@ -911,6 +984,13 @@ pub fn compile(a: Allocator, code: *const bc.Code, tier: bc.Tier, hooks: *const 
                         const forwarded = typed_store_pc == pc and offsets[i] == as.position();
                         const own_read = !forwarded and !keyed and ins.op == .get and primitive == null and
                             cache.compiled_paths == 0 and hooks.engine != null;
+                        // A saturated literal read can learn further layouts in
+                        // place. Keep computed, inherited and instrumented reads
+                        // on their existing guards.
+                        const table = if (own_read and !hooks.tier_controls and shape_count == bc.PropertyCache.ways)
+                            cache.fixedTable(hooks.engine.?.a)
+                        else
+                            null;
                         const group = if (own_read and !loaded and shape_count == 1)
                             @import("jit_field_reads.zig").analyze(code, offsets, joins, pc, !hooks.tier_controls)
                         else
@@ -920,7 +1000,7 @@ pub fn compile(a: Allocator, code: *const bc.Code, tier: bc.Tier, hooks: *const 
                         else
                             null;
                         const keep_slots = group != null or (repeat != null and repeat.?.sibling != null);
-                        try as.fixedProperty(ins, pc, entries, paths, loaded, input, ins.op == .set and known[ins.c], if (forwarded) &offsets[i] else null, keep_slots);
+                        try as.fixedProperty(ins, pc, entries, table, paths, loaded, input, ins.op == .set and known[ins.c], if (forwarded) &offsets[i] else null, keep_slots);
                         input = null;
                         if (group) |batch| {
                             try as.cold.groupReads(&as, batch, known);
@@ -935,6 +1015,11 @@ pub fn compile(a: Allocator, code: *const bc.Code, tier: bc.Tier, hooks: *const 
                             specialized += 1;
                         } else if (ins.op == .get and primitive == null) as.cold.keep(ins.a, entries);
                         shape_sites += 1;
+                    } else if (ins.d == bc.none and ins.e != 0 and ins.hasTransition() and
+                        hooks.engine != null and !hooks.engine.?.options.profile)
+                    {
+                        try as.guardedBuiltin(@import("execution.zig").transitionStub, pc);
+                        specialized += 1;
                     } else if (@import("jit_view.zig").accessor(ins.feedback)) |accessor| {
                         std.debug.assert(ins.op == .get and ins.e != 0 and ins.d == bc.none);
                         try as.guardedBuiltin(accessor, pc);
@@ -985,6 +1070,13 @@ pub fn compile(a: Allocator, code: *const bc.Code, tier: bc.Tier, hooks: *const 
                 }
                 if (tier == .optimized and ins.op == .add and (ins.feedback == .string_add or ins.feedback == .integer_join) and hooks.engine != null) {
                     const strings = @import("jit_string_add.zig");
+                    if (ins.feedback == .string_add and enable_ssa) {
+                        if (strings.pairEnd(code, pc, joins)) |end| {
+                            joins[end] = true;
+                            const miss = try as.loopStub(@as(u64, pc), &strings.pair, end);
+                            as.recursivePatch(miss, as.position());
+                        }
+                    }
                     if (ins.feedback == .integer_join and !hooks.engine.?.options.profile) {
                         const projection = @import("jit_join_read.zig");
                         if (projection.Program.analyze(code, joins, pc)) |plan| {
@@ -993,7 +1085,10 @@ pub fn compile(a: Allocator, code: *const bc.Code, tier: bc.Tier, hooks: *const 
                             as.recursivePatch(miss, as.position());
                         }
                     }
-                    try as.guardedBuiltin(if (ins.feedback == .integer_join) strings.joinInteger else strings.run, pc);
+                    const engine = hooks.engine.?;
+                    const append = enable_ssa and ins.feedback == .string_add and engine.options.fuel == 0 and
+                        engine.options.interrupt == null and engine.heap.budget == null and strings.canAppend(code, joins, pc);
+                    try as.guardedBuiltin(if (ins.feedback == .integer_join) strings.joinInteger else if (append) strings.append else strings.run, pc);
                     known[ins.a] = false;
                     specialized += 1;
                     continue;
@@ -1007,23 +1102,24 @@ pub fn compile(a: Allocator, code: *const bc.Code, tier: bc.Tier, hooks: *const 
                     }
                 }
                 const branch = if (tier == .optimized) testBranch(code, joins, i) else null;
-                if (previous) |prev| {
-                    if (prev.op == .constant and (prev.a == ins.b or prev.a == ins.c) and
-                        (ins.op == .eq or ins.op == .ne or ins.op == .strict_eq or ins.op == .strict_ne))
-                    {
-                        const literal = code.constants[prev.b];
-                        const strict = ins.op == .strict_eq or ins.op == .strict_ne;
-                        if (literal.nullish() or (strict and literal.isBool())) {
-                            try as.singletonEqual(ins, if (prev.a == ins.b) ins.c else ins.b, literal, strict, branch);
+                const strict_cmp = equality.strict(ins.op);
+                if (tier == .optimized and (strict_cmp or ins.op == .eq or ins.op == .ne)) {
+                    if (equality.literalOperand(code, joins, i, ins)) |pair| {
+                        if (pair.value.nullish() or (strict_cmp and pair.value.isBool())) {
+                            try as.singletonEqual(ins, pair.other, pair.value, strict_cmp, branch);
                             if (branch != null) try branches.append(temp, pc + 1);
                             known[ins.a] = false;
                             specialized += 1;
                             continue;
                         }
+                        if (strict_cmp) if (equality.ShortString.init(pair.value)) |text| {
+                            try as.shortStringEqual(ins, pair.other, text, branch);
+                            if (branch != null) try branches.append(temp, pc + 1);
+                            known[ins.a] = false;
+                            specialized += 1;
+                            continue;
+                        };
                     }
-                }
-                const strict_cmp = equality.strict(ins.op);
-                if (tier == .optimized and (strict_cmp or ins.op == .eq or ins.op == .ne)) {
                     if (previous != null and hooks.engine != null) {
                         if (equality.nullCapture(hooks.engine.?, code, ins, previous.?)) |slot| {
                             try as.capturedNull(ins, pc, slot, branch);

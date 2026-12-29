@@ -76,7 +76,7 @@ fn repl(vm: *VM, input: V) Error!V {
     const a = arena.allocator();
     vm.freshDiagnostic();
     const source = try a.dupe(u8, try text.wtf8(vm.temp(), input.bytes()));
-    const code = @import("compiler.zig").compileScript(vm.syntax.allocator(), a, source, "<repl>", &vm.diagnostic, false, vm.options.dialect, true) catch |err| {
+    const code = @import("compiler.zig").compileScript(vm.syntax.allocator(), a, source, "<repl>", &vm.diagnostic, false, vm.options.dialect, true, .v3) catch |err| {
         try vm.keepDiagnostic();
         if (err == error.SyntaxError) return vm.fail(.syntax_error, vm.diagnostic.message);
         return err;
@@ -104,7 +104,7 @@ pub fn retire(vm: *VM, code: *bc.Code) void {
         ins.indexed = .dense;
         if (ins.slot == .mask_exponent) ins.record(.empty, 0);
         if (ins.cache()) |cache| {
-            if (cache.paths) |paths| vm.a.destroy(paths);
+            if (cache.paths) |paths| paths.destroy(vm.a);
             cache.* = .{};
         }
         if (ins.op == .call or ins.op == .construct or ins.op == .iterator) {
@@ -176,7 +176,7 @@ fn control(f: *rt.Frame, op: bc.ShellIntrinsic, input: V) Error!V {
         },
         else => {},
     }
-    const code = if (input.isObject()) mem.Object.from(input).function_code else null;
+    const code = if (input.isObject()) mem.Object.from(input).functionCode() else null;
     if (code == null and op == .GetOptimizationStatus) return V.zero;
     // Exported Wasm functions have no JS feedback or JS optimized code to retire.
     if (code == null and op == .DeoptimizeFunction and @import("wasm/store.zig").isFunction(input)) return V.undef;
@@ -208,20 +208,20 @@ fn normalizeElements(vm: *VM, value: V) Error!V {
     if (obj.data != .array and obj.data != .ordinary and obj.data != .error_object) return value;
     if (obj.array_flags.profile == .dictionary) return value;
     const dict = try obj.dictionaryStorage(vm.a);
-    if (obj.data == .array and obj.items.items.len != 0) {
+    if (obj.data == .array and obj.itemSlice().len != 0) {
         var count: usize = 0;
-        for (obj.items.items) |v| count += @intFromBool(!v.is(V.empty));
+        for (obj.itemSlice()) |v| count += @intFromBool(!v.is(V.empty));
         try dict.ensureUnusedCapacity(vm.heap.payloadAllocator(), count);
         const keys = try vm.temp().alloc([]const u8, count);
         var initialized: usize = 0;
         errdefer for (keys[0..initialized]) |s| vm.heap.payloadAllocator().free(s);
-        for (obj.items.items, 0..) |v, i| {
+        for (obj.itemSlice(), 0..) |v, i| {
             if (v.is(V.empty)) continue;
             keys[initialized] = try std.fmt.allocPrint(vm.heap.payloadAllocator(), "{d}", .{i});
             initialized += 1;
         }
         var key: usize = 0;
-        for (obj.items.items) |v| {
+        for (obj.itemSlice()) |v| {
             if (v.is(V.empty)) continue;
             dict.putAssumeCapacityNoClobber(keys[key], .{
                 .value = v,
@@ -230,10 +230,10 @@ fn normalizeElements(vm: *VM, value: V) Error!V {
             });
             key += 1;
         }
-        if (obj.elements == .dynamic) obj.items.deinit(vm.heap.payloadAllocator());
-        obj.items = .empty;
-        obj.elements = .dynamic;
-        obj.store_barrier = obj.array_flags.frozen;
+        if (obj.elementStorage() == .dynamic) obj.itemList().deinit(vm.heap.payloadAllocator());
+        obj.itemList().* = .empty;
+        obj.data.array.elements = .dynamic;
+        obj.array_flags.store_barrier = obj.array_flags.frozen;
     }
     obj.array_flags.sparse_indices = true;
     obj.array_flags.profile = .dictionary;
@@ -254,15 +254,15 @@ const Elements = struct {
     fn query(value: V, which: bc.ShellIntrinsic) V {
         if (!value.isObject()) return V.no;
         const o = mem.Object.from(value);
-        if (which == .HasSloppyArgumentsElements) return V.boolean(o.data == .arguments and o.items.items.len != 0);
+        if (which == .HasSloppyArgumentsElements) return V.boolean(o.data == .arguments and o.itemSlice().len != 0);
         var elem = Elements{ .kind = o.array_flags.profile };
         if (o.data == .array) {
             // An unmaterialized tail larger than a contiguous backing
             // store is sparse even if no values were assigned in it.
-            if (o.length > (1 << 25) and o.items.items.len < o.length) elem.kind = .dictionary;
-            elem.holes = o.array_flags.had_holes or o.items.items.len != o.length;
+            if (o.indexedLength() > (1 << 25) and o.itemSlice().len < o.indexedLength()) elem.kind = .dictionary;
+            elem.holes = o.array_flags.had_holes or o.itemSlice().len != o.indexedLength();
             var has_undefined = false;
-            for (o.items.items) |v| {
+            for (o.itemSlice()) |v| {
                 elem.add(v);
                 has_undefined = has_undefined or v.is(V.undef);
             }
@@ -310,7 +310,7 @@ fn shellCallable(vm: *VM, target: V) Error!V {
     const value = try vm.heap.object(proto, .{ .native = .{ .name = "", .family = .shell_callable, .data = target } });
     if (target.is(V.undef)) {
         vm.protectors.no_html_dda = false;
-        mem.Object.from(value).html_dda = true;
+        mem.Object.from(value).flags.html_dda = true;
     }
     return value;
 }

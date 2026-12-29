@@ -44,6 +44,7 @@ const Memory = enum(u32) {
     ldrw = 0xb9400000,
     strw = 0xb9000000,
     ldrb = 0x39400000,
+    strb = 0x39000000,
     ldrh = 0x79400000,
     ldrd = 0xfd400000,
     strd = 0xfd000000,
@@ -96,7 +97,7 @@ pub const Assembler = struct {
     }
     fn memory(self: *Assembler, op: Memory, r: u32, base: u32, offset: u32) !void {
         const width: u32 = switch (op) {
-            .ldrb => 1,
+            .ldrb, .strb => 1,
             .ldrh => 2,
             .ldrw, .strw => 4,
             else => 8,
@@ -207,6 +208,33 @@ pub const Assembler = struct {
     pub fn jumpBack(self: *Assembler, target: u32) !void {
         self.patch(try self.branch(.al), target);
     }
+    fn switchJump(self: *Assembler, comptime source: u32) !void {
+        try self.word(0x10000061); // adr x1, .+12
+        try self.word(0x8b000821 | rm(source)); // add x1,x1,source,lsl #2
+        try self.word(0xd61f0020); // br x1
+    }
+
+    // Every tag is a quiet NaN. The range and round-trip tests
+    // reject non-numbers, fractional inputs and out-of-range keys.
+    pub fn switchIndex(self: *Assembler, src: recovery.Source, upper: u32) ![2]u32 {
+        try self.ssaLoad(src);
+        const misses = try self.indexRange(upper);
+        try self.switchJump(2);
+        return misses;
+    }
+
+    pub fn switchTable(self: *Assembler, src: recovery.Source, t: *const @import("jit_switch.zig"), live: u16) !void {
+        try self.ssaLoad(src);
+        try self.word(0xaa0003e1); // mov x1,x0
+        if (live != 0) try self.ssaTemps(live, true);
+        if (self.ssa_pins) try self.ssaPreserveReceivers(true);
+        try self.loadImm(0, @intFromPtr(t));
+        try self.invoke(@intFromPtr(&@import("jit_switch.zig").choose));
+        if (self.ssa_pins) try self.ssaPreserveReceivers(false);
+        if (live != 0) try self.ssaTemps(live, false);
+        try self.switchJump(0);
+    }
+
     pub fn jumpTo(self: *Assembler, target: Index) !void {
         try self.jump(.al, target);
     }
@@ -258,7 +286,7 @@ pub const Assembler = struct {
     pub fn moveFloat(self: *Assembler, dst: u8, src: u8) !void {
         if (dst != src) try self.word(0x1e604000 | rn(fp(src)) | fp(dst));
     }
-    pub fn copyParameters(self: *Assembler, count_: Index, tmp: Index) !u32 {
+    pub fn copyParameters(self: *Assembler, count_: Index) !u32 {
         const offset = self.hooks.args_offset.?;
         try self.memory(.ldr, 0, 19, offset + sliceOffset([]const V, "len"));
         try self.cmpImm(0, count_);
@@ -268,19 +296,58 @@ pub const Assembler = struct {
         while (i + 1 < count_) : (i += 2) {
             try self.word(0xa9400440 | (i << 15)); // ldp x0,x1,[x2,#8*i]
             try self.word(0xa9000680 | ((3 + i) << 15)); // stp x0,x1,[x20,#8*(3+i)]
-            if (tmp + i <= 63) {
-                try self.word(0xa9000680 | ((tmp + i) << 15));
-            } else {
-                try self.memory(.str, 0, 20, (tmp + i) * 8);
-                try self.memory(.str, 1, 20, (tmp + i + 1) * 8);
-            }
         }
         if (i < count_) {
             try self.memory(.ldr, 0, 2, i * 8);
             try self.store(3 + i);
-            try self.store(tmp + i);
         }
         return missing;
+    }
+
+    pub fn callee(self: *Assembler, dst: Index, offset: u32) !void {
+        try self.memory(.ldr, 0, 19, offset);
+        try self.store(dst);
+    }
+
+    pub fn superBase(self: *Assembler, dst: Index, pc: Index, offset: u32) !void {
+        try self.memory(.ldr, 0, 19, offset);
+        try self.word(0xd340bc00); // untag callee
+        try self.memory(.ldr, 0, 0, Object.contextOffset());
+        try self.memory(.ldr, 0, 0, @offsetOf(heap.ClosureContext, "home"));
+        const invalid = try self.guardLoadedObject();
+        try self.memory(.ldr, 0, 0, @offsetOf(Object, "proto"));
+        try self.store(dst);
+        try self.cold.add(self, &.{invalid}, .get_super, pc, .{});
+    }
+
+    pub fn requireObject(self: *Assembler, ins: bc.Inst, pc: Index) !void {
+        try self.load(0, ins.a);
+        const nullish = try self.ifLoadedNullish();
+        try self.cold.add(self, &.{nullish}, .require_object, pc, .{});
+    }
+
+    pub fn argumentGet(self: *Assembler, ins: bc.Inst, pc: Index, length: bool) !void {
+        const offset = self.hooks.args_offset.?;
+        try self.load(0, ins.b);
+        try self.word(0x91000aa1); // add x1,x21,#2 (undefined)
+        try self.cmp(0, 1);
+        const materialized = try self.branch(.ne);
+        if (length) {
+            try self.memory(.ldr, 0, 19, offset + sliceOffset([]const V, "len"));
+            try self.word(0x9e630000); // ucvtf d0,x0
+            try self.word(0x9e660000); // fmov x0,d0
+            try self.store(ins.a);
+            try self.cold.add(self, &.{materialized}, ins.op, pc, .{});
+            return;
+        }
+        const generic, const outside, const fraction = try self.exactIndex(ins.c);
+        try self.memory(.ldr, 0, 19, offset + sliceOffset([]const V, "len"));
+        try self.cmp(2, 0);
+        const missing = try self.branch(.hs);
+        try self.memory(.ldr, 0, 19, offset + sliceOffset([]const V, "ptr"));
+        try self.word(0xf8627800); // ldr x0,[x0,x2,lsl #3]
+        try self.store(ins.a);
+        try self.cold.add(self, &.{ materialized, generic, outside, fraction, missing }, ins.op, pc, .{});
     }
 
     pub fn argument(self: *Assembler, ins: bc.Inst) !void {
@@ -341,7 +408,7 @@ pub const Assembler = struct {
                 }
             }
             try self.memory(.ldr, 2, 2, @offsetOf(bc.GlobalCache, "address"));
-            if (ins.op == .read_global) {
+            if (ins.op == .read_global or ins.op == .typeof_global) {
                 try self.memory(.ldr, 0, 2, 0);
                 try self.store(ins.a);
             } else {
@@ -409,7 +476,7 @@ pub const Assembler = struct {
             try self.cmpImm(2, 2);
             const other = try self.branch(.ne);
             try self.word(0x9240bc00);
-            try self.memory(.ldrb, 0, 0, @offsetOf(Object, "html_dda"));
+            try self.objectFlag(0, 0, "html_dda");
             try self.word(0x52000000); // eor w0,w0,#1
             done[1] = try self.branch(.al);
             self.here(other);
@@ -488,6 +555,51 @@ pub const Assembler = struct {
         if (live != 0) try self.ssaTemps(live, false);
         self.here(identity);
         self.here(numeric_done);
+    }
+
+    const ShortString = @import("jit_equality.zig").ShortString;
+
+    fn stringWord(self: *Assembler, width: u8, offset: u8, bits: u64) !void {
+        const load_op: Memory = switch (width) {
+            1 => .ldrb,
+            2 => .ldrh,
+            4 => .ldrw,
+            8 => .ldr,
+            else => unreachable,
+        };
+        try self.memory(load_op, 1, 0, offset);
+        try self.loadImm(2, bits);
+        try self.cmp(1, 2);
+    }
+
+    // Retain the comparison flags on a tag, length or content mismatch.
+    fn shortStringFlags(self: *Assembler, text: ShortString) !void {
+        const val = @import("value.zig");
+        const data = @offsetOf(val.String, "data");
+        try self.word(0xd370fc02); // lsr x2,x0,#48
+        try self.cmpImm(2, @backingInt(val.Tag.string));
+        const wrong_tag = try self.branch(.ne);
+        try self.word(0x9240bc00); // and x0,x0,#0xffffffffffff
+        try self.memory(.ldr, 1, 0, data + sliceOffset([]const u8, "len"));
+        try self.cmpImm(1, text.len);
+        if (text.len != 0) {
+            const wrong_len = try self.branch(.ne);
+            try self.memory(.ldr, 0, 0, data + sliceOffset([]const u8, "ptr"));
+            try self.stringWord(text.width, 0, text.first);
+            if (text.len != text.width) {
+                const different = try self.branch(.ne);
+                try self.stringWord(text.width, text.len - text.width, text.last);
+                self.here(different);
+            }
+            self.here(wrong_len);
+        }
+        self.here(wrong_tag);
+    }
+
+    pub fn shortStringEqual(self: *Assembler, ins: bc.Inst, other: Index, text: ShortString, consumer: ?bc.Inst) !void {
+        try self.load(0, other);
+        try self.shortStringFlags(text);
+        try self.equalityFlags(ins, consumer);
     }
 
     pub fn strictEqual(self: *Assembler, ins: bc.Inst, consumer: ?bc.Inst) !void {
@@ -609,7 +721,7 @@ pub const Assembler = struct {
             try self.cmpImm(2, @backingInt(@import("value.zig").Tag.object));
             const primitive = try self.branch(.ne);
             try self.word(0x9240bc00); // and x0,x0,#0xffffffffffff
-            try self.memory(.ldrb, 0, 0, @offsetOf(Object, "html_dda"));
+            try self.objectFlag(0, 0, "html_dda");
             try self.cmpImm(0, 1);
             object = try self.branch(.al);
             self.here(primitive);
@@ -665,19 +777,31 @@ pub const Assembler = struct {
         try self.word(0xd340bc00); // ubfx x0,x0,#0,#48
         return failed;
     }
+    fn exactIndex(self: *Assembler, src: Index) ![3]u32 {
+        const generic = try self.guard(src);
+        const outside, const fraction = try self.indexRange(0xffffffff);
+        return .{ generic, outside, fraction };
+    }
+
+    // Keep the original number in x0 and the integral index in x2.
+    // FCVTZS maps NaN to zero, which fails the final equality test.
+    fn indexRange(self: *Assembler, limit: u32) ![2]u32 {
+        try self.word(0x9e670000); // fmov d0,x0
+        try self.word(0x9e780002); // fcvtzs x2,d0
+        try self.cmpImm(2, limit);
+        const outside = try self.branch(.hs);
+        try self.word(0x9e620041); // scvtf d1,x2
+        try self.fcmp(0, 1);
+        const fraction = try self.branch(.ne);
+        return .{ outside, fraction };
+    }
+
     pub fn indexKey(self: *Assembler, ins: bc.Inst, pc: Index) !void {
         // An unfused numeric key still has to throw at index_key
         // before any later access can observe the converted key.
         try self.load(0, ins.c);
         const nullish = try self.ifLoadedNullish();
-        const generic = try self.guard(ins.b);
-        try self.word(0x9e670000); // fmov d0,x0
-        try self.word(0x9e780002); // fcvtzs x2,d0
-        try self.cmpImm(2, 0xffffffff);
-        const outside = try self.branch(.hs);
-        try self.word(0x9e620041); // scvtf d1,x2
-        try self.fcmp(0, 1);
-        const fraction = try self.branch(.ne);
+        const generic, const outside, const fraction = try self.exactIndex(ins.b);
         try self.store(ins.a);
         try self.cold.add(self, &.{ nullish, generic, outside, fraction }, .index_key, pc, .{});
     }
@@ -729,8 +853,15 @@ pub const Assembler = struct {
         self.resolveCall(listed);
     }
 
+    fn objectFlag(self: *Assembler, dst: u32, base: u32, comptime name: []const u8) !void {
+        const first = @bitOffsetOf(Object.Flags, name);
+        const last = first + @bitSizeOf(@FieldType(Object.Flags, name)) - 1;
+        try self.memory(.ldrb, dst, base, @offsetOf(Object, "flags"));
+        try self.word(0x53000000 | (first << 16) | (last << 10) | rn(dst) | dst); // ubfx
+    }
+
     fn writeBarrier(self: *Assembler, misses: *std.ArrayList(u32)) !void {
-        try self.memory(.ldrb, 5, 0, @offsetOf(Object, "clean"));
+        try self.objectFlag(5, 0, "clean");
         try self.cmpImm(5, 0);
         try misses.append(self.allocator, try self.branch(.ne));
     }
@@ -761,14 +892,32 @@ pub const Assembler = struct {
         try self.ssaTargetCode(code, misses);
     }
 
+    fn functionKind(self: *Assembler) !void {
+        try self.memory(.ldrb, 1, 0, Object.storage_offset);
+        try self.cmpImm(1, Object.function_tag);
+    }
+
     pub fn ssaCallee(self: *Assembler, misses: *std.ArrayList(u32)) !void {
         try misses.append(self.allocator, try self.guardLoadedObject());
+        try self.functionKind();
+        try misses.append(self.allocator, try self.branch(.ne));
         try self.sameRealm(misses);
+    }
+
+    // Both comparisons share a single exit in planGuards. A non-function
+    // skips the payload read with the unequal flags intact.
+    fn compareFunction(self: *Assembler, code: *const bc.Code) !void {
+        try self.functionKind();
+        const skip = try self.branch(.ne);
+        try self.memory(.ldr, 1, 0, Object.codeOffset());
+        try self.loadImm(2, @intFromPtr(code));
+        try self.cmp(1, 2);
+        self.here(skip);
     }
 
     // Keep the untagged callee live on a mismatch for the next arm.
     pub fn ssaTargetCode(self: *Assembler, code: *const bc.Code, misses: *std.ArrayList(u32)) !void {
-        try self.memory(.ldr, 1, 0, @offsetOf(Object, "function_code"));
+        try self.memory(.ldr, 1, 0, Object.codeOffset());
         try self.loadImm(2, @intFromPtr(code));
         try self.cmp(1, 2);
         try misses.append(self.allocator, try self.branch(.ne));
@@ -843,6 +992,10 @@ pub const Assembler = struct {
         try self.memory(if (save) .str else .ldr, 26, 31, at + 8);
     }
 
+    pub fn ssaNextItem(self: *Assembler) !void {
+        try self.word(0x91002339); // add x25,x25,#8
+    }
+
     pub fn ssaSave(self: *Assembler, slot: u16, floating: bool) !void {
         if (slot < lowering.registers) {
             const dst: u32 = slot + 16;
@@ -853,6 +1006,37 @@ pub const Assembler = struct {
     fn ssaReceiver(self: *Assembler, src: ?recovery.Source, check: bool, misses: *std.ArrayList(u32)) !void {
         if (src) |value| try self.ssaLoad(value);
         if (check) try misses.append(self.allocator, try self.guardLoadedObject()) else try self.word(0xd340bc00);
+    }
+
+    // x1 holds the iterator and x2 the uncommitted index. Keep both
+    // unchanged on a shape mismatch so recovery visits this key once.
+    pub fn ssaEnumNext(self: *Assembler, cursor: recovery.Source, holder: recovery.Source, misses: *std.ArrayList(u32)) !void {
+        const items = Object.items_offset + @offsetOf(std.ArrayList(V), "items");
+        try self.ssaReceiver(cursor, false, misses);
+        try self.memory(.ldr, 1, 0, Object.payloadOffset(.iterator));
+        try self.memory(.ldr, 2, 1, @offsetOf(heap.Iterator, "index"));
+        try self.memory(.ldr, 0, 1, @offsetOf(heap.Iterator, "target"));
+        try self.word(0xd340bc00); // ubfx x0,x0,#0,#48
+        try self.memory(.ldr, 3, 0, items + sliceOffset([]V, "len"));
+        try self.cmp(2, 3);
+        const done = try self.branch(.hs);
+        try self.memory(.ldr, 3, 0, items + sliceOffset([]V, "ptr"));
+        try self.ssaReceiver(holder, false, misses);
+        try self.memory(.ldrw, 0, 0, @offsetOf(Object, "shape"));
+        try self.word(0x1e630000); // ucvtf d0,w0
+        try self.word(0x9e660000); // fmov x0,d0
+        try self.memory(.ldr, 4, 1, @offsetOf(heap.Iterator, "extra"));
+        try self.cmp(0, 4);
+        try misses.append(self.allocator, try self.branch(.ne));
+        try self.word(0xf8627860); // ldr x0,[x3,x2,lsl #3]
+        try self.word(0x91000442); // add x2,x2,#1
+        try self.memory(.str, 2, 1, @offsetOf(heap.Iterator, "index"));
+        const end = try self.decisionJump();
+        self.resolveCall(done);
+        try self.loadImm(2, 1);
+        try self.memory(.strb, 2, 1, @offsetOf(heap.Iterator, "done"));
+        try self.constant(V.undef);
+        self.resolveCall(end);
     }
 
     // All path and shape mismatch branches preserve x0.
@@ -1009,7 +1193,7 @@ pub const Assembler = struct {
     pub fn ssaLookupPath(self: *Assembler, table: lowering.PathTable, misses: *std.ArrayList(u32)) !void {
         comptime std.debug.assert(@sizeOf(lowering.PathTable.Entry) == 16);
         // Extract three bits without disturbing the complete key in x4.
-        const shift: u32 = if (table.revision) 32 else 0;
+        const shift: u32 = if (table.revision) 32 else 1;
         try self.word(0xd3400081 | (shift << 16) | ((shift + 2) << 10)); // ubfx x1,x4,#shift,#3
         try self.loadImm(2, @intFromPtr(table.entries));
         try self.word(0x8b011042); // add x2,x2,x1,lsl #4
@@ -1076,7 +1260,7 @@ pub const Assembler = struct {
         try self.word(0xd65f03c0); // ret
     }
 
-    fn ssaField(self: *Assembler, field: *const ssa.Field, write: ?recovery.Source, slot: ?u8, capture: bool, misses: *std.ArrayList(u32)) !void {
+    fn ssaField(self: *Assembler, field: *const ssa.Field, write: ?recovery.Source, slot: ?u8, capture: bool, backing: ?u16, misses: *std.ArrayList(u32)) !void {
         if (field.check_shape) {
             var hits: [bc.PropertyCache.ways]u32 = undefined;
             const n = field.shapes.n;
@@ -1090,14 +1274,20 @@ pub const Assembler = struct {
         const entry = field.entry;
         if (entry.shape == @import("shapes.zig").array) {
             if (field.check_backing) {
-                const items = @offsetOf(Object, "items") + @offsetOf(std.ArrayList(V), "items");
+                const items = Object.items_offset + @offsetOf(std.ArrayList(V), "items");
                 try self.memory(.ldr, 4, 0, items + sliceOffset([]V, "len"));
             }
-            try self.memory(.ldrw, 0, 0, @offsetOf(Object, "length"));
+            if (backing != null) {
+                std.debug.assert(field.check_backing);
+                const items = Object.items_offset + @offsetOf(std.ArrayList(V), "items");
+                try self.memory(.ldr, 25, 0, items + sliceOffset([]V, "ptr"));
+            }
+            try self.memory(.ldrw, 0, 0, Object.lengthOffset());
             if (field.check_backing) {
                 try self.cmp(0, 4);
                 try misses.append(self.allocator, try self.branch(.hi));
             }
+            if (backing != null) try self.word(0x8b000f3a); // add x26,x25,x0,lsl #3
             try self.word(0x1e630000); // ucvtf d0,w0
             return;
         }
@@ -1114,7 +1304,7 @@ pub const Assembler = struct {
             try self.word(0xaa0003e3); // mov x3,x0
             try self.ssaLoad(v);
             if (field.barrier != .none) {
-                try self.memory(.ldrb, 5, 3, @offsetOf(Object, "clean"));
+                try self.objectFlag(5, 3, "clean");
                 try self.cmpImm(5, 0);
                 try self.barriers.add(self, try self.branch(.ne));
             }
@@ -1158,7 +1348,7 @@ pub const Assembler = struct {
                 var other: ?u32 = null;
                 if (kind == .loosely_null) {
                     const primitive = try self.guardLoadedObject();
-                    try self.memory(.ldrb, 0, 0, @offsetOf(Object, "html_dda"));
+                    try self.objectFlag(0, 0, "html_dda");
                     other = try self.decisionJump();
                     self.here(primitive);
                 }
@@ -1222,17 +1412,20 @@ pub const Assembler = struct {
                 try self.word(0xaa0003e1); // mov x1,x0
                 try self.ssaLoad(y);
                 try self.cmp(0, 1);
-                try misses.append(a, try self.branch(.ne));
+                try misses.append(a, try self.branch(if (s.invert) .eq else .ne));
             },
             .string => {
                 if (!loaded) try self.ssaLoad(x);
                 const cc = try self.typeFlags(.string, 0);
                 try misses.append(a, try self.branch(cc.invert()));
             },
-            .number => {
+            .number, .argument_index => {
                 if (!loaded) try self.ssaLoad(x);
                 try self.cmp(0, 21);
                 try misses.append(a, try self.branch(.hs));
+                if (s.op == .argument_index) {
+                    try misses.appendSlice(a, &try self.indexRange(s.op.argument_index));
+                }
             },
             .primitive => |p| {
                 if (p.check) {
@@ -1255,15 +1448,20 @@ pub const Assembler = struct {
             .bound_argument => |index| {
                 try self.ssaLoad(x);
                 try self.word(0xd340bc00); // ubfx x0,x0,#0,#48
-                const items = @offsetOf(Object, "items") + @offsetOf(std.ArrayList(V), "items");
+                const items = Object.items_offset + @offsetOf(std.ArrayList(V), "items");
                 try self.memory(.ldr, 0, 0, items + sliceOffset([]V, "ptr"));
                 try self.memory(.ldr, 0, 0, index * 8);
             },
             .captured, .store_capture => |index| {
-                try self.ssaLoad(x);
-                try self.word(0xd340bc00); // ubfx x0,x0,#0,#48
-                try self.memory(.ldr, 0, 0, Object.payloadOffset(.function));
-                try self.memory(.ldr, 0, 0, @offsetOf(heap.Closure, "captures") + sliceOffset([]V, "ptr"));
+                // In a straight-line expression the capture belongs to
+                // the physical frame. An inlined call names its closure.
+                if (s.x == 0) {
+                    try self.memory(.ldr, 0, 19, self.hooks.captures_offset.?);
+                } else {
+                    try self.ssaLoad(x);
+                    try self.word(0xd340bc00); // ubfx x0,x0,#0,#48
+                    try self.memory(.ldr, 0, 0, Object.capturesOffset() + sliceOffset([]V, "ptr"));
+                }
                 try self.memory(.ldr, 0, 0, index * 8);
                 try self.word(0xd340bc00);
                 const offset = @offsetOf(@import("value.zig").Cell, "value");
@@ -1283,8 +1481,8 @@ pub const Assembler = struct {
             .lexical => |kind| {
                 try self.ssaLoad(x);
                 try self.word(0xd340bc00);
-                try self.memory(.ldr, 0, 0, Object.payloadOffset(.function));
-                const offset: u32 = if (kind == .receiver) @offsetOf(heap.Closure, "lexical_this") else @offsetOf(heap.Closure, "lexical_target");
+                try self.memory(.ldr, 0, 0, Object.contextOffset());
+                const offset: u32 = if (kind == .receiver) @offsetOf(heap.ClosureContext, "lexical_this") else @offsetOf(heap.ClosureContext, "lexical_target");
                 try self.memory(.ldr, 0, 0, offset);
                 if (kind == .receiver) {
                     try self.word(0xd370fc01); // lsr x1,x0,#48
@@ -1316,7 +1514,7 @@ pub const Assembler = struct {
             },
             .field, .store => |p| {
                 if (input != .prepared) try self.ssaReceiver(receiver, p.check_object, misses);
-                try self.ssaField(p, if (s.op == .store) y else null, s.field_register, s.capture_slots, misses);
+                try self.ssaField(p, if (s.op == .store) y else null, s.field_register, s.capture_slots, s.backing, misses);
                 floating = p.entry.shape == @import("shapes.zig").array;
                 if (s.field_register != null and !floating) return;
             },
@@ -1340,7 +1538,7 @@ pub const Assembler = struct {
             .view => |v| {
                 try self.ssaReceiver(receiver, v.check_object, misses);
                 if (v.check_kind) {
-                    try self.memory(.ldrb, 4, 0, @offsetOf(Object, "direct_kind"));
+                    try self.objectFlag(4, 0, "direct_kind");
                     try self.cmpImm(4, @backingInt(v.kind));
                     try misses.append(a, try self.branch(.ne));
                 }
@@ -1420,12 +1618,12 @@ pub const Assembler = struct {
                 try self.ssaReceiver(receiver, true, misses);
                 try self.ssaVariant(@import("shapes.zig").array, misses);
                 if (s.backing != null) {
-                    const items = @offsetOf(Object, "items") + @offsetOf(std.ArrayList(V), "items");
+                    const items = Object.items_offset + @offsetOf(std.ArrayList(V), "items");
                     try self.memory(.ldr, 25, 0, items + sliceOffset([]V, "ptr"));
                     try self.memory(.ldr, 26, 0, items + sliceOffset([]V, "len"));
                 }
                 if (minimum != 0) {
-                    const items = @offsetOf(Object, "items") + @offsetOf(std.ArrayList(V), "items");
+                    const items = Object.items_offset + @offsetOf(std.ArrayList(V), "items");
                     try self.memory(.ldr, 4, 0, items + sliceOffset([]V, "len"));
                     try self.cmpImm(4, minimum);
                     try misses.append(a, try self.branch(.lo));
@@ -1433,12 +1631,12 @@ pub const Assembler = struct {
             },
             .element, .put_element => |access| {
                 const holes = if (s.insertion) |edge| &edge.misses else misses;
-                const items = @offsetOf(Object, "items") + @offsetOf(std.ArrayList(V), "items");
+                const items = Object.items_offset + @offsetOf(std.ArrayList(V), "items");
                 // A forwarded base is still in x0. Literal FP loads
                 // normally use x0 as a scratch register.
                 const fixed = y.fixedIndex();
                 var src: u32 = 0;
-                if (fixed == null) {
+                if (fixed == null and !s.at_cursor) {
                     if (loaded and y == .literal) {
                         try self.loadImm(2, y.literal.bits);
                         try self.word(0x9e670040); // fmov d0,x2
@@ -1449,17 +1647,14 @@ pub const Assembler = struct {
                 if (!s.checked and !s.array_proven) try self.ssaVariant(@import("shapes.zig").array, misses);
                 if (s.op == .put_element) {
                     if (self.hooks.tier_controls) try misses.append(a, try self.decisionJump());
-                    try self.memory(.ldrb, 2, 0, @offsetOf(Object, "store_barrier"));
-                    try self.cmpImm(2, 0);
-                    try misses.append(a, try self.branch(.ne));
-                    try self.memory(.ldrb, 2, 0, @offsetOf(Object, "array_flags"));
-                    try self.loadImm(3, 1 << @bitOffsetOf(@FieldType(Object, "array_flags"), "watched"));
+                    try self.memory(.ldrh, 2, 0, @offsetOf(Object, "array_flags"));
+                    try self.loadImm(3, @import("jit_indexed.zig").Resize.intercepted);
                     try self.word(0x6a03005f); // tst w2,w3
                     try misses.append(a, try self.branch(.ne));
                 }
                 if (fixed) |index| {
                     try self.loadImm(2, index);
-                } else {
+                } else if (!s.at_cursor) {
                     try self.word(0x9e780002 | rn(src)); // fcvtzs x2,src
                     if (!s.checked and !s.integral_key) {
                         // FCMP sets NE for a fractional or unordered key.
@@ -1474,7 +1669,10 @@ pub const Assembler = struct {
                     try holes.append(a, try self.branch(.hs));
                 }
                 if (s.backing == null) try self.memory(.ldr, 3, 0, items + sliceOffset([]V, "ptr"));
-                if (!s.present or s.op == .element) {
+                if (s.at_cursor) {
+                    std.debug.assert(s.backing != null and s.checked);
+                    try self.memory(.ldr, 0, 25, 0);
+                } else if (!s.present or s.op == .element) {
                     const data: u32 = if (s.backing != null) 25 else 3;
                     try self.word(0xf8627800 | rn(data)); // ldr x0,[data,x2,lsl #3]
                 }
@@ -1492,7 +1690,13 @@ pub const Assembler = struct {
                 if (!loaded) try self.ssaLoad(x);
                 try misses.append(a, try self.guardLoadedObject());
             },
-            .strict, .checked_eq => {
+            .strict, .checked_eq => compare: {
+                if (s.op == .strict) if (ShortString.pair(x, y)) |pair| {
+                    try self.ssaLoad(pair.other);
+                    try self.shortStringFlags(pair.text);
+                    try self.ssaCondition(if (s.invert) .ne else .eq, s.branch);
+                    break :compare;
+                };
                 try self.ssaLoad(y);
                 try self.word(0xaa0003e1); // mov x1,x0
                 try self.ssaLoad(x);
@@ -1561,7 +1765,7 @@ pub const Assembler = struct {
             },
             .exit => try misses.append(a, try self.decisionJump()),
             .tail_invoke => unreachable,
-            .elided, .tail_transfer, .forwarded_call, .math_forward, .math_invocation, .projected_return, .verified_call, .header, .back, .edge, .join, .alternate, .resize, .memo, .reduction, .construct, .new_literal, .enumeration, .copy_record, .descriptor_store, .concat, .join_read, .transition, .membership, .builtin_op, .array_method, .metadata, .wide => unreachable,
+            .elided, .tail_transfer, .forwarded_call, .math_forward, .math_invocation, .projected_return, .verified_call, .verified_constructor, .header, .back, .edge, .join, .alternate, .resize, .memo, .dense_sum, .reduction, .construct, .new_literal, .enumeration, .copy_record, .descriptor_store, .concat, .join_read, .transition, .membership, .builtin_op, .replace_literal, .array_method, .metadata, .wide => unreachable,
             .number_truth, .number_select => {
                 const src = try self.ssaOperand(x, 0);
                 if (s.op == .number_select) {
@@ -1577,14 +1781,20 @@ pub const Assembler = struct {
                 else
                     try self.ssaCondition(if (s.invert) .le else .gt, s.branch);
             },
-            .select => {
+            .select, .literal_select => {
                 try self.ssaLoad(y);
                 try self.word(0xaa0003e3); // mov x3,x0
                 try self.ssaLoad(values[s.z]);
                 try self.word(0xaa0003e4); // mov x4,x0
                 try self.ssaLoad(x);
-                try self.cmp(0, 21);
-                try self.word(0x9a841060); // csel x0,x3,x4,ne
+                if (s.op == .literal_select) {
+                    try self.loadImm(1, s.op.literal_select.bits);
+                    try self.cmp(0, 1);
+                    try self.word(0x9a840060); // csel x0,x3,x4,eq
+                } else {
+                    try self.cmp(0, 21);
+                    try self.word(0x9a841060); // csel x0,x3,x4,ne
+                }
             },
             .prototype => {
                 try self.ssaLoad(x);
@@ -1597,7 +1807,7 @@ pub const Assembler = struct {
                 s.branch.?.primitive = .{ .at = try self.guardLoadedObject() };
                 // x0 stays untagged on the normal receiver path.
                 if (test_op.loose) {
-                    try self.memory(.ldrb, 1, 0, @offsetOf(Object, "html_dda"));
+                    try self.objectFlag(1, 0, "html_dda");
                     try self.cmpImm(1, 0);
                     s.branch.?.branch = try self.branch(.ne);
                 }
@@ -1608,10 +1818,16 @@ pub const Assembler = struct {
                 try self.ssaPredicate(kind, s.invert, s.branch, s.live_regs);
             },
             .compare => |op| {
-                const lhs = try self.ssaOperand(x, 0);
-                const rhs = try self.ssaOperand(y, 1);
-                try self.fcmp(lhs, rhs);
-                try self.ssaCondition(compareOp(op).?, s.branch);
+                if (s.backing != null) {
+                    std.debug.assert(op == .lt);
+                    try self.cmp(25, 26);
+                    try self.ssaCondition(.lo, s.branch);
+                } else {
+                    const lhs = try self.ssaOperand(x, 0);
+                    const rhs = try self.ssaOperand(y, 1);
+                    try self.fcmp(lhs, rhs);
+                    try self.ssaCondition(compareOp(op).?, s.branch);
+                }
             },
             .word_test => |op| {
                 std.debug.assert(s.mask_exponent == 0);
@@ -1623,8 +1839,8 @@ pub const Assembler = struct {
             },
             .arithmetic => |op| {
                 const dst: u32 = lowering.assignedRegister(values[s.result], 16) orelse 0;
-                if (bitwise(op)) {
-                    const lhs = try self.ssaOperand(x, 0);
+                if (op.bitwise()) {
+                    const lhs = if (s.word_input) null else try self.ssaOperand(x, 0);
                     const imm_rhs = if (y == .literal) @import("text.zig").toUint32(y.literal.asNum()) else null;
                     const rhs = if (imm_rhs == null and op != .bnot) try self.ssaOperand(y, 1) else 1;
                     try self.wordResult(op, lhs, rhs, imm_rhs, false, if (s.before != null) misses else null);
@@ -1652,7 +1868,7 @@ pub const Assembler = struct {
         self.patch(try self.branch(.ls), nullish);
     }
 
-    pub fn ssaPoint(self: *Assembler, point: *const recovery.Point) !void {
+    pub fn ssaPoint(self: *Assembler, point: *const anyopaque) !void {
         try self.loadImm(1, @intFromPtr(point));
     }
 
@@ -1716,15 +1932,12 @@ pub const Assembler = struct {
         try self.word(0x1e630000); // ucvtf d0,w0
     }
 
-    // The method load checked the array layout and realm. Recheck the
-    // current prototype, indexed protector, writability and capacity
-    // before committing the element and both lengths in one leaf.
-    pub fn ssaPushSpare(self: *Assembler, receiver: recovery.Source, input: recovery.Source, misses: *std.ArrayList(u32)) !void {
+    // The caller proved array layout. Only insert into spare, writable
+    // storage under a live indexed-prototype protector.
+    fn arrayWritable(self: *Assembler, misses: *std.ArrayList(u32)) !void {
         const rt = @import("vm.zig");
         const Resize = @import("jit_indexed.zig").Resize;
-        const items = @offsetOf(Object, "items") + @offsetOf(std.ArrayList(V), "items");
         const a = self.allocator;
-        try self.ssaReceiver(receiver, false, misses);
         try self.memory(.ldr, 1, 23, self.hooks.global.?.realm);
         try self.memory(.ldr, 1, 1, @offsetOf(rt.Realm, "prototypes") + @as(u32, @backingInt(rt.Proto.array)) * @sizeOf(V));
         try self.memory(.ldr, 2, 0, @offsetOf(Object, "proto"));
@@ -1740,18 +1953,32 @@ pub const Assembler = struct {
         try self.cmpImm(1, Resize.flags_required);
         try misses.append(a, try self.branch(.ne));
         try self.writeBarrier(misses);
-        inline for (.{ "extensible", "store_barrier", "elements" }, 0..) |field, i| {
-            try self.memory(.ldrb, 1, 0, @offsetOf(Object, field));
-            try self.cmpImm(1, if (i == 2) @backingInt(Object.Elements.embedded) else 0);
-            try misses.append(a, try self.branch(if (i == 0) .eq else if (i == 1) .ne else .hi));
+        try self.objectFlag(1, 0, "extensible");
+        try self.cmpImm(1, 0);
+        try misses.append(a, try self.branch(.eq));
+        try self.memory(.ldrb, 1, 0, Object.elementsOffset());
+        try self.cmpImm(1, @backingInt(Object.Elements.embedded));
+        try misses.append(a, try self.branch(.hi));
+    }
+
+    // The method load checked the array layout and realm. Recheck the
+    // current prototype, indexed protector, writability and capacity
+    // before committing the element and both lengths in one leaf.
+    pub fn ssaPushSpare(self: *Assembler, receiver: recovery.Source, input: recovery.Source, validated: bool, misses: *std.ArrayList(u32)) !void {
+        const items = Object.items_offset + @offsetOf(std.ArrayList(V), "items");
+        const a = self.allocator;
+        if (validated) try self.ssaReceiver(receiver, false, misses) else {
+            try self.ssaBase(receiver, true, true, misses);
+            try self.ssaVariant(@import("shapes.zig").array, misses);
         }
-        try self.memory(.ldrw, 2, 0, @offsetOf(Object, "length"));
+        try self.arrayWritable(misses);
+        try self.memory(.ldrw, 2, 0, Object.lengthOffset());
         try self.cmpImm(2, std.math.maxInt(u32));
         try misses.append(a, try self.branch(.eq));
         try self.memory(.ldr, 1, 0, items + sliceOffset([]V, "len"));
         try self.cmp(1, 2);
         try misses.append(a, try self.branch(.ne));
-        try self.memory(.ldr, 1, 0, @offsetOf(Object, "items") + @offsetOf(std.ArrayList(V), "capacity"));
+        try self.memory(.ldr, 1, 0, Object.items_offset + @offsetOf(std.ArrayList(V), "capacity"));
         try self.cmp(1, 2);
         try misses.append(a, try self.branch(.ls));
         try self.memory(.ldr, 3, 0, items + sliceOffset([]V, "ptr"));
@@ -1759,7 +1986,7 @@ pub const Assembler = struct {
         try self.ssaLoad(input);
         try self.word(0xf8227860); // str x0,[x3,x2,lsl #3]
         try self.word(0x11000442); // add w2,w2,#1
-        try self.memory(.strw, 2, 4, @offsetOf(Object, "length"));
+        try self.memory(.strw, 2, 4, Object.lengthOffset());
         try self.memory(.str, 2, 4, items + sliceOffset([]V, "len"));
         try self.word(0x1e630040); // ucvtf d0,w2
         try self.word(0x9e660000); // fmov x0,d0
@@ -1768,13 +1995,18 @@ pub const Assembler = struct {
     // The dominating push proved a writable, contiguous, non-empty
     // tail. As in arrays.popPacked, slots past the new length are dead.
     pub fn ssaPopPushed(self: *Assembler, receiver: recovery.Source) !void {
-        const items = @offsetOf(Object, "items") + @offsetOf(std.ArrayList(V), "items");
+        const items = Object.items_offset + @offsetOf(std.ArrayList(V), "items");
         try self.ssaLoad(receiver);
         try self.word(0xd340bc00); // clear tag
-        try self.memory(.ldrw, 1, 0, @offsetOf(Object, "length"));
+        try self.memory(.ldrw, 1, 0, Object.lengthOffset());
         try self.word(0x51000421); // sub w1,w1,#1
-        try self.memory(.strw, 1, 0, @offsetOf(Object, "length"));
+        try self.memory(.strw, 1, 0, Object.lengthOffset());
         try self.memory(.str, 1, 0, items + sliceOffset([]V, "len"));
+    }
+
+    pub fn ssaReturnPrivate(self: *Assembler, slot: *V) !void {
+        try self.loadImm(1, @intFromPtr(slot));
+        try self.memory(.str, 0, 1, 0);
     }
 
     pub fn ssaLeaf(self: *Assembler, live: u16, plan: usize, address: usize, misses: *std.ArrayList(u32)) !void {
@@ -1815,12 +2047,12 @@ pub const Assembler = struct {
                     try self.pathEntry(null, path, &misses);
                 },
                 .length => {
-                    try self.memory(.ldrw, 0, 0, @offsetOf(Object, "length"));
+                    try self.memory(.ldrw, 0, 0, Object.lengthOffset());
                     try self.word(0x1e630000); // ucvtf d0,w0
                     try self.word(0x9e660000); // fmov x0,d0
                 },
                 .element => |key| {
-                    const items = @offsetOf(Object, "items") + @offsetOf(std.ArrayList(V), "items");
+                    const items = Object.items_offset + @offsetOf(std.ArrayList(V), "items");
                     if (key.reg == bc.none) {
                         try self.loadImm(2, key.fixed);
                     } else {
@@ -1834,7 +2066,7 @@ pub const Assembler = struct {
                         try misses.append(a, try self.branch(.ne)); // fractional or NaN
                     }
                     if (key.from_end) {
-                        try self.memory(.ldrw, 4, 0, @offsetOf(Object, "length"));
+                        try self.memory(.ldrw, 4, 0, Object.lengthOffset());
                         try self.word(0xcb020082); // sub x2,x4,x2
                     }
                     try self.memory(.ldr, 4, 0, items + sliceOffset([]V, "len"));
@@ -2181,7 +2413,30 @@ pub const Assembler = struct {
         }
     }
 
-    pub fn fixedProperty(self: *Assembler, ins: bc.Inst, pc: Index, entries: []const bc.PropertyEntry, paths: []const @import("access_path.zig").Path, loaded: bool, key: ?@import("jit.zig").IndexInput, numeric_store: bool, typed_entry: ?*u32, grouped: bool) !void {
+    pub fn ssaShapeRead(self: *Assembler, src: recovery.Source, table: *const bc.ShapeTable, misses: *std.ArrayList(u32)) !void {
+        try self.ssaReceiver(src, true, misses);
+        try self.memory(.ldrw, 2, 0, @offsetOf(Object, "shape"));
+        try self.shapeRead(table, misses);
+    }
+
+    fn shapeRead(self: *Assembler, table: *const bc.ShapeTable, misses: *std.ArrayList(u32)) !void {
+        try self.word(0xd341fc43); // lsr x3,x2,#1
+        try self.loadImm(4, @intFromPtr(table));
+        try self.memory(.ldrw, 5, 4, @offsetOf(bc.ShapeTable, "mask"));
+        try self.memory(.ldr, 4, 4, @offsetOf(bc.ShapeTable, "data"));
+        try self.word(0x8a050063); // and x3,x3,x5
+        try self.word(0x8b030883); // add x3,x4,x3,lsl #2
+        try self.memory(.ldrw, 4, 3, 0);
+        try self.word(0xd3405c83); // ubfx x3,x4,#0,#24 (shape)
+        try self.cmp(2, 3);
+        try misses.append(self.allocator, try self.branch(.ne));
+        try self.word(0xd3587c83); // ubfx x3,x4,#24,#8 (index)
+        try self.memory(.ldr, 4, 0, Object.values_offset);
+        try self.word(0x8b030c84); // add x4,x4,x3,lsl #3
+        try self.memory(.ldr, 0, 4, 0);
+    }
+
+    pub fn fixedProperty(self: *Assembler, ins: bc.Inst, pc: Index, entries: []const bc.PropertyEntry, table: ?*const bc.ShapeTable, paths: []const @import("access_path.zig").Path, loaded: bool, key: ?@import("jit.zig").IndexInput, numeric_store: bool, typed_entry: ?*u32, grouped: bool) !void {
         const write = ins.op == .set;
         const base = if (write) ins.a else ins.b;
         const prototype = !write and ins.cache().?.prototype.revision != 0;
@@ -2189,7 +2444,7 @@ pub const Assembler = struct {
         var join: std.ArrayList(u32) = .empty;
         if (key) |k| {
             std.debug.assert(k.named and !write and !loaded);
-            try self.loadImm(0, ins.cache().?.guarded_key.bits);
+            try self.loadImm(0, ins.cache().?.key.computed.bits);
             try self.load(1, k.source);
             try self.cmp(0, 1);
             try misses.append(self.allocator, try self.branch(.ne));
@@ -2208,12 +2463,15 @@ pub const Assembler = struct {
             } else try self.writeBarrier(&misses);
         }
         if (entries.len != 0) try self.memory(.ldrw, 2, 0, @offsetOf(Object, "shape"));
-        for (entries, 0..) |entry, i| {
+        if (table) |t| {
+            try self.shapeRead(t, &misses);
+            try self.store(ins.a);
+        } else for (entries, 0..) |entry, i| {
             try self.cmpImm(2, entry.shape);
             const next = try self.branch(.ne);
             if (entry.shape == @import("shapes.zig").array) {
                 std.debug.assert(!write);
-                try self.memory(.ldrw, 0, 0, @offsetOf(Object, "length"));
+                try self.memory(.ldrw, 0, 0, Object.lengthOffset());
                 try self.word(0x1e630000); // ucvtf d0,w0
                 try self.memory(.strd, 0, 20, ins.a * 8);
             } else {
@@ -2299,7 +2557,7 @@ pub const Assembler = struct {
                 try self.memory(.ldrw, 4, 0, @offsetOf(Object, "header") + @offsetOf(@import("value.zig").Header, "revision"));
                 try self.cmpImm(4, g.revision);
             } else {
-                try self.memory(.ldrb, 4, 0, @offsetOf(Object, "direct_kind"));
+                try self.objectFlag(4, 0, "direct_kind");
                 try self.cmpImm(4, @backingInt(ins.indexed));
             }
             try misses.append(a, try self.branch(.ne));
@@ -2404,11 +2662,11 @@ pub const Assembler = struct {
     }
 
     pub fn literalElement(self: *Assembler, ins: bc.Inst, pc: Index, key: @import("jit.zig").IndexInput, index: u32) !void {
-        const items = @offsetOf(Object, "items") + @offsetOf(std.ArrayList(V), "items");
+        const items = Object.items_offset + @offsetOf(std.ArrayList(V), "items");
         // A numeric storage tag proves the slot is present and hole-free.
         // A write, accessor or deletion first switches representation.
         const tag = try self.objectGuard(ins.b);
-        try self.memory(.ldrb, 2, 0, @offsetOf(Object, "elements"));
+        try self.memory(.ldrb, 2, 0, Object.elementsOffset());
         try self.cmpImm(2, @backingInt(@import("jit_indexed.zig").numericStorage(ins.feedback).?));
         const storage = try self.branch(.ne);
         try self.memory(.ldr, 2, 0, items + sliceOffset([]V, "len"));
@@ -2447,7 +2705,7 @@ pub const Assembler = struct {
         var access = ins;
         if (input.direct_return) access.a = 0;
         if (input.fixed) |data| {
-            const items = @offsetOf(Object, "items") + @offsetOf(std.ArrayList(V), "items");
+            const items = Object.items_offset + @offsetOf(std.ArrayList(V), "items");
             try self.memory(.ldr, 4, 0, items + sliceOffset([]V, "len"));
             try self.cmpImm(4, data.extent);
             try misses.append(a, try self.branch(.ne));
@@ -2467,6 +2725,35 @@ pub const Assembler = struct {
         });
     }
 
+    // x0 is the receiver, x2 the index, x4 the destination. Extending
+    // the initialized prefix may also extend the JS length. Complete
+    // all guards before changing either one.
+    fn insertElement(self: *Assembler, misses: *std.ArrayList(u32)) !void {
+        const a = self.allocator;
+        const items = Object.items_offset + @offsetOf(std.ArrayList(V), "items");
+        const len = items + sliceOffset([]V, "len");
+        try self.word(0xaa0203e6); // mov x6,x2
+        try self.arrayWritable(misses);
+        try self.memory(.ldr, 1, 0, len);
+        try self.cmp(6, 1);
+        const inside = try self.branch(.lo);
+        try self.memory(.ldr, 1, 0, Object.items_offset + @offsetOf(std.ArrayList(V), "capacity"));
+        try self.cmp(6, 1);
+        try misses.append(a, try self.branch(.hs));
+        try self.cmpImm(6, std.math.maxInt(u32));
+        try misses.append(a, try self.branch(.hs));
+        try self.memory(.ldrw, 1, 0, Object.lengthOffset());
+        try self.cmp(6, 1);
+        try misses.append(a, try self.branch(.hi));
+        try self.word(0x910004c6); // add x6,x6,#1 (preserve flags)
+        const longer = try self.branch(.lo);
+        try self.memory(.strw, 6, 0, Object.lengthOffset());
+        self.here(longer);
+        try self.memory(.str, 6, 0, len);
+        self.here(inside);
+        try self.count(@offsetOf(@import("vm.zig").Stats, "indexed_insertions"), 1);
+    }
+
     fn denseAccess(self: *Assembler, ins: bc.Inst, input: ?@import("jit.zig").IndexInput, misses: *std.ArrayList(u32)) !void {
         const write = ins.op == .set;
         const a = self.allocator;
@@ -2483,27 +2770,36 @@ pub const Assembler = struct {
                 try self.cmp(4, 5);
                 try misses.append(a, try self.branch(.ne));
             }
-            try self.memory(.ldrb, 5, 0, @offsetOf(Object, "store_barrier"));
-            try self.cmpImm(5, 0);
+            try self.memory(.ldrh, 5, 0, @offsetOf(Object, "array_flags"));
+            comptime std.debug.assert(@import("jit_indexed.zig").Resize.blocked == 0x4000);
+            try self.word(0x721200bf); // tst w5,#0x4000
             try misses.append(a, try self.branch(.ne));
         }
-        const items = @offsetOf(Object, "items") + @offsetOf(std.ArrayList(V), "items");
+        const items = Object.items_offset + @offsetOf(std.ArrayList(V), "items");
+        const insert = input != null and @import("jit_indexed.zig").inlineInsert(ins, self.hooks);
         try self.word(0x9e670060); // fmov d0,x3
         try self.word(0x9e780002); // fcvtzs x2,d0
-        try self.memory(.ldr, 4, 0, items + sliceOffset([]V, "len"));
-        try self.cmp(2, 4);
-        try misses.append(a, try self.branch(.hs));
         if (input != null) {
             try self.word(0x9e620041); // scvtf d1,x2
             try self.fcmp(0, 1);
             try misses.append(a, try self.branch(.ne));
         }
+        try self.memory(.ldr, 4, 0, items + sliceOffset([]V, "len"));
+        try self.cmp(2, 4);
+        try misses.append(a, try self.branch(if (insert) .hi else .hs));
         try self.memory(.ldr, 3, 0, items + sliceOffset([]V, "ptr"));
         try self.word(0x8b020c64); // add x4,x3,x2,lsl #3
-        try self.memory(.ldr, 0, 4, 0);
+        const end = if (insert) try self.branch(.eq) else undefined;
+        const slot: u32 = if (insert) 1 else 0;
+        try self.memory(.ldr, slot, 4, 0);
         try self.word(0x91000000 | (4 << 10) | rn(21) | 5);
-        try self.cmp(0, 5);
-        try misses.append(a, try self.branch(.eq));
+        try self.cmp(slot, 5);
+        if (insert) {
+            const present = try self.branch(.ne);
+            self.here(end);
+            try self.insertElement(misses);
+            self.here(present);
+        } else try misses.append(a, try self.branch(.eq));
         if (input) |k| if (!k.direct_return) try self.memory(.strd, 0, 20, k.dest * 8);
         if (write) {
             try self.load(0, ins.c);
@@ -2537,9 +2833,11 @@ pub const Assembler = struct {
         try self.cold.add(self, misses.items, ins.op, pc, .{ .normalized = key.resume_offset });
     }
 
-    fn keyIndex(self: *Assembler) !void {
+    fn keyIndex(self: *Assembler, comptime sets: usize) !void {
         const shift = heap.key_shift;
-        try self.word(0xd3400064 | (shift << 16) | ((shift + 7) << 10)); // ubfx x4,x3,#shift,#8
+        comptime std.debug.assert(std.math.isPowerOfTwo(sets));
+        const width: comptime_int = @ctz(sets);
+        try self.word(0xd3400064 | (shift << 16) | ((shift + width - 1) << 10)); // ubfx x4,x3,#shift,#width
     }
 
     // Use the key's identity and the receiver's nonzero revision. A
@@ -2548,7 +2846,7 @@ pub const Assembler = struct {
         const Slot = heap.DictionarySlot;
         const slots = Slot.base();
         comptime std.debug.assert(Slot.count == 256);
-        try self.keyIndex();
+        try self.keyIndex(Slot.count);
         try self.word(0x8b040484); // add x4,x4,x4,lsl #1
         try self.word(0x8b040ee4); // add x4,x23,x4,lsl #3
         try self.memory(.ldr, 5, 4, slots + @offsetOf(Slot, "key"));
@@ -2575,16 +2873,25 @@ pub const Assembler = struct {
     fn keySlot(self: *Assembler, misses: *std.ArrayList(u32)) !void {
         const Slot = heap.KeySlot;
         const slots = Slot.address();
-        comptime std.debug.assert(Slot.count == 256);
-        try self.keyIndex();
+        comptime std.debug.assert(Slot.second < 4096);
+        try self.keyIndex(Slot.sets);
         try self.word(0x8b0412e4); // add x4,x23,x4,lsl #4
+        try self.memory(.ldrw, 2, 0, @offsetOf(Object, "shape"));
+        try self.memory(.ldr, 5, 4, slots + @offsetOf(Slot, "key"));
+        try self.cmp(5, 3);
+        const second = try self.branch(.ne);
+        try self.memory(.ldrw, 5, 4, slots + @offsetOf(Slot, "shape"));
+        try self.cmp(2, 5);
+        const hit = try self.branch(.eq);
+        self.here(second);
+        try self.word(0x91000000 | (Slot.second << 10) | rn(4) | 4); // add x4,x4,#second
         try self.memory(.ldr, 5, 4, slots + @offsetOf(Slot, "key"));
         try self.cmp(5, 3);
         try misses.append(self.allocator, try self.branch(.ne));
-        try self.memory(.ldrw, 2, 0, @offsetOf(Object, "shape"));
         try self.memory(.ldrw, 5, 4, slots + @offsetOf(Slot, "shape"));
         try self.cmp(2, 5);
         try misses.append(self.allocator, try self.branch(.ne));
+        self.here(hit);
     }
 
     fn keyAddress(self: *Assembler) !void {
@@ -2608,8 +2915,7 @@ pub const Assembler = struct {
         switch (plan.key) {
             .parameter => |reg| try self.load(3, reg),
             .capture => |index| {
-                try self.memory(.ldr, 3, 0, Object.payloadOffset(.function));
-                try self.memory(.ldr, 3, 3, @offsetOf(heap.Closure, "captures") + sliceOffset([]V, "ptr"));
+                try self.memory(.ldr, 3, 0, Object.capturesOffset() + sliceOffset([]V, "ptr"));
                 try self.memory(.ldr, 3, 3, index * 8);
                 try self.word(0xd340bc63); // ubfx x3,x3,#0,#48
                 try self.memory(.ldr, 3, 3, @offsetOf(@import("value.zig").Cell, "value"));
@@ -2617,7 +2923,7 @@ pub const Assembler = struct {
         }
         try misses.append(self.allocator, try self.objectGuard(plan.object));
         if (plan.loose_null) {
-            try self.memory(.ldrb, 1, 0, @offsetOf(Object, "html_dda"));
+            try self.objectFlag(1, 0, "html_dda");
             try self.cmpImm(1, 0);
             try misses.append(self.allocator, try self.branch(.ne));
         }
@@ -2662,7 +2968,7 @@ pub const Assembler = struct {
             try self.store(ins.a);
             const loaded = try self.branch(.al);
             self.here(length);
-            try self.memory(.ldrw, 0, 0, @offsetOf(Object, "length"));
+            try self.memory(.ldrw, 0, 0, Object.lengthOffset());
             try self.word(0x1e630000); // ucvtf d0,w0
             try self.memory(.strd, 0, 20, ins.a * 8);
             self.here(loaded);
@@ -2719,14 +3025,9 @@ pub const Assembler = struct {
         self.here(zero);
         self.here(done);
     }
-    fn bitwise(op: Op) bool {
-        return switch (op) {
-            .band, .bor, .bxor, .bnot, .shl, .shr, .ushr => true,
-            else => false,
-        };
-    }
-    fn wordResult(self: *Assembler, op: Op, x: u32, y: u32, rhs: ?u32, comptime test_only: bool, tag_misses: ?*std.ArrayList(u32)) !void {
-        try self.convertWord(x, 0, tag_misses);
+
+    fn wordResult(self: *Assembler, op: Op, x: ?u32, y: u32, rhs: ?u32, comptime test_only: bool, tag_misses: ?*std.ArrayList(u32)) !void {
+        if (x) |src| try self.convertWord(src, 0, tag_misses);
         if (op == .bnot) {
             try self.word(0x2a2003e0); // mvn w0,w0
         } else {
@@ -2912,7 +3213,7 @@ pub const Assembler = struct {
             }
             known[ins.a] = false;
         } else {
-            if (ins.op == .mod or ins.op == .pow) try self.invoke(@import("arithmetic.zig").numericTarget(ins.op)) else if (bitwise(ins.op)) try self.integerOp(ins.op, 0, 0, 1, immediate) else try self.floatOp(ins.op, 0, 0, 1);
+            if (ins.op == .mod or ins.op == .pow) try self.invoke(@import("arithmetic.zig").numericTarget(ins.op)) else if (ins.op.bitwise()) try self.integerOp(ins.op, 0, 0, 1, immediate) else try self.floatOp(ins.op, 0, 0, 1);
             try self.memory(.strd, 0, 20, ins.a * 8);
             known[ins.a] = true;
         }
@@ -2935,7 +3236,7 @@ pub const Assembler = struct {
             try self.loadImm(2, @bitCast(region.flags));
             try self.loadImm(3, @intFromPtr(region.feedback));
             try self.loadImm(4, region.kinds);
-            try self.invoke(@intFromPtr(self.hooks.array_region.?));
+            try self.invoke(@import("execution.zig").arrayRegionEntry(self.hooks.array_region.?, region));
             try self.word(0xa9bf07e0); // stp x0,x1,[sp,#-16]!
         }
         try self.loadImm(14, 0xffffffff);
@@ -3281,9 +3582,8 @@ pub const Assembler = struct {
         } else try self.cmp(0, 21);
         try bailouts.append(self.allocator, try self.branch(if (present) .eq else .hs));
     }
-    /// Resolve only present, guarded data properties. x4 is the slot
-    /// address. No raw address survives the current iteration.
-    fn memberAddress(self: *Assembler, p: *const loop.Plan, node: loop.Node, bailouts: *std.ArrayList(u32)) (std.mem.Allocator.Error || error{CodeTooLarge})!void {
+    /// Resolve a checked element into x0 and its layout into w2.
+    pub fn memberReceiver(self: *Assembler, p: *const loop.Plan, node: loop.Node, bailouts: *std.ArrayList(u32)) (std.mem.Allocator.Error || error{CodeTooLarge})!void {
         if (node.member_parent != 255) {
             try self.memberAddress(p, p.nodes[node.member_parent], bailouts);
             try self.memory(.ldr, 0, 4, 0);
@@ -3296,10 +3596,27 @@ pub const Assembler = struct {
         try bailouts.append(self.allocator, try self.branch(.ne));
         try self.word(0xd340bc00);
         try self.memory(.ldrw, 2, 0, @offsetOf(Object, "shape"));
+    }
+
+    // Keep x0 live while reading consecutive fields.
+    pub fn directMember(self: *Assembler, entry: bc.PropertyEntry, slot: u8, misses: *std.ArrayList(u32)) !void {
+        if (entry.embedded()) |offset| {
+            try self.memory(.ldr, 4, 0, offset);
+        } else {
+            try self.memory(.ldr, 4, 0, Object.values_offset);
+            try self.memory(.ldr, 4, 4, entry.offset);
+        }
+        try self.cmp(4, 21);
+        try misses.append(self.allocator, try self.branch(.hs));
+        try self.word(0x9e670080 | fp(slot)); // fmov dD,x4
+    }
+
+    fn memberAddress(self: *Assembler, p: *const loop.Plan, node: loop.Node, bailouts: *std.ArrayList(u32)) (std.mem.Allocator.Error || error{CodeTooLarge})!void {
+        try self.memberReceiver(p, node, bailouts);
         try self.cmpImm(2, @import("shapes.zig").array);
         if (node.member_index != 255) {
             try bailouts.append(self.allocator, try self.branch(.ne));
-            const items = @offsetOf(Object, "items") + @offsetOf(std.ArrayList(V), "items");
+            const items = Object.items_offset + @offsetOf(std.ArrayList(V), "items");
             try self.memory(.ldr, 4, 0, items + sliceOffset([]V, "len"));
             try self.cmpImm(4, node.member_index);
             try bailouts.append(self.allocator, try self.branch(.ls));
@@ -3315,7 +3632,7 @@ pub const Assembler = struct {
         try self.word(0x8b050084); // add x4,x4,x5
     }
 
-    fn elementMember(self: *Assembler, p: *const loop.Plan, node: loop.Node, bailouts: *std.ArrayList(u32)) !void {
+    pub fn elementMember(self: *Assembler, p: *const loop.Plan, node: loop.Node, bailouts: *std.ArrayList(u32)) !void {
         try self.memberAddress(p, node, bailouts);
         if (node.member_next != 255) try self.memory(.str, 4, 19, self.hooks.field_slots.? + @as(u32, node.member_slot) * 8);
         if (node.last == 0) return;
@@ -3488,8 +3805,7 @@ pub const Assembler = struct {
         switch (ins.op) {
             .read_up => {
                 if (!state.captures) {
-                    try self.memory(.ldr, 10, 8, Object.payloadOffset(.function));
-                    try self.memory(.ldr, 10, 10, @offsetOf(heap.Closure, "captures") + sliceOffset([]V, "ptr"));
+                    try self.memory(.ldr, 10, 8, Object.capturesOffset() + sliceOffset([]V, "ptr"));
                     state.captures = true;
                 }
                 try self.memory(.ldr, 4, 10, ins.b * 8);
@@ -3733,11 +4049,8 @@ pub const Assembler = struct {
             if (ins.builtinCall().revision != 0) {
                 try self.memory(.ldrw, 1, 0, @offsetOf(Object, "header") + @offsetOf(@import("value.zig").Header, "revision"));
                 try self.loadImm(2, ins.builtinCall().revision);
-            } else {
-                try self.memory(.ldr, 1, 0, @offsetOf(Object, "function_code"));
-                try self.loadImm(2, @intFromPtr(ins.callTarget().?));
-            }
-            try self.cmp(1, 2);
+                try self.cmp(1, 2);
+            } else try self.compareFunction(ins.callTarget().?);
             guards[n] = try self.branch(.ne);
             n += 1;
             if (self.hooks.tier_controls and ins.builtinCall().revision == 0) {
@@ -3911,13 +4224,18 @@ pub const Assembler = struct {
         }
         const head = self.position();
         var exit: u32 = undefined;
+        var paired: usize = p.len;
         for (p.nodes[0..p.len], 0..) |value, i| {
-            if (value.left == 255 or value.projected) continue;
+            if (value.left == 255 or value.projected or i == paired) continue;
             const op = try spill.Op.prepare(p, self, i);
             const node = op.node;
             const x = fp(op.left.slot);
             const y = fp(op.right.slot);
             if (node.member != null) {
+                if (try loop.memberPair(p, i, self, &bailouts)) |second| {
+                    paired = second;
+                    continue;
+                }
                 try self.elementMember(p, node, &bailouts);
                 continue;
             }
@@ -3989,12 +4307,12 @@ pub const Assembler = struct {
                 try self.intrinsic(p, i, @fromBackingInt(@intCast(node.reg)), fp(node.slot), x, y);
                 continue;
             }
-            try self.scalar(node, op.left, op.right);
+            try op.scalar(p, self);
             try op.save(p, self, i);
         }
         if (call_ins) |ins| {
             if (p.constructor) |program| {
-                try self.word(0xd10003ff | ((8 * loop.max_fields) << 10)); // sub sp,sp,#64
+                try self.word(0xd10003ff | ((8 * loop.max_fields) << 10)); // sub sp,sp,#frame_bytes
                 try self.word(0x910003e2); // mov x2,sp
                 var offset: u32 = 0;
                 for (p.fields[0..p.num_fields]) |field| if (field.write) {
@@ -4004,7 +4322,7 @@ pub const Assembler = struct {
                 try self.word(0xaa1303e0);
                 try self.loadImm(1, @intFromPtr(program));
                 try self.invoke(@intFromPtr(self.hooks.construct.?));
-                try self.word(0x910003ff | ((8 * loop.max_fields) << 10)); // add sp,sp,#64
+                try self.word(0x910003ff | ((8 * loop.max_fields) << 10)); // add sp,sp,#frame_bytes
                 try self.word(0x7100001f | (@as(u32, @backingInt(bc.Status.failed)) << 10));
                 try self.jump(.eq, bc.none);
                 try self.word(0x7100001f);
@@ -4045,6 +4363,8 @@ pub const Assembler = struct {
                 for (bailouts.items) |at| self.here(at);
                 try self.spillLoop(p);
                 try self.call(self.hooks.iterator_commit.?, p.head);
+                try self.word(0x7100001f | (@as(u32, @backingInt(bc.Status.taken)) << 10));
+                try self.jump(.eq, p.iterator_exit);
             } else {
                 try self.spillLoop(p);
                 try self.jumpTo(p.tail + 1);
@@ -4065,9 +4385,13 @@ pub const Assembler = struct {
     }
     pub fn recursiveStart(self: *Assembler, p: *const @import("jit_function.zig").Plan, guards: *std.ArrayList(u32), memo: ?*@import("jit_function.zig").Memo) !void {
         const a = self.allocator;
-        try self.frame(p.binding);
-        try self.invoke(@intFromPtr(self.hooks.recursive_guard.?));
-        try self.word(0x7100001f);
+        if (p.tail_guard) |tail_info| {
+            try self.callLoop(tail_info, &@import("jit_function.zig").TailGuard.check);
+        } else {
+            try self.frame(p.binding);
+            try self.invoke(@intFromPtr(self.hooks.recursive_guard.?));
+            try self.word(0x7100001f);
+        }
         try guards.append(a, try self.branch(.eq));
         try self.word(0x2a0003eb); // mov w11,w0
         try self.word(0xaa1f03e8); // mov x8,xzr
@@ -4091,6 +4415,11 @@ pub const Assembler = struct {
             try self.memory(.ldr, 0, 22, self.hooks.recursive_hits.?);
             try self.word(0x8b080000);
             try self.memory(.str, 0, 22, self.hooks.recursive_hits.?);
+            if (p.tail_guard != null) if (self.hooks.tail_calls) |counter| {
+                try self.memory(.ldr, 0, 22, counter);
+                try self.word(0x8b080000);
+                try self.memory(.str, 0, 22, counter);
+            };
         }
         try self.loadImm(0, 0);
         try self.jumpTo(bc.none);
@@ -4129,7 +4458,7 @@ pub const Assembler = struct {
         try self.floatConstant(fp(dst), val);
     }
     pub fn recursiveOp(self: *Assembler, op: Op, dst: u8, x: u8, y: u8) !void {
-        if (bitwise(op)) return self.integerOp(op, fp(dst), fp(x), fp(y), null);
+        if (op.bitwise()) return self.integerOp(op, fp(dst), fp(x), fp(y), null);
         if (op == .inc or op == .dec) try self.floatConstant(31, V.int(1));
         try self.floatOp(op, fp(dst), fp(x), fp(y));
     }
@@ -4160,6 +4489,10 @@ pub const Assembler = struct {
         try self.word(0xd10003ff | (recursiveBytes(mask) << 10)); // sub sp,sp,bytes
         try self.memory(.str, 30, 31, 0);
         try self.recursiveSpills(mask, true);
+    }
+    // Tail edges share the recursion count and never push a return address.
+    pub fn recursiveTail(self: *Assembler) !void {
+        if (self.hooks.inline_counters) try self.word(0x91000508); // add x8,x8,#1
     }
     pub fn recursiveCall(self: *Assembler, head: u32, mask: u16, memo: bool) !void {
         try self.word(0x91000508); // add x8,x8,#1
@@ -4279,8 +4612,14 @@ pub const Assembler = struct {
     fn gp(slot: u8) u32 {
         return ([_]u32{ 14, 15, 16, 17, 12, 13 })[slot];
     }
+    pub fn nonUnit(self: *Assembler, slot: u8) !u32 {
+        try self.word(0x1e6e1000); // fmov d0, #1.0
+        try self.fcmp(fp(slot), 0);
+        return self.branch(.ne);
+    }
+
     pub fn scalar(self: *Assembler, node: loop.Node, lhs: loop.Node, rhs: loop.Node) !void {
-        if (bitwise(node.op)) {
+        if (node.op.bitwise()) {
             const immediate = if (rhs.op == .constant) @import("text.zig").toUint32(rhs.value.asNum()) else null;
             return self.integerOp(node.op, fp(node.slot), fp(lhs.slot), fp(rhs.slot), immediate);
         }
@@ -4308,6 +4647,13 @@ pub const Assembler = struct {
         try self.loadImm(1, if (@TypeOf(p) == u64) p else @intFromPtr(p));
         try self.invoke(@intFromPtr(hook));
         try self.word(0x7100001f);
+    }
+    pub fn branchBuiltin(self: *Assembler, p: u64, hook: anytype, end: Index) !void {
+        try self.callLoop(p, hook);
+        try self.word(0x7100001f | (@as(u32, @backingInt(bc.Status.taken)) << 10));
+        try self.jump(.eq, end);
+        try self.word(0x7100001f);
+        try self.jump(.ne, bc.none);
     }
     pub fn programCall(self: *Assembler, p: anytype, hook: anytype) !void {
         try self.callLoop(p, hook);

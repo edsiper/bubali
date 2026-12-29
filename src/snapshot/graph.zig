@@ -105,7 +105,47 @@ const closure_fields = .{ "lexical_this", "lexical_target", "super_owner", "home
 const generator_fields = .{ "callee", "async_fn", "pc", "resume_reg", "promise", "state" };
 const temporal_fields = .{ "kind", "ns", "calendar", "duration" };
 
-fn saveObject(vm: *VM, w: *Writer, programs: *const Programs, obj: *const Object) Error!void {
+// Version 2 writes one byte per flag, including a final reserved byte.
+// Keep that order independent of the heap's packed layout. Page-local
+// allocation state and write barriers belong to the current heap only.
+const ArrayFlags = @FieldType(Object, "array_flags");
+const flag_fields = .{
+    "length_writable",     "joining", "sealed",         "frozen",    "watched",
+    "intrinsic_prototype", "profile", "sparse_indices", "had_holes", "console",
+    "initial_dense",
+};
+
+fn writeFlags(w: *Writer, flags: ArrayFlags) Error!void {
+    inline for (flag_fields) |field| try w.write(@field(flags, field));
+    try w.int(u8, 0);
+}
+
+fn readFlags(r: *Reader) Error!ArrayFlags {
+    var flags: ArrayFlags = .{};
+    inline for (flag_fields) |field| @field(flags, field) = try r.read(@FieldType(ArrayFlags, field));
+    if (try r.int(u8) != 0 or flags.joining) return error.InvalidSnapshot;
+    flags.watched = false;
+    return flags;
+}
+
+test "version two object flags exclude heap-local state" {
+    const a = std.testing.allocator;
+    var w = Writer{ .a = a, .scratch = a };
+    defer w.buf.deinit(a);
+    try writeFlags(&w, .{ .profile = .double, .had_holes = true, .console = .context, .fresh_batch = true, .store_barrier = true });
+    const bytes = [_]u8{ 1, 0, 0, 0, 0, 0, 1, 0, 1, 2, 0, 0 };
+    try std.testing.expectEqualSlices(u8, &bytes, w.buf.items);
+    var r = Reader{ .data = &bytes };
+    const flags = try readFlags(&r);
+    try std.testing.expect(flags.had_holes and flags.profile == .double and flags.console == .context);
+    try std.testing.expect(!flags.fresh_batch and !flags.store_barrier and r.remaining() == 0);
+    w.buf.items[bytes.len - 1] = 1;
+    var invalid = Reader{ .data = w.buf.items };
+    try std.testing.expectError(error.InvalidSnapshot, readFlags(&invalid));
+}
+
+fn saveObject(vm: *VM, w: *Writer, programs: *const Programs, obj: *Object) Error!void {
+    try obj.materializeFields(vm);
     if (obj.realm != vm.realm or obj.array_flags.joining) return error.UnsupportedSnapshotState;
     const kind: mem.DataKind = obj.data;
     try w.write(kind);
@@ -122,8 +162,8 @@ fn saveObject(vm: *VM, w: *Writer, programs: *const Programs, obj: *const Object
         },
         .function => |f| {
             try w.write(try programs.id(f.code));
-            try w.values(f.captures);
-            inline for (closure_fields) |field| try w.value(@field(f, field));
+            try w.values(f.context.captures);
+            inline for (closure_fields) |field| try w.value(@field(f.context, field));
         },
         .generator => |g| {
             if (g.state == .running) return error.SnapshotBusy;
@@ -161,20 +201,39 @@ fn saveObject(vm: *VM, w: *Writer, programs: *const Programs, obj: *const Object
             inline for (temporal_fields) |field| try w.write(@field(t, field));
             try w.bytes(t.tz.id);
         },
-        inline .iterator, .helper, .async_array => |payload| try w.write(payload.*),
-        inline .resources, .weak_ref, .registry, .bound, .boxed, .date, .async_hook, .promise, .capability, .proxy => |payload| try w.write(payload),
+        .iterator => |it| {
+            // Store the original holder list below. A receiver's shape
+            // ID is valid only in this heap, so resume by descriptor.
+            var saved = it.*;
+            if (it.kind == .enumerate) {
+                saved.next_method = V.undef;
+                saved.extra = V.undef;
+            }
+            try w.write(saved);
+        },
+        inline .helper, .async_array => |payload| try w.write(payload.*),
+        inline .resources, .weak_ref, .registry, .bound, .boxed, .date, .async_hook, .proxy => |payload| try w.write(payload),
+        inline .promise, .capability => |payload| try w.write(payload.*),
         else => return error.UnsupportedSnapshotState,
     }
     try w.value(obj.proto);
-    try w.write(obj.extensible);
-    try w.write(obj.html_dda);
-    try w.write(obj.array_flags);
-    try w.write(obj.length);
-    try w.values(obj.items.items);
+    try w.write(obj.flags.extensible);
+    try w.write(obj.flags.html_dda);
+    try writeFlags(w, obj.array_flags);
+    try w.write(obj.indexedLength());
+    if (obj.data == .iterator and obj.data.iterator.kind == .enumerate) {
+        var holders: [2]V = undefined;
+        try w.values(@import("../iterator.zig").enumerationHolders(obj, &holders));
+    } else try w.values(obj.itemSlice());
     try w.count(obj.props.count());
     for (obj.props.keys(), 0..) |key, i| {
         try w.bytes(key);
-        try w.write(obj.props.at(i));
+        // Keep the wire format independent of deferred allocation. Writing
+        // the completed descriptor enqueues its prototype in the same graph.
+        const d = obj.props.at(i);
+        if (d.value.is(V.empty) and obj.data == .function and eq(key, "prototype")) {
+            try w.write(try @import("../objects.zig").materializePrototype(vm, obj, d));
+        } else try w.write(d);
     }
 }
 
@@ -203,7 +262,9 @@ pub const Fresh = struct {
                 // The disposable realm's property tables have no readers.
                 // Free them before reserving space for the incoming graph.
                 obj.resetProperties(&vm.heap);
-                if (obj.data == .ordinary) try fresh.ordinary.append(a, obj);
+                // Incoming ordinary objects can carry private state. Only
+                // reuse allocations with space for an auxiliary list.
+                if (obj.data == .ordinary and obj.header.storage == .normal) try fresh.ordinary.append(a, obj);
             }
         }
         return fresh;
@@ -425,25 +486,25 @@ fn loadGenerator(vm: *VM, g: *mem.Suspension, r: *Reader) Error!void {
 fn loadItems(vm: *VM, obj: *Object, r: *Reader) Error!void {
     const heap = &vm.heap;
     const n = try r.count(8);
-    if (obj.elements == .dynamic) obj.items.deinit(heap.payloadAllocator());
-    obj.items = .empty;
-    obj.elements = .dynamic;
+    if (obj.elementStorage() == .dynamic) obj.itemList().deinit(heap.payloadAllocator());
+    obj.itemList().* = .empty;
+    if (obj.data == .array) obj.data.array.elements = .dynamic;
     switch (obj.data) {
         .map, .set, .weak_map, .weak_set => {
             if (n % 2 != 0) return error.InvalidSnapshot;
             // Keep tombstones. A live iterator still refers to positions
             // in this vector. Rebuild the hash index using the new keys.
             const table = obj.collection();
-            try obj.items.ensureTotalCapacityPrecise(heap.payloadAllocator(), n);
+            try obj.itemList().ensureTotalCapacityPrecise(heap.payloadAllocator(), n);
             for (0..n / 2) |_| {
                 const key = try r.value();
                 const value = try r.value();
                 if (key.is(V.empty)) {
                     if (!value.is(V.empty)) return error.InvalidSnapshot;
-                    obj.items.appendSliceAssumeCapacity(&.{ key, value });
+                    obj.itemList().appendSliceAssumeCapacity(&.{ key, value });
                 } else {
                     if ((obj.data == .weak_map or obj.data == .weak_set) and !key.isObject() and key.tag() != .symbol) return error.InvalidSnapshot;
-                    if (table.get(obj.items.items, key) != null) return error.InvalidSnapshot;
+                    if (table.get(obj.itemSlice(), key) != null) return error.InvalidSnapshot;
                     try table.put(heap, obj, key, value);
                 }
             }
@@ -454,9 +515,9 @@ fn loadItems(vm: *VM, obj: *Object, r: *Reader) Error!void {
             if (n <= @import("../shapes.zig").inline_count) {
                 var items: [@import("../shapes.zig").inline_count]V = undefined;
                 for (items[0..n]) |*v| v.* = try r.value();
-                const length = obj.length;
+                const length = obj.indexedLength();
                 try obj.initElements(heap, items[0..n], n, null);
-                obj.length = length;
+                obj.data.array.length = length;
                 return;
             }
         },
@@ -464,8 +525,8 @@ fn loadItems(vm: *VM, obj: *Object, r: *Reader) Error!void {
         .registry, .function => if (n % 3 != 0) return error.InvalidSnapshot,
         else => {},
     }
-    try obj.items.ensureTotalCapacityPrecise(heap.payloadAllocator(), n);
-    for (0..n) |_| obj.items.appendAssumeCapacity(try r.value());
+    try obj.itemList().ensureTotalCapacityPrecise(heap.payloadAllocator(), n);
+    for (0..n) |_| obj.itemList().appendAssumeCapacity(try r.value());
 }
 
 fn sameKeys(obj: *Object, original: Reader, n: usize) Error!bool {
@@ -515,11 +576,11 @@ fn fill(vm: *VM, value: V, r: *Reader) Error!void {
     switch (obj.data) {
         .native => |n| n.data = try r.value(),
         .function => |f| {
-            for (f.captures) |*capture| {
+            for (f.context.captures) |*capture| {
                 capture.* = try r.value();
                 if (capture.tag() != .cell) return error.InvalidSnapshot;
             }
-            inline for (closure_fields) |field| @field(f, field) = try r.value();
+            inline for (closure_fields) |field| @field(f.context, field) = try r.value();
         },
         .generator => |g| try loadGenerator(vm, g, r),
         .intl => |s| try locale.load(vm, r, s),
@@ -527,18 +588,22 @@ fn fill(vm: *VM, value: V, r: *Reader) Error!void {
         .buffer => |buf| buf.detach_key = try r.value(),
         .view => try loadView(obj, r),
         inline .iterator, .helper, .async_array => |payload| payload.* = try r.read(@TypeOf(payload.*)),
-        inline .resources, .weak_ref, .registry, .bound, .boxed, .date, .async_hook, .promise, .capability, .proxy => |*payload| payload.* = try r.read(@TypeOf(payload.*)),
+        inline .resources, .weak_ref, .registry, .bound, .boxed, .date, .async_hook, .proxy => |*payload| payload.* = try r.read(@TypeOf(payload.*)),
+        inline .promise, .capability => |payload| payload.* = try r.read(@TypeOf(payload.*)),
         else => {},
     }
     obj.proto = try r.value();
     if (!obj.proto.is(V.nil) and !obj.proto.isObject()) return error.InvalidSnapshot;
-    obj.extensible = try r.read(bool);
-    obj.html_dda = try r.read(bool);
-    obj.array_flags = try r.read(@TypeOf(obj.array_flags));
-    if (obj.array_flags.joining or obj.array_flags.reserved != 0) return error.InvalidSnapshot;
-    obj.array_flags.watched = false;
-    obj.store_barrier = obj.array_flags.frozen;
-    obj.length = try r.int(u32);
+    obj.flags.extensible = try r.read(bool);
+    obj.flags.html_dda = try r.read(bool);
+    obj.array_flags = try readFlags(r);
+    obj.array_flags.store_barrier = obj.array_flags.frozen;
+    const length = try r.int(u32);
+    switch (obj.data) {
+        .array => obj.data.array.length = length,
+        .arguments => obj.data.arguments = length,
+        else => if (length != 0) return error.InvalidSnapshot,
+    }
     try loadItems(vm, obj, r);
     try loadProperties(vm, obj, r);
     obj.header.revision = 0;
@@ -550,7 +615,7 @@ fn validateNative(obj: *Object) Error!void {
     switch (n.family) {
         .promise_resolver => {
             if (!is(n.data, .array)) return error.InvalidSnapshot;
-            const slots = Object.from(n.data).items.items;
+            const slots = Object.from(n.data).itemSlice();
             if (slots.len != 1 or (!slots[0].is(V.undef) and !is(slots[0], .promise))) return error.InvalidSnapshot;
         },
         .promise_executor => if (!is(n.data, .capability)) return error.InvalidSnapshot,
@@ -561,17 +626,17 @@ fn validateNative(obj: *Object) Error!void {
         .promise_handler => {
             if (eq(n.name, "iteratorResult") or eq(n.name, "missingThrow") or eq(n.name, "rejectIterator")) return;
             if (!is(n.data, .array)) return error.InvalidSnapshot;
-            const slots = Object.from(n.data).items.items;
+            const slots = Object.from(n.data).itemSlice();
             if (eq(n.name, "finallyFulfill") or eq(n.name, "finallyReject") or eq(n.name, "restore")) {
                 if (slots.len != 2) return error.InvalidSnapshot;
             } else {
                 if (!eq(n.name, "fulfillElement") and !eq(n.name, "rejectElement")) return error.InvalidSnapshot;
                 if (slots.len != 3 or !is(slots[0], .array)) return error.InvalidSnapshot;
-                const state = Object.from(slots[0]).items.items;
+                const state = Object.from(slots[0]).itemSlice();
                 if (state.len < 4 or !state[1].isObject() or !state[3].isString()) return error.InvalidSnapshot;
                 if (slots[1].isNumber()) {
                     const index = slots[1].asNum();
-                    if (!(index >= 0 and index < @as(f64, @floatFromInt(Object.from(state[1]).items.items.len))) or @trunc(index) != index) return error.InvalidSnapshot;
+                    if (!(index >= 0 and index < @as(f64, @floatFromInt(Object.from(state[1]).itemSlice().len))) or @trunc(index) != index) return error.InvalidSnapshot;
                 } else if (!slots[1].isString() and slots[1].tag() != .symbol) return error.InvalidSnapshot;
             }
         },
@@ -614,7 +679,7 @@ fn validateChains(nodes: []const V, comptime prototypes: bool) Error!void {
 }
 
 fn validateObject(obj: *Object) Error!void {
-    const items = obj.items.items;
+    const items = obj.itemSlice();
     switch (obj.data) {
         .native => try validateNative(obj),
         .intl => try locale.validate(obj),
@@ -653,7 +718,7 @@ fn validateObject(obj: *Object) Error!void {
         .async_array => |state| if (!is(state.output, .promise)) return error.InvalidSnapshot,
         .async_hook => if (items.len != 4) return error.InvalidSnapshot,
         .weak_ref => |v| if (!v.is(V.undef) and !v.isObject() and v.tag() != .symbol) return error.InvalidSnapshot,
-        .array => if (obj.length < items.len) return error.InvalidSnapshot,
+        .array => if (obj.indexedLength() < items.len) return error.InvalidSnapshot,
         .boxed => |v| if (v.isObject() or v.nullish() or v.tag() == .cell or v.is(V.empty)) return error.InvalidSnapshot,
         else => {},
     }

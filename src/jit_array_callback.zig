@@ -9,27 +9,40 @@ const Object = @import("heap.zig").Object;
 const V = bc.Value;
 
 pub fn canIterate(recv: V, callback: V) bool {
-    if (!recv.isObject() or !callback.isObject() or Object.from(callback).function_code == null) return false;
+    if (!recv.isObject() or !callback.isObject() or Object.from(callback).functionCode() == null) return false;
     const a = Object.from(recv);
-    return a.data == .array and !a.array_flags.sparse_indices and a.length == a.items.items.len;
+    return a.data == .array and !a.array_flags.sparse_indices and a.indexedLength() == a.itemSlice().len;
 }
 
 fn forEach(f: *rt.Frame, recv: V, callback: V, id: u32) rt.Error!void {
     const vm = f.vm;
     const a = Object.from(recv);
-    const len = a.length;
-    for (0..len) |i| {
-        // A callback can replace the backing allocation, create a hole,
-        // change the prototype or convert an element into an accessor.
-        if (a.header.revision != id or a.array_flags.sparse_indices or i >= a.length or i >= a.items.items.len or a.items.items[i].is(V.empty)) {
-            vm.stats.iteration_resumes += 1;
-            f.code.insts[f.pc].feedback = .generic;
-            f.code.tiering.invalidated = true;
-            try arrays.finishForEach(vm, recv, callback, i, len);
-            f.deopt_requested = true;
-            return;
+    const len = a.indexedLength();
+    const rooted = vm.canRootCallback(callback);
+    var i: usize = 0;
+    {
+        var inputs = [_]V{ V.undef, V.undef, recv };
+        var scope = rt.CallbackScope{ .roots = .{ .values = &.{callback}, .args = &inputs } };
+        if (rooted) scope.enter(vm);
+        defer if (rooted) scope.leave(vm);
+        while (i < len) : (i += 1) {
+            // A callback can replace the backing allocation, create a hole,
+            // change the prototype or convert an element into an accessor.
+            if (a.header.revision != id or a.array_flags.sparse_indices or i >= a.indexedLength() or
+                i >= a.itemSlice().len or a.itemSlice()[i].is(V.empty)) break;
+            inputs[0] = a.itemSlice()[i];
+            inputs[1] = V.int(i);
+            _ = try execution.nativeCallback(vm, callback, &inputs);
         }
-        _ = try execution.nativeCallback(vm, callback, &.{ a.items.items[i], V.int(i), recv });
+    }
+    if (i != len) {
+        vm.stats.iteration_resumes += 1;
+        f.code.insts[f.pc].feedback = .generic;
+        f.code.tiering.invalidated = true;
+        // The ordinary property walk may itself call arbitrary getters.
+        try arrays.finishForEach(vm, recv, callback, i, len, rooted);
+        f.deopt_requested = true;
+        return;
     }
     vm.stats.packed_iterations += 1;
 }
@@ -58,8 +71,8 @@ pub fn stub(comptime op: bc.Intrinsic) @import("jit.zig").Stub {
                 return .deopt;
             }
             const id = if (sorting) 0 else vm.heap.revision(Object.from(recv)) orelse return execution.callFallback(ptr, pc);
-            // Retain the native frame for stack capture. The scratch values
-            // are local to the method, so block collection until it returns.
+            // Retain the native frame for stack capture. Only a scope
+            // holding all live inputs can release this collection block.
             {
                 const saved = f.callback;
                 vm.call_depth += 1;

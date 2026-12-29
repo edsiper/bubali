@@ -386,9 +386,7 @@ pub const Inline = struct {
         const result = body[tail + 1].b;
         var slots: [limit]?Argument = @splat(null);
         for (0..params.count) |i| {
-            const arg = Argument{ .reg = site.d + @as(bc.Index, @intCast(i)) };
-            slots[3 + i] = arg;
-            slots[params.temporary + i] = arg;
+            slots[3 + i] = .{ .reg = site.d + @as(bc.Index, @intCast(i)) };
         }
         for (body[params.end..body[tail].a]) |ins| {
             switch (ins.op) {

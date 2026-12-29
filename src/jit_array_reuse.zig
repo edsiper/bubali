@@ -1,0 +1,103 @@
+//! Reuse an array and its one-field wrapper at a private construction
+//! site. A typical example is an inlined local work list. Both objects
+//! are real, so a guard failure can expose them through the usual
+//! recovery recipes. Only a successful return can offer them for reuse.
+const std = @import("std");
+const ir = @import("jit_inline.zig");
+const Id = ir.Id;
+const Set = std.StaticBitSet(ir.max_values);
+
+fn include(set: *Set, from: Id, to: Id) bool {
+    if (to == 0 or !set.isSet(from) or set.isSet(to)) return false;
+    set.set(to);
+    return true;
+}
+
+const Field = struct { key: []const u8, values: *Set };
+
+// Follow scheduled copies as well as phis. A merged result may be
+// private on only one arm. Check all its uses even in that case.
+// On the first pass collect the IDs of the array in the only own field.
+fn aliases(g: *const ir.Graph, set: *Set, field: ?Field) bool {
+    for (0..5) |_| {
+        var changed = false;
+        for (g.aliases.items) |a| {
+            if (include(set, a.source, a.id)) changed = true;
+            if (include(set, a.id, a.source)) changed = true;
+        }
+        for (g.steps.items) |s| switch (s.op) {
+            .join => |join| {
+                var incoming: ?*const ir.Edge = join.edges;
+                while (incoming) |edge| : (incoming = edge.next) {
+                    for (edge.slots, join.results) |input, phi| {
+                        if (include(set, input, phi)) changed = true;
+                    }
+                }
+            },
+            .header => |loop| for (loop.phi) |phi| {
+                if (include(set, phi.input, phi.result) or include(set, phi.next, phi.result)) changed = true;
+            },
+            .copy => if (include(set, s.x, s.result)) {
+                changed = true;
+            },
+            .field => |f| {
+                if (!set.isSet(s.x)) continue;
+                if (field) |own| {
+                    if (!std.mem.eql(u8, f.key, own.key) or f.inherited != null or s.result == 0) return false;
+                    own.values.set(s.result);
+                } else if (!std.mem.eql(u8, f.key, "length")) return false;
+            },
+            else => {},
+        };
+        if (!changed) return true;
+    }
+    return false;
+}
+
+fn staysPrivate(g: *const ir.Graph, root: Id, key: []const u8) bool {
+    var wrapper = Set.empty;
+    var array = Set.empty;
+    wrapper.set(root);
+    if (!aliases(g, &wrapper, .{ .key = key, .values = &array }) or array.count() == 0) return false;
+    if (!aliases(g, &array, null)) return false;
+    var either = wrapper;
+    either.setUnion(array);
+    if (either.isSet(g.result) or either.isSet(g.construction_receiver)) return false;
+
+    // The only permitted mutation is a push or pop on the child.
+    // Reject publication as data, including hidden helper arguments.
+    var inputs: [ir.max_values]Id = @splat(0);
+    for (g.steps.items) |*s| {
+        if (s.op == .tail_invoke or either.isSet(s.y) or either.isSet(s.z)) return false;
+        s.keepInputs(&inputs, 1);
+        if (!either.isSet(s.x)) continue;
+        switch (s.op) {
+            .field, .copy, .object => {},
+            .property => |p| {
+                if (wrapper.isSet(s.x) and std.mem.eql(u8, p.key, key)) return false;
+                if (p.path.depth == 0) return false;
+                for (p.alternatives) |alt| if (alt.depth == 0) return false;
+            },
+            .resize => if (wrapper.isSet(s.x)) return false,
+            else => return false,
+        }
+    }
+    var ids = either.iterator(.{});
+    while (ids.next()) |id| if (inputs[id] != 0) return false;
+    return true;
+}
+
+/// Reserve at most one slot in the native frame. Avoid changing the
+/// element history visible to developer intrinsics.
+pub fn candidate(g: *const ir.Graph, steps: []const ir.Step) ?usize {
+    if (g.loops == 0 or g.tier_controls or g.next_pc != @import("bytecode.zig").none) return null;
+    for (steps, 0..) |s, i| {
+        if (s.op != .construct or s.result == 0 or s.y != 0) continue;
+        const a = s.op.construct;
+        if (a.program != .array or a.program.array.count != 0 or a.parents.items.len != 1) continue;
+        const parent = a.parents.items[0];
+        if (parent.fields.len != 0 or parent.program.count != 1 or parent.program.sparse) continue;
+        if (staysPrivate(g, s.result, parent.program.names[0])) return i;
+    }
+    return null;
+}

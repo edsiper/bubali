@@ -208,7 +208,7 @@ pub fn run(ptr: *anyopaque, bits: u64) callconv(.c) bc.Status {
     const value = regs[plan.data];
     if (!value.isObject()) return .deopt;
     const obj = Object.from(value);
-    const kind = obj.direct_kind;
+    const kind = obj.directKind();
     switch (kind) {
         .int8, .uint8, .int16, .uint16, .int32, .uint32 => {},
         else => return .deopt,

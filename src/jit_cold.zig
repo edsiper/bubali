@@ -6,7 +6,7 @@ const bc = @import("bytecode.zig");
 const rt = @import("vm.zig");
 
 pub fn unobserved(code: *const bc.Code, ins: bc.Inst, numbers: []const bool) bool {
-    if (code.baseline == null or code.heat <= 1 or ins.feedback != .cold) return false;
+    if (!code.hasFeedback() or code.heat <= 1 or ins.feedback != .cold) return false;
     switch (code.kind) {
         .function, .method, .arrow => {},
         else => return false,
@@ -32,7 +32,7 @@ pub fn collect(ptr: *anyopaque, pc: bc.Index) callconv(.c) bc.Status {
 /// Stop at every possible join and exclude calls, loop transfers and
 /// suspension points. The removed instructions cannot be resume targets.
 pub fn handlerEnd(code: *const bc.Code, joins: []const bool, pc: bc.Index) bc.Index {
-    if (code.baseline == null or code.heat <= 1 or code.generator or code.async_fn or
+    if (!code.hasFeedback() or code.heat <= 1 or code.generator or code.async_fn or
         code.insts[pc].feedback != .cold or pc == 0 or !joins[pc]) return pc;
     switch (code.kind) {
         .function, .method, .arrow, .constructor, .derived => {},

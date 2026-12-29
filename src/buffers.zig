@@ -136,7 +136,7 @@ pub fn alloc(vm: *VM, size: usize, maximum: ?usize, shared: bool) Error!V {
         try vm.heap.checkGrowth(maximum orelse size);
         // Mapping, clearing and releasing pages.
         try vm.work(4096 + (maximum orelse size) / 2);
-        const block = try @import("shared.zig").Block.create(vm.a, size, maximum);
+        const block = try @import("shared.zig").Block.create(vm.sharedAllocator(), size, maximum);
         errdefer block.release();
         return sharedObject(vm, block);
     }

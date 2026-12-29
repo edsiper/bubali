@@ -659,7 +659,7 @@ test "SSA cross-script calls retain their callee through collection and release 
         \\function callHandler(o){return handler(o)+1}
         \\callHandler
     , "consumer.js");
-    const code = Object.from(top).function_code.?;
+    const code = Object.from(top).functionCode().?;
     _ = try vm.eval(
         \\handler=(function(k){
         \\  function read(o){return o.x+k}
@@ -731,7 +731,7 @@ test "SSA changing exit sites allow a fresh outer context without reopening the 
         \\for(let i=0;i<350;i++)attempt(obj,0);
         \\attempt
     , "train.js");
-    const code = @import("heap.zig").Object.from(closure).function_code.?;
+    const code = @import("heap.zig").Object.from(closure).functionCode().?;
     const first = try vm.eval("attempt(obj,1);attempt(obj,1);attempt(obj,1);attempt(obj,1)", "first.js");
     try std.testing.expectEqual(-5, first.asNum());
     const second = try vm.eval("attempt(obj,2);attempt(obj,2);attempt(obj,2);attempt(obj,2)", "second.js");
@@ -765,7 +765,7 @@ test "SSA repeated receiver misses leave independent outer callers eligible" {
         \\for(let i=0;i<350;i++)attempt(obj,good);
         \\attempt
     , "warm.js");
-    const code = @import("heap.zig").Object.from(closure).function_code.?;
+    const code = @import("heap.zig").Object.from(closure).functionCode().?;
     for (0..2) |_| {
         const miss = try vm.eval("attempt(obj,null);attempt(obj,null);attempt(obj,null);attempt(obj,null)", "outside.js");
         try std.testing.expectEqual(-1, miss.asNum());

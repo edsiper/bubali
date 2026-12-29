@@ -1113,7 +1113,7 @@ test "SSA old receivers skip barriers for tagged numbers and singletons without 
     , "old-fields.js");
     try std.testing.expect(vm.stats.ssa_hits > 300);
     try vm.collect();
-    try std.testing.expect(Object.from(owner).clean);
+    try std.testing.expect(Object.from(owner).flags.clean);
     const hits = vm.stats.ssa_hits;
     const exits = vm.stats.inline_bailouts;
     const value = try vm.eval(
@@ -1124,9 +1124,9 @@ test "SSA old receivers skip barriers for tagged numbers and singletons without 
     try std.testing.expectEqual(403, value.asNum());
     try std.testing.expect(vm.stats.ssa_hits >= hits + 3);
     try std.testing.expectEqual(exits, vm.stats.inline_bailouts);
-    try std.testing.expect(Object.from(owner).clean);
+    try std.testing.expect(Object.from(owner).flags.clean);
     _ = try vm.eval("run(box,0,{x:42},1)", "old-reference.js");
-    try std.testing.expect(!Object.from(owner).clean);
+    try std.testing.expect(!Object.from(owner).flags.clean);
     try std.testing.expectEqual(exits, vm.stats.inline_bailouts);
     try vm.requestCollection(true);
     try vm.requestCollection(true);
@@ -1155,7 +1155,7 @@ test "SSA enrollment preserves spilled values through overflow and later getter 
     , "old-live-fields.js");
     try std.testing.expect(vm.stats.ssa_hits > 300);
     try vm.collect();
-    try std.testing.expect(Object.from(owner).clean);
+    try std.testing.expect(Object.from(owner).flags.clean);
     const set = vm.realm.remembered;
     const hits = vm.stats.ssa_hits;
     const exits = vm.stats.inline_bailouts;
@@ -1170,14 +1170,14 @@ test "SSA enrollment preserves spilled values through overflow and later getter 
     try std.testing.expect(vm.stats.ssa_hits > hits);
     try std.testing.expectEqual(exits, vm.stats.inline_bailouts);
     try std.testing.expect(set.overflow);
-    try std.testing.expect(!Object.from(owner).clean);
+    try std.testing.expect(!Object.from(owner).flags.clean);
     set.allocator = std.testing.allocator;
     try vm.requestCollection(true);
     try vm.requestCollection(true);
     try std.testing.expect(!set.overflow);
     try std.testing.expectEqual(23, (try vm.eval("box.same.x", "survived.js")).asNum());
     try vm.collect();
-    try std.testing.expect(Object.from(owner).clean);
+    try std.testing.expect(Object.from(owner).flags.clean);
     const observed = try vm.eval(
         \\let reads=0;
         \\let total=run(box,data,{x:32},{get y(){reads++;return box.count}},1);
@@ -1201,7 +1201,7 @@ test "SSA growing property feedback refreshes a sparse miss and bounds polymorph
         \\run
     , "training-shape.js");
     try std.testing.expect(vm.stats.ssa_hits > 300);
-    const code = @import("heap.zig").Object.from(closure).function_code.?;
+    const code = @import("heap.zig").Object.from(closure).functionCode().?;
     const exits = vm.stats.inline_bailouts;
     const first = try vm.eval("run(s,b,1);run(s,a,100);run(s,b,1)", "second-shape.js");
     try std.testing.expectEqual(504, first.asNum());

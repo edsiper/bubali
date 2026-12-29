@@ -18,7 +18,7 @@ pub const min_source = 60;
 /// A larger function is compiled at once. It is usually a module wrapper that
 /// is about to run, and compiling it later means parsing it twice. The
 /// functions inside it are still deferred.
-pub const max_source = 4 * 1024;
+pub const max_source = 64 * 1024;
 
 /// Enough of the parser and compiler state to repeat the same compilation.
 pub const Deferred = struct {
@@ -37,7 +37,7 @@ pub const Deferred = struct {
 /// A captured binding, in the same order as the function's capture list.
 pub const Outer = struct {
     name: Name,
-    binding_name: Name,
+    lexical: bool,
     immutable: bool,
     immutable_module: bool,
     named_fn: bool,

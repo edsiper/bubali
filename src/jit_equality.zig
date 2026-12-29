@@ -1,6 +1,7 @@
 //! Equality feedback distinguishes identity comparisons from operations
 //! that can invoke ToPrimitive. Failed assumptions resume at the original
 //! comparison before either operand has been coerced.
+const std = @import("std");
 const bc = @import("bytecode.zig");
 const rt = @import("vm.zig");
 const ops = @import("operations.zig");
@@ -13,14 +14,78 @@ pub fn strict(op: bc.Op) bool {
     return op == .strict_eq or op == .strict_ne;
 }
 
+const LiteralOperand = struct { value: V, other: bc.Index };
+
+/// Find the last write to each operand in this basic block. A literal
+/// on the left can precede several loads, as in null == x.child.value.
+/// Leave those loads (including any getter calls) in their original order.
+pub fn literalOperand(code: *const bc.Code, joins: []const bool, at: usize, ins: bc.Inst) ?LiteralOperand {
+    var i = at;
+    var left = true;
+    var right = true;
+    while (i > 0 and at - i < 8 and !joins[i]) : (i -= 1) {
+        const prev = &code.insts[i - 1];
+        // Only cross instructions with a single, known destination.
+        switch (prev.op) {
+            .constant, .read_local, .read_up, .argument, .move, .read_global, .get, .callee => {},
+            else => break,
+        }
+        if (left and prev.a == ins.b) {
+            if (prev.op == .constant) return .{ .value = code.constants[prev.b], .other = ins.c };
+            left = false;
+        }
+        if (right and prev.a == ins.c) {
+            if (prev.op == .constant) return .{ .value = code.constants[prev.b], .other = ins.b };
+            right = false;
+        }
+        if (!left and !right) break;
+    }
+    return null;
+}
+
+/// A short string constant can be compared with one or two machine
+/// loads. The first and last words may overlap. Both lie entirely inside
+/// the string, including when the other operand is a view into a buffer.
+pub const ShortString = struct {
+    len: u8,
+    width: u8,
+    first: u64,
+    last: u64,
+
+    pub fn init(value: V) ?ShortString {
+        if (!value.isString()) return null;
+        const bytes = value.bytes();
+        if (bytes.len > 16) return null;
+        inline for (.{ u64, u32, u16, u8 }) |T| {
+            const n = @sizeOf(T);
+            if (bytes.len >= n) return .{
+                .len = @intCast(bytes.len),
+                .width = n,
+                .first = std.mem.readInt(T, bytes[0..n], .little),
+                .last = std.mem.readInt(T, bytes[bytes.len - n ..][0..n], .little),
+            };
+        }
+        return .{ .len = 0, .width = 0, .first = 0, .last = 0 };
+    }
+
+    const Source = @import("jit_resume.zig").Source;
+    const Pair = struct { other: Source, text: ShortString };
+
+    pub fn pair(x: Source, y: Source) ?Pair {
+        if (x == .literal) if (init(x.literal)) |s| return .{ .other = y, .text = s };
+        if (y == .literal) if (init(y.literal)) |s| return .{ .other = x, .text = s };
+        return null;
+    }
+};
+
 const String = @import("value.zig").String;
-pub const interned_offset: u32 = @offsetOf(String, "header") + @offsetOf(@import("value.zig").Header, "interned");
+pub const interned_offset: u32 = @offsetOf(String, "header") + @offsetOf(@import("value.zig").Header, "storage");
 pub const ownerOffset = String.ownerOffset;
 
 fn commonPool(l: V, r: V) bool {
     const a = l.ptr(String);
     const b = r.ptr(String);
-    if (!a.header.interned or !b.header.interned) return false;
+    if (a.header.storage != .interned or b.header.storage != .interned) return false;
     const owner = a.storage.large.source.owner orelse return false;
     return owner == b.storage.large.source.owner;
 }
@@ -174,8 +239,8 @@ pub fn nullCapture(vm: *rt.Engine, code: *const bc.Code, ins: bc.Inst, prev: bc.
     const frame = vm.frame orelse return null;
     if (frame.code != code or !frame.callee.isObject()) return null;
     const closure = @import("heap.zig").Object.from(frame.callee);
-    if (closure.data != .function or prev.b >= closure.data.function.captures.len) return null;
-    const cell = closure.data.function.captures[prev.b];
+    if (closure.data != .function or prev.b >= closure.data.function.context.captures.len) return null;
+    const cell = closure.data.function.context.captures[prev.b];
     if (cell.tag() != .cell or !cell.ptr(@import("value.zig").Cell).value.is(V.nil)) return null;
     return prev.a;
 }

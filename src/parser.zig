@@ -63,7 +63,7 @@ pub fn parseDynamic(a: Allocator, src: Name, diag: *lex.Diagnostic, params_end: 
 /// Parse one function again. Its first token and grammar parameters are the
 /// original ones, so the tree is the same as when the program was compiled.
 pub fn parseDeferred(a: Allocator, code: *const bc.Code, diag: *lex.Diagnostic, dialect: lex.Dialect) Error!ast.Function {
-    const d = code.deferred.?;
+    const d = code.deferred().?;
     return parseFunction(a, d.text, code.module, .{
         .name = if (d.has_name) code.name else "",
         .kind = code.kind,

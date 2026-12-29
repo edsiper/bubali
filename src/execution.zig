@@ -7,6 +7,7 @@ const Frame = rt.Frame;
 const Error = rt.Error;
 const bc = @import("bytecode.zig");
 const equality = @import("jit_equality.zig");
+const Leaf = @import("jit_leaf.zig");
 const V = bc.Value;
 const Index = bc.Index;
 const none = bc.none;
@@ -15,6 +16,7 @@ const Cell = @import("value.zig").Cell;
 const mem = @import("heap.zig");
 const Object = mem.Object;
 const Name = mem.Name;
+const empty_name = @import("value.zig").String{ .header = .{ .kind = .literal }, .data = "" };
 const uninitialized_this = "Must call super constructor in derived class before accessing 'this' or returning from derived constructor";
 const ops = @import("operations.zig");
 const property = @import("property_cache.zig");
@@ -35,7 +37,11 @@ fn hooks(profile: bool) jit.Hooks {
     var stubs: [std.meta.tags(bc.Op).len]jit.Stub = @splat(runtimeStub);
     // The JIT knows the opcode at each call site. Specialize the common
     // slow paths without duplicating the interpreter's semantics.
-    inline for ([_]bc.Op{ .get, .set, .loop, .call, .object, .array, .next, .read_global, .write_global, .construct, .closure, .push, .add }) |op| {
+    inline for ([_]bc.Op{
+        .get,         .set,           .loop,        .call,    .argument_get, .object,    .array,    .next,
+        .read_global, .write_global,  .construct,   .closure, .push,         .index_key, .iterator, .arguments,
+        .regexp,      .declare_local, .clone_local, .add,
+    }) |op| {
         stubs[@backingInt(op)] = struct {
             fn run(ptr: *anyopaque, pc: Index) callconv(.c) bc.Status {
                 return dispatch(ptr, pc, op);
@@ -43,7 +49,7 @@ fn hooks(profile: bool) jit.Hooks {
         }.run;
     }
     if (profile) stubs = @splat(profileStub);
-    return .{ .regs = @offsetOf(Frame, "registers"), .counters = .{ .vm = @offsetOf(Frame, "vm"), .stats = @offsetOf(VM, "stats") }, .stubs = stubs, .deopt = deoptStub, .builtin_stub = @import("jit_builtin.zig").stub, .construct = @import("jit_construct.zig").commit, .bigint = @import("jit_bigint.zig").run, .bigint_scalar = @import("jit_bigint.zig").scalar, .series_loop = @import("jit_series.zig").run, .capture_loop = @import("jit_capture.zig").run, .collection_loop = @import("jit_collection.zig").run, .guard_loop = @import("jit_fusion.zig").enter, .state_loop = @import("jit_state.zig").run, .span_loop = @import("jit_span.zig").run, .cumulative_loop = @import("jit_cumulative.zig").run, .limited_offset = @offsetOf(Frame, "fuel_limited"), .entries_offset = @offsetOf(rt.Stats, "register_loop_entries"), .countdown_entries = @offsetOf(rt.Stats, "countdown_entries"), .spill_entries = @offsetOf(rt.Stats, "spill_loop_entries"), .integer_entries = @offsetOf(rt.Stats, "integer_loop_entries"), .vector_iterations = @offsetOf(rt.Stats, "vector_iterations"), .sum_iterations = @offsetOf(rt.Stats, "sum_iterations"), .word_reductions = @offsetOf(rt.Stats, "word_reductions"), .scan_iterations = @offsetOf(rt.Stats, "scan_iterations"), .unrolled_iterations = @offsetOf(rt.Stats, "unrolled_iterations"), .poll_offset = @offsetOf(Frame, "needs_poll"), .args_offset = @offsetOf(Frame, "args"), .captures_offset = @offsetOf(Frame, "captures"), .property_hits_offset = @offsetOf(rt.Stats, "property_hits"), .prototype_hits_offset = @offsetOf(rt.Stats, "prototype_hits"), .path_hits = @offsetOf(rt.Stats, "path_hits"), .missing_hits = @offsetOf(rt.Stats, "missing_hits"), .primitive_hits_offset = @offsetOf(rt.Stats, "primitive_hits"), .character_hits = @offsetOf(rt.Stats, "character_hits"), .character_wrappers = @offsetOf(rt.Stats, "character_wrappers"), .accessor_hits = @offsetOf(rt.Stats, "accessor_hits"), .characters = @offsetOf(VM, "characters"), .small_strings = @offsetOf(VM, "heap") + @offsetOf(mem.Heap, "small_strings"), .global = .{ .realm = @offsetOf(VM, "realm"), .epoch = @offsetOf(rt.Realm, "global_epoch"), .hits = @offsetOf(rt.Stats, "global_hits") }, .element_hits_offset = @offsetOf(rt.Stats, "element_hits"), .typed_hits = @offsetOf(rt.Stats, "typed_hits"), .typed_fields = @offsetOf(rt.Stats, "typed_fields"), .runtime_key_hits = @offsetOf(rt.Stats, "runtime_key_hits"), .dictionary_hits = @offsetOf(rt.Stats, "dictionary_hits"), .keyed_calls = @offsetOf(rt.Stats, "keyed_calls"), .literal_element_hits = @offsetOf(rt.Stats, "literal_element_hits"), .typed_conditions = @offsetOf(rt.Stats, "typed_conditions"), .binding_hits = @offsetOf(rt.Stats, "binding_hits"), .inline_allowed = @offsetOf(Frame, "inline_allowed"), .inline_hits = @offsetOf(rt.Stats, "inline_hits"), .decision_hits = @offsetOf(rt.Stats, "decision_hits"), .predicate_hits = @offsetOf(rt.Stats, "predicate_hits"), .predicate_branches = @offsetOf(rt.Stats, "predicate_branches"), .boolean_guards = @offsetOf(rt.Stats, "boolean_guards"), .interned_comparisons = @offsetOf(rt.Stats, "interned_comparisons"), .captured_nulls = @offsetOf(rt.Stats, "captured_nulls"), .literal_returns = @offsetOf(rt.Stats, "literal_returns"), .lexical_numbers = @offsetOf(rt.Stats, "lexical_numbers"), .grouped_stores = @offsetOf(rt.Stats, "grouped_stores"), .shared_field_guards = @offsetOf(rt.Stats, "shared_field_guards"), .tail_calls = @offsetOf(rt.Stats, "tail_calls"), .recursive_guard = recursiveGuard, .recursive_hits = @offsetOf(rt.Stats, "recursive_hits"), .memo_hits = @offsetOf(rt.Stats, "memo_hits"), .fixed_elements = @offsetOf(rt.Stats, "fixed_elements"), .unchanged_writes = @offsetOf(rt.Stats, "unchanged_writes"), .word_hits = @offsetOf(rt.Stats, "word_hits"), .word_chains = @offsetOf(rt.Stats, "word_chains"), .field_slots = Frame.scratchOffset("field_slots"), .field_guard = fieldGuard, .loop_target = loopTarget, .array_region = arrayRegion, .iterator_commit = commitIterator, .prepare_output = @import("jit_output.zig").prepare, .commit_output = @import("jit_output.zig").commit, .region_bases = Frame.scratchOffset("region_bases"), .region_lengths = Frame.scratchOffset("region_lengths"), .region_kinds = Frame.scratchOffset("region_kinds") };
+    return .{ .regs = @offsetOf(Frame, "registers"), .counters = .{ .vm = @offsetOf(Frame, "vm"), .stats = @offsetOf(VM, "stats") }, .stubs = stubs, .deopt = deoptStub, .builtin_stub = @import("jit_builtin.zig").stub, .construct = @import("jit_construct.zig").commit, .bigint = @import("jit_bigint.zig").run, .bigint_scalar = @import("jit_bigint.zig").scalar, .series_loop = @import("jit_series.zig").run, .capture_loop = @import("jit_capture.zig").run, .collection_loop = @import("jit_collection.zig").run, .guard_loop = @import("jit_fusion.zig").enter, .state_loop = @import("jit_state.zig").run, .span_loop = @import("jit_span.zig").run, .cumulative_loop = @import("jit_cumulative.zig").run, .limited_offset = @offsetOf(Frame, "fuel_limited"), .entries_offset = @offsetOf(rt.Stats, "register_loop_entries"), .countdown_entries = @offsetOf(rt.Stats, "countdown_entries"), .spill_entries = @offsetOf(rt.Stats, "spill_loop_entries"), .integer_entries = @offsetOf(rt.Stats, "integer_loop_entries"), .vector_iterations = @offsetOf(rt.Stats, "vector_iterations"), .sum_iterations = @offsetOf(rt.Stats, "sum_iterations"), .word_reductions = @offsetOf(rt.Stats, "word_reductions"), .scan_iterations = @offsetOf(rt.Stats, "scan_iterations"), .unrolled_iterations = @offsetOf(rt.Stats, "unrolled_iterations"), .poll_offset = @offsetOf(Frame, "needs_poll"), .args_offset = @offsetOf(Frame, "args"), .callee_offset = @offsetOf(Frame, "callee"), .captures_offset = @offsetOf(Frame, "captures"), .property_hits_offset = @offsetOf(rt.Stats, "property_hits"), .prototype_hits_offset = @offsetOf(rt.Stats, "prototype_hits"), .path_hits = @offsetOf(rt.Stats, "path_hits"), .missing_hits = @offsetOf(rt.Stats, "missing_hits"), .primitive_hits_offset = @offsetOf(rt.Stats, "primitive_hits"), .character_hits = @offsetOf(rt.Stats, "character_hits"), .character_wrappers = @offsetOf(rt.Stats, "character_wrappers"), .accessor_hits = @offsetOf(rt.Stats, "accessor_hits"), .characters = @offsetOf(VM, "characters"), .small_strings = @offsetOf(VM, "heap") + @offsetOf(mem.Heap, "small_strings"), .global = .{ .realm = @offsetOf(VM, "realm"), .epoch = @offsetOf(rt.Realm, "global_epoch"), .hits = @offsetOf(rt.Stats, "global_hits") }, .element_hits_offset = @offsetOf(rt.Stats, "element_hits"), .typed_hits = @offsetOf(rt.Stats, "typed_hits"), .typed_fields = @offsetOf(rt.Stats, "typed_fields"), .runtime_key_hits = @offsetOf(rt.Stats, "runtime_key_hits"), .dictionary_hits = @offsetOf(rt.Stats, "dictionary_hits"), .keyed_calls = @offsetOf(rt.Stats, "keyed_calls"), .literal_element_hits = @offsetOf(rt.Stats, "literal_element_hits"), .typed_conditions = @offsetOf(rt.Stats, "typed_conditions"), .binding_hits = @offsetOf(rt.Stats, "binding_hits"), .inline_allowed = @offsetOf(Frame, "inline_allowed"), .inline_hits = @offsetOf(rt.Stats, "inline_hits"), .decision_hits = @offsetOf(rt.Stats, "decision_hits"), .predicate_hits = @offsetOf(rt.Stats, "predicate_hits"), .predicate_branches = @offsetOf(rt.Stats, "predicate_branches"), .boolean_guards = @offsetOf(rt.Stats, "boolean_guards"), .interned_comparisons = @offsetOf(rt.Stats, "interned_comparisons"), .captured_nulls = @offsetOf(rt.Stats, "captured_nulls"), .literal_returns = @offsetOf(rt.Stats, "literal_returns"), .lexical_numbers = @offsetOf(rt.Stats, "lexical_numbers"), .grouped_stores = @offsetOf(rt.Stats, "grouped_stores"), .shared_field_guards = @offsetOf(rt.Stats, "shared_field_guards"), .tail_calls = @offsetOf(rt.Stats, "tail_calls"), .recursive_guard = recursiveGuard, .recursive_hits = @offsetOf(rt.Stats, "recursive_hits"), .memo_hits = @offsetOf(rt.Stats, "memo_hits"), .fixed_elements = @offsetOf(rt.Stats, "fixed_elements"), .unchanged_writes = @offsetOf(rt.Stats, "unchanged_writes"), .word_hits = @offsetOf(rt.Stats, "word_hits"), .word_chains = @offsetOf(rt.Stats, "word_chains"), .field_slots = Frame.scratchOffset("field_slots"), .field_guard = fieldGuard, .loop_target = loopTarget, .array_region = arrayRegion, .iterator_open = if (profile) null else openDirect, .iterator_commit = commitIterator, .prepare_output = @import("jit_output.zig").prepare, .commit_output = @import("jit_output.zig").commit, .region_bases = Frame.scratchOffset("region_bases"), .region_lengths = Frame.scratchOffset("region_lengths"), .region_kinds = Frame.scratchOffset("region_kinds") };
 }
 
 /// Direct native recursion can elide a binding read only when it resolves
@@ -63,6 +69,7 @@ pub fn invariantBinding(f: *Frame, ins: bc.Inst) ?V {
         .read_local => return f.registers[ins.b],
         .read_up => return upvalue(f, ins.b).*,
         .read_global => {
+            if (Leaf.global(f.vm, f.code, ins.b)) |value| return value;
             const key = f.code.keys[ins.b];
             if (realm.lexical.get(key)) |b| return b.value;
             const d = Object.from(realm.bindings()).props.get(key) orelse return null;
@@ -92,7 +99,7 @@ pub fn loopTarget(ptr: *anyopaque, load: Index, site: Index) callconv(.c) bc.Sta
     }
     const value = invariantBinding(f, ins) orelse return .failed;
     const code = f.code.insts[site].callTarget() orelse return .failed;
-    return if (value.isObject() and Object.from(value).function_code == code and code.tiering.request == .normal) .done else .failed;
+    return if (value.isObject() and Object.from(value).functionCode() == code and code.tiering.request == .normal) .done else .failed;
 }
 
 const binding_flag = @import("jit_loop.zig").binding_flag;
@@ -106,7 +113,9 @@ fn fieldPointer(f: *Frame, reg: Index, key: Index, write: bool) ?*V {
         if (write or reg & binding_flag == 0) return null;
         const ins = f.code.insts[reg & ~binding_flag];
         if (ins.op == .read_up) return upvalue(f, ins.b);
+        if (ins.op != .read_global) return null;
         const realm = f.vm.realm;
+        if (Leaf.globalSlot(f.vm, f.code, ins.b)) |ptr| return ptr;
         const name = f.code.keys[ins.b];
         if (realm.lexical.getPtr(name)) |cell| return &cell.value;
         return Object.from(realm.bindings()).props.valuePtr(name, false);
@@ -114,7 +123,7 @@ fn fieldPointer(f: *Frame, reg: Index, key: Index, write: bool) ?*V {
     const object = regionInput(f, reg) orelse return null;
     if (!object.isObject()) return null;
     const obj = Object.from(object);
-    if (obj.data != .ordinary or obj.realm != f.vm.realm or object.is(f.vm.realm.global) or object.is(f.vm.realm.bindings())) return null;
+    if (!Leaf.directField(obj, write) or obj.realm != f.vm.realm or object.is(f.vm.realm.global) or object.is(f.vm.realm.bindings())) return null;
     return obj.props.valuePtr(f.code.constants[key].bytes(), write);
 }
 
@@ -126,18 +135,13 @@ fn inlineField(f: *Frame, reg: Index, pc: Index, flags: u32) ?*V {
     const ins = code.insts[pc];
     if (callee.realm != f.vm.realm) return null;
     switch (ins.op) {
-        .read_up => return &fn_data.captures[ins.b].ptr(Cell).value,
-        .read_global => {
-            if (ins.b >= code.globals.len) return null;
-            const cached = code.globals[ins.b];
-            if (cached.realm != @intFromPtr(f.vm.realm) or cached.epoch != f.vm.realm.global_epoch) return null;
-            return @ptrFromInt(cached.address);
-        },
+        .read_up => return &fn_data.context.captures[ins.b].ptr(Cell).value,
+        .read_global => return Leaf.globalSlot(f.vm, code, ins.b),
         .get => {
             const value = f.scratch.field_slots[flags >> 16].*;
             const name = code.constants[code.insts[pc - 1].b].bytes();
             if (text.eq(name, "length")) {
-                const len: ?usize = if (value.isString()) value.ptr(@import("value.zig").String).length else if (value.isObject() and Object.from(value).data == .array) Object.from(value).length else null;
+                const len: ?usize = if (value.isString()) value.ptr(@import("value.zig").String).length else if (value.isObject() and Object.from(value).data == .array) Object.from(value).indexedLength() else null;
                 if (len) |n| {
                     const output = &f.vm.inline_lengths[flags & 255];
                     output.* = V.int(n);
@@ -146,7 +150,7 @@ fn inlineField(f: *Frame, reg: Index, pc: Index, flags: u32) ?*V {
             }
             if (!value.isObject()) return null;
             const o = Object.from(value);
-            if (o.data != .ordinary or o.valueOf().is(f.vm.realm.global) or o.realm != f.vm.realm) return null;
+            if (!Leaf.directField(o, false) or o.realm != f.vm.realm or value.is(f.vm.realm.global) or value.is(f.vm.realm.bindings())) return null;
             return o.props.valuePtr(name, false);
         },
         else => unreachable,
@@ -189,6 +193,43 @@ pub fn regionStart(f: *Frame, flags: @import("jit_loop.zig").RegionFlags) ?i64 {
     return index + (if (subtract) -delta else delta) + flags.offset;
 }
 
+/// A callback uses its own region numbering. Only the ordinary hook
+/// takes a frame register as the source of an array.
+pub fn arrayRegionEntry(entry: @TypeOf(&arrayRegion), region: @import("jit_loop.zig").Region) usize {
+    const flags = region.flags;
+    if (entry == &arrayRegion and region.arguments) return @intFromPtr(&argumentRegion);
+    if (entry == &arrayRegion and region.reg & binding_flag == 0 and flags.kind == .dense and
+        (region.kinds == 0 or region.kinds == bc.Indexed.dense.mask()) and flags.shift == .none and flags.output == 0 and
+        flags.iterator_index == 0) return @intFromPtr(&denseRegion);
+    return @intFromPtr(entry);
+}
+
+// A getter on a missing key before the loop may already have changed
+// the length or any indexed property. Fall back to ordinary property reads.
+fn argumentRegion(ptr: *anyopaque, reg: Index, _: u64, _: ?*bc.PropertyCache, _: u32) callconv(.c) jit.ArrayRegion {
+    const f: *Frame = @ptrCast(@alignCast(ptr));
+    if (!f.registers[reg].is(V.undef) or f.args.len > std.math.maxInt(u32)) return .{};
+    return .{ .address = @intFromPtr(f.args.ptr), .length = f.args.len };
+}
+
+fn denseRegion(ptr: *anyopaque, reg: Index, bits: u64, cache: ?*bc.PropertyCache, known: u32) callconv(.c) jit.ArrayRegion {
+    const f: *Frame = @ptrCast(@alignCast(ptr));
+    const flags: @import("jit_loop.zig").RegionFlags = @bitCast(bits);
+    const value = f.registers[reg];
+    // Let the general helper record a new representation and request
+    // recompilation before falling back to ordinary element accesses.
+    if (!value.isObject() or Object.from(value).data != .array) return arrayRegion(ptr, reg, bits, cache, known);
+    if (known != 0) {
+        cache.?.element_kinds |= bc.Indexed.dense.mask();
+        f.scratch.region_kinds[flags.profile_slot] = .dense;
+    }
+    const region = denseData(Object.from(value), flags.write, flags.bound);
+    if (flags.counter == 0 or region.length == 0) return region;
+    const primary = initialIndex(f.registers[flags.counter]) orelse return .{};
+    const secondary = initialIndex(f.registers[flags.secondary]) orelse return .{};
+    return adjustRegion(region, primary, secondary + flags.offset, .dense);
+}
+
 /// A register loop performs no allocations or callbacks. Thus a validated
 /// non-shared region stays stable until it returns to ordinary bytecode.
 fn arrayRegion(ptr: *anyopaque, reg: Index, bits: u64, cache: ?*bc.PropertyCache, known: u32) callconv(.c) jit.ArrayRegion {
@@ -200,8 +241,20 @@ fn arrayRegion(ptr: *anyopaque, reg: Index, bits: u64, cache: ?*bc.PropertyCache
     if (known != 0) f.scratch.region_kinds[flags.profile_slot] = .dense;
     const value = regionInput(f, reg) orelse return .{};
     if (flags.iterator_index != 0) {
-        if (!value.isObject() or Object.from(value).data != .iterator) return .{};
-        const it = Object.from(value).data.iterator;
+        if (flags.check_undefined) {
+            const realm = f.vm.realm;
+            if (realm.lexical.contains("undefined")) return .{};
+            const global = Object.from(realm.bindings());
+            const binding = global.props.valuePtr("undefined", false) orelse return .{};
+            if (!binding.is(V.undef)) return .{};
+        }
+        if (!value.isObject()) return .{};
+        const record = Object.from(value);
+        // openDirect left the target itself in the hidden iterator slot.
+        // Its first next already has a zero cursor in the done register.
+        if (record.data == .array and flags.kind == .dense and !flags.write) return denseData(record, false, false);
+        if (record.data != .iterator) return .{};
+        const it = record.data.iterator;
         if (it.kind != .values or it.done or flags.write) return .{};
         const region = regionData(f, it.target, flags.kind, false, false);
         if (it.index >= region.length) return .{};
@@ -248,23 +301,37 @@ fn arrayRegion(ptr: *anyopaque, reg: Index, bits: u64, cache: ?*bc.PropertyCache
     const primary = initialIndex(f.registers[flags.counter]) orelse return .{};
     const logical = regionStart(f, flags) orelse return .{};
     const origin = if (flags.kind == .map_value) Object.from(value).collection().origin else 0;
-    const start = logical - origin;
+    return adjustRegion(region, primary, logical - origin, flags.kind);
+}
+
+inline fn adjustRegion(region: jit.ArrayRegion, primary: i64, start: i64, kind: bc.Indexed) jit.ArrayRegion {
     if (start < 0 or start >= region.length) return .{};
     // For each k >= 0, address + (primary+k)*stride must be the
     // physical address of items[start+k]. The adjusted end makes the
     // normal counter bounds check cover the entire accessed range.
     const delta = primary - start;
-    const stride = @as(i64, 1) << @intCast(flags.kind.scale());
+    const stride = @as(i64, 1) << @intCast(kind.scale());
     const bytes: usize = @bitCast(delta * stride);
     return .{ .address = region.address -% bytes, .length = @intCast(@as(i64, @intCast(region.length)) + delta) };
 }
 
-/// Resume at next on both a normal exit and a failed element guard.
-/// The ordinary iterator path processes exhaustion or a sparse tail.
+/// An unexposed iterator over a complete array can take the finished
+/// branch immediately. A sparse tail or an exposed record needs next.
 fn commitIterator(ptr: *anyopaque, pc: Index) callconv(.c) bc.Status {
     const f: *Frame = @ptrCast(@alignCast(ptr));
     const step = f.code.insts[pc];
-    const it = Object.from(f.registers[step.b]).data.iterator;
+    const rec = Object.from(f.registers[step.b]);
+    if (rec.data == .array) {
+        if (f.registers[step.c].asNum() == @as(f64, @floatFromInt(rec.indexedLength()))) {
+            f.registers[step.b] = V.undef;
+            f.registers[step.a] = V.undef;
+            f.registers[step.c] = V.yes;
+            f.vm.stats.iterator_elisions += 1;
+            return .taken;
+        }
+        return .done;
+    }
+    const it = rec.data.iterator;
     it.index = @intFromFloat(f.registers[step.c].asNum());
     return .done;
 }
@@ -292,19 +359,24 @@ pub fn directTypedLength(f: *Frame, obj: *Object) bool {
     return true;
 }
 
+inline fn denseData(obj: *const Object, write: bool, check_length: bool) jit.ArrayRegion {
+    if (write and obj.array_flags.store_barrier) return .{};
+    const items = obj.itemSlice();
+    if (check_length and obj.indexedLength() > items.len) return .{};
+    return .{ .address = @intFromPtr(items.ptr), .length = @min(obj.indexedLength(), items.len) };
+}
+
 fn regionData(f: *Frame, value: V, expected: bc.Indexed, write: bool, check_length: bool) jit.ArrayRegion {
     if (expected.isCharacter()) return .{};
     if (!value.isObject()) return .{};
     const obj = Object.from(value);
     if (expected == .map_value) {
         if (write or check_length or !@import("collections.zig").positionalMethod(f.vm, obj, "get", .map)) return .{};
-        return .{ .address = @intFromPtr(obj.items.items.ptr) +% @sizeOf(V), .length = obj.items.items.len / 2 };
+        return .{ .address = @intFromPtr(obj.itemSlice().ptr) +% @sizeOf(V), .length = obj.itemSlice().len / 2 };
     }
     if (expected == .dense) {
-        if (obj.data != .array or (write and obj.store_barrier)) return .{};
-        const items = obj.items.items;
-        if (check_length and obj.length > items.len) return .{};
-        return .{ .address = @intFromPtr(items.ptr), .length = @min(obj.length, items.len) };
+        if (obj.data != .array) return .{};
+        return denseData(obj, write, check_length);
     }
     if (obj.data != .view) return .{};
     const v = obj.data.view.*;
@@ -330,14 +402,15 @@ fn refreshShapes(f: *Frame, ins: bc.Inst) void {
 }
 
 fn observeIndex(f: *Frame, ins: bc.Inst, base: V, key: V) void {
-    if (ins.indexed != .dense) return;
+    if (ins.indexed != .dense or ins.e != 0) return;
     const cache = ins.cache() orelse return;
     const numeric = key.isNumber() and base.isObject();
-    if (!cache.guarded_key.is(V.undef) and !cache.mixed_keys and !key.is(cache.guarded_key)) {
+    const guarded = cache.key.computed;
+    if (!guarded.is(V.undef) and !cache.mixed_keys and !key.is(guarded)) {
         // Equal string keys may come from different scripts. Symbols
         // compare by identity only, without following a weak pointer.
-        if (!(key.isString() and cache.guarded_key.isString() and
-            std.mem.eql(u8, key.bytes(), cache.guarded_key.bytes())))
+        if (!(key.isString() and guarded.isString() and
+            std.mem.eql(u8, key.bytes(), guarded.bytes())))
         {
             cache.mixed_keys = true;
             if (f.optimized) f.code.tiering.invalidated = true;
@@ -427,6 +500,10 @@ pub fn denseWriteMiss(ptr: *anyopaque, pc: Index) callconv(.c) bc.Status {
         f.pc = pc;
         f.needs_poll = true;
         observeIndex(f, access, base, raw);
+        // Match the ordinary .set entry. A setter may release only the
+        // block belonging to this instruction.
+        f.vm.gc_block += 1;
+        defer f.vm.gc_block -= 1;
         property.setArray(f, base, @intFromFloat(raw.asNum()), regs[access.c], access.flags.strict) catch |err| {
             f.failure = err;
             return .failed;
@@ -441,6 +518,28 @@ pub fn denseWriteMiss(ptr: *anyopaque, pc: Index) callconv(.c) bc.Status {
 pub fn arrayFallback(ptr: *anyopaque, pc: Index) bc.Status {
     const f: *Frame = @ptrCast(@alignCast(ptr));
     return if (f.code.insts[pc].op == .construct) dispatch(ptr, pc, .construct) else dispatch(ptr, pc, .call);
+}
+
+/// A fixed-name assignment on a fresh object commonly adds a field.
+/// Cache.transition checks the current layout, realm, extensibility
+/// and each prototype before committing the write and its barrier.
+pub fn transitionStub(ptr: *anyopaque, pc: Index) callconv(.c) bc.Status {
+    const f: *Frame = @ptrCast(@alignCast(ptr));
+    const ins = &f.code.insts[pc];
+    const receiver = f.registers[ins.a];
+    if (receiver.isObject()) {
+        if (ins.cache().?.paths) |paths| {
+            f.pc = pc;
+            f.needs_poll = true;
+            const key = f.code.constants[ins.e - 1];
+            const hit = paths.transition(f.vm, Object.from(receiver), key, f.registers[ins.c]) catch |err| {
+                f.failure = err;
+                return .failed;
+            };
+            if (hit) return if (f.deopt_requested) deoptAfter(f) else .done;
+        }
+    }
+    return dispatch(ptr, pc, .set);
 }
 
 pub fn callFallback(ptr: *anyopaque, pc: Index) bc.Status {
@@ -466,7 +565,7 @@ inline fn dispatch(ptr: *anyopaque, pc: Index, comptime op: ?bc.Op) bc.Status {
 
 // A diagnostic request can arrive from a callback. The current
 // instruction, including its result assignment, has already completed.
-noinline fn deoptAfter(f: *Frame) bc.Status {
+pub noinline fn deoptAfter(f: *Frame) bc.Status {
     const ins = f.code.insts[f.pc];
     f.pc = if (ins.op == .loop) ins.a else f.pc + 1;
     f.deopt_requested = false;
@@ -484,12 +583,27 @@ noinline fn image(vm: *VM, code: *bc.Code, tier: bc.Tier) Error!?*const bc.Image
     }
     if (slot.*) |img| return img;
     if (code.jit_failed or !bc.supported) return null;
+    // A large script or a stream of source units can enter thousands of
+    // initializers just once. Dynamic functions also start with a wrapper.
+    // Collect their usual feedback without a native mapping per function.
+    // A hot entry still gets optimized code, and a side exit can request
+    // a real baseline image while that optimized image is installed.
+    const options = &vm.options;
+    if (tier == .baseline and code.optimized == null and options.jit == .auto and
+        options.threshold == rt.default_threshold and options.adaptive_osr and
+        !options.baseline_first and !options.profile and !options.dialect.native_syntax and
+        code.owner != null and (vm.worker_thread or code.owner.?.script.source.len >= 64 * 1024 or
+        vm.programs.items.len >= 128 or code.owner.?.script.origin != null))
+    {
+        code.interpreted_feedback = true;
+        return null;
+    }
     var native_hooks = hooks(vm.options.profile);
     native_hooks.engine = vm;
     native_hooks.tier_controls = vm.options.dialect.native_syntax;
     native_hooks.inline_counters = vm.options.inline_counters;
     if (tier == .optimized and !vm.options.profile) {
-        native_hooks.stubs[@backingInt(bc.Op.call)] = fastCallStub;
+        native_hooks.stubs[@backingInt(bc.Op.call)] = if (vm.metered()) meteredCallStub else fastCallStub;
         native_hooks.known_call = knownCallStub;
         native_hooks.arrow_call = arrowCallStub;
         native_hooks.transfer_call = transferCallStub;
@@ -539,8 +653,19 @@ fn hot(vm: *VM, code: *bc.Code) bool {
 }
 
 inline fn atThreshold(vm: *VM, code: *bc.Code) bool {
-    return vm.options.jit == .optimized or (vm.options.jit == .auto and (code.heat >= vm.tier_threshold or code.tiering.request == .next or
-        (code.optimized != null and !code.tiering.invalidated)));
+    if (vm.options.jit != .auto) return vm.options.jit == .optimized;
+    if (code.optimized != null and !code.tiering.invalidated) return true;
+    if (code.tiering.request == .next) return true;
+
+    // A few calls or a short loop can pay for optimizing a small function.
+    // Compiling an entire large initializer also lowers all its cold paths.
+    // Scale only the first automatic tier change for interpreted scripts.
+    var threshold = vm.tier_threshold;
+    if (code.interpreted_feedback and code.insts.len > 256 and code.optimized == null and code.tiering.request == .normal) {
+        const factor: u32 = @intCast(@min(4, 1 + code.insts.len / 256));
+        threshold *|= factor;
+    }
+    return code.heat >= threshold;
 }
 
 /// Numeric callback loops have only two regions. The dense input can
@@ -557,21 +682,21 @@ pub fn arrayCallback(vm: *VM, source: V, len: usize, callback: V, mode: Callback
     if (len < 8 or !source.isObject() or !callback.isObject() or vm.options.fuel != 0 or vm.options.interrupt != null or
         vm.call_depth >= vm.options.max_call_depth or vm.options.jit == .off or vm.options.jit == .baseline) return null;
     const array = Object.from(source);
-    if (array.data != .array or len > array.items.items.len or len > array.length) return null;
+    if (array.data != .array or len > array.itemSlice().len or len > array.indexedLength()) return null;
     const fun = Object.from(callback);
     if (fun.realm != vm.realm) return null;
-    const code = fun.function_code orelse return null;
+    const code = fun.functionCode() orelse return null;
     if (!hot(vm, code) or code.tiering.request != .normal) return null;
     const reduce = mode == .reduce;
-    const items = array.items.items[0..len];
+    const items = array.itemSlice()[0..len];
     const from: usize = @intFromBool(reduce and initial.is(V.empty));
     const accumulator = if (!reduce) V.zero else if (from != 0) items[0] else initial;
     if (!accumulator.isNumber()) return null;
     if (!reduce) {
         if (!dst.isObject()) return null;
         const result = Object.from(dst);
-        if (result.data != .array or result.array_flags.sparse_indices or !result.extensible or !result.array_flags.length_writable or
-            result.items.items.len != 0 or result.length != if (mode == .map) len else @as(usize, 0)) return null;
+        if (result.data != .array or result.array_flags.sparse_indices or !result.flags.extensible or !result.array_flags.length_writable or
+            result.itemSlice().len != 0 or result.indexedLength() != if (mode == .map) len else @as(usize, 0)) return null;
     }
     if (code.callbacks == null) {
         const cache = try vm.a.create(bc.Callbacks);
@@ -608,7 +733,7 @@ pub fn arrayCallback(vm: *VM, source: V, len: usize, callback: V, mode: Callback
     if (!reduce) {
         const dest = Object.from(dst);
         try dest.writableElements(&vm.heap, len);
-        output = dest.items.unusedCapacitySlice()[0..len];
+        output = dest.itemList().unusedCapacitySlice()[0..len];
         frame.scratch.region_bases[1] = @intFromPtr(output.ptr);
     }
     vm.stats.optimized_entries += 1;
@@ -637,29 +762,245 @@ pub fn arrayCallback(vm: *VM, source: V, len: usize, callback: V, mode: Callback
             }
         }
     }
-    dest.items.items.len = count;
-    dest.length = @intCast(count);
+    dest.itemList().items.len = count;
+    dest.data.array.length = @intCast(count);
     return dst;
 }
 
-fn interpret(f: *Frame) bc.Status {
+/// Operations that can finish without allocating, polling or running JS.
+/// On a miss, leave all operands intact. The runtime handles allocation,
+/// coercion, feedback and temporal dead zone errors at the original PC.
+inline fn registerOp(f: *Frame, ins: *bc.Inst, comptime hint: ?bc.Op, comptime mode: enum { execute, leaf }) bool {
+    const pure = mode == .leaf;
+    const op = hint orelse ins.op;
+    const regs = f.registers;
+    const a = ins.a;
+    const b = ins.b;
+    switch (op) {
+        .constant => regs[a] = f.code.constants[b],
+        .move => regs[a] = regs[b],
+        .argument => regs[a] = if (b < f.args.len) f.args[b] else V.undef,
+        .callee => regs[a] = f.callee,
+        .declare_local => {
+            if (f.code.isBoxed(a)) return false;
+            regs[a] = if (b == 1) V.undef else V.empty;
+        },
+        .read_local, .read_up => {
+            const v = if (op == .read_local) local(f, b).* else upvalue(f, b).*;
+            if (v.is(V.empty)) return false;
+            regs[a] = v;
+        },
+        .init_local, .write_local => {
+            if (op == .write_local and local(f, a).is(V.empty)) return false;
+            if (f.code.isBoxed(a)) {
+                if (pure) return false;
+                f.vm.heap.setCell(regs[a], regs[b]);
+            } else regs[a] = regs[b];
+        },
+        .write_up => {
+            if (pure) return false;
+            if (upvalue(f, a).is(V.empty)) return false;
+            f.vm.heap.setCell(Object.from(f.callee).data.function.context.captures[a], regs[b]);
+        },
+        .inc, .dec, .neg => {
+            if (!regs[b].isNumber()) return false;
+            regs[a] = ops.numberUnary(op, regs[b].asNum());
+        },
+        .to_numeric, .pos => {
+            if (!regs[b].isNumber()) return false;
+            regs[a] = V.num(regs[b].asNum());
+        },
+        .not => {
+            if (!pure and !regs[b].isNumber()) ins.feedback = .generic;
+            regs[a] = V.boolean(!ops.truthy(regs[b]));
+        },
+        .type_is => regs[a] = V.boolean((@backingInt(ops.runtimeType(regs[b])) == ins.c) != (ins.d != 0)),
+        .add, .sub, .mul, .div, .mod, .pow, .band, .bor, .bxor, .shl, .shr, .ushr, .eq, .ne, .strict_eq, .strict_ne, .lt, .le, .gt, .ge => {
+            // Only these two feedback states are unchanged by a numeric
+            // pair. Leave word range checks and mask profiling to execute.
+            const lhs = regs[b];
+            const rhs = regs[ins.c];
+            if (!lhs.isNumber() or !rhs.isNumber() or (!pure and ins.feedback != .number and ins.feedback != .generic)) return false;
+            regs[a] = @import("arithmetic.zig").binary(op, lhs.asNum(), rhs.asNum());
+        },
+        else => return false,
+    }
+    return true;
+}
+
+// An interpreted target of a native call may be one of thousands of
+// distinct closures. A small, pure body can stay on the register stack
+// without installing another native image or publishing a callee frame.
+noinline fn callLeaf(parent: *Frame, code: *bc.Code, callee: V, receiver: V, target: V, args: []const V, regs: []V) ?V {
+    const vm = parent.vm;
+    if (code.leaf.state == .skip or code.heat == 0 or !code.activated or parent.deopt_requested or
+        vm.options.parent_interrupt != null or vm.heap.budget != null or
+        vm.realm.profiler.recording != null or vm.call_depth + 1 >= managed_start or vm.options.jit != .auto or
+        vm.options.threshold != rt.default_threshold or vm.options.baseline_first or
+        !vm.options.adaptive_osr or vm.options.dialect.native_syntax or
+        vm.options.dialect.coverage != .off or code.coverage != null) return null;
+    if (code.leaf.state == .unknown) code.leaf = Leaf.analyze(code);
+    const value = switch (code.leaf.state) {
+        .skip, .unknown => return null,
+        .direct, .choice => code.leaf.run(code, args) orelse return null,
+        .scan => scanLeaf(parent, code, callee, receiver, target, args, regs) orelse return null,
+    };
+    if (vm.options.inline_counters) vm.stats.leaf_calls += 1;
+    return value;
+}
+
+// All bindings are private and unboxed. Only forward branches and
+// register operations with no visible effects can succeed. On a miss
+// normal entry reinitializes the same register range before replay.
+fn scanLeaf(parent: *Frame, code: *bc.Code, callee: V, receiver: V, target: V, args: []const V, regs: []V) ?V {
+    std.debug.assert(code.boxed.len == 0 and code.call_sites <= 1);
+    var temp = Leaf.Temporary{};
+    var local_frame = Frame{
+        .vm = parent.vm,
+        .parent = parent,
+        .code = code,
+        .registers = regs.ptr,
+        .args = args,
+        .callee = callee,
+    };
+    initRegisters(regs, receiver, target);
+    var pc: Index = 0;
     while (true) {
-        const ins = f.code.insts[f.pc];
+        const ins = &code.insts[pc];
         switch (ins.op) {
+            .read_global => regs[ins.a] = Leaf.global(parent.vm, code, ins.b) orelse return null,
+            .get => regs[ins.a] = Leaf.get(parent.vm, code, ins, regs[ins.b]) orelse return null,
+            .call => regs[ins.a] = temp.call(parent.vm, regs.ptr, ins) orelse return null,
+            .ret => return temp.returned(regs[ins.a]),
+            .jump => {
+                if (ins.a <= pc) return null;
+                pc = ins.a;
+                continue;
+            },
+            .if_true, .if_false, .if_nullish, .if_not_nullish, .if_defined => {
+                if (ins.b <= pc) return null;
+                if (takeBranch(ins.op, regs[ins.a])) {
+                    pc = ins.b;
+                    continue;
+                }
+            },
+            inline else => |op| if (!registerOp(&local_frame, ins, op, .leaf)) return null,
+        }
+        pc += 1;
+    }
+}
+
+inline fn takeBranch(op: bc.Op, value: V) bool {
+    return switch (op) {
+        .if_true => ops.truthy(value),
+        .if_false => !ops.truthy(value),
+        .if_nullish => value.nullish(),
+        .if_not_nullish => !value.nullish(),
+        .if_defined => !value.is(V.undef),
+        else => unreachable,
+    };
+}
+
+fn interpret(f: *Frame) bc.Status {
+    // Avoid reserving the unoptimized scratch space of every opcode
+    // throughout nested JS calls. The stubs use the same operations.
+    if (@import("builtin").mode == .debug) return interpretLoop(f, true);
+    // Retain per-opcode helper counts and the pending deoptimization check.
+    if (f.code.profile != null or f.deopt_requested) return interpretLoop(f, true);
+    return interpretLoop(f, false);
+}
+
+/// Stay on a local cursor between calls. Only a stub, return or
+/// suspension makes the PC visible outside this loop. Each register
+/// operation dispatches directly to its successor.
+inline fn interpretLoop(f: *Frame, comptime use_stubs: bool) bc.Status {
+    const stubs = comptime blk: {
+        @setEvalBranchQuota(20_000);
+        break :blk hooks(false).stubs;
+    };
+    const base = f.code.insts;
+    var pc = f.pc;
+    while (true) {
+        step: switch (base[pc].op) {
             .ret => {
-                f.registers[0] = f.registers[ins.a];
+                f.pc = pc;
+                f.registers[0] = f.registers[base[pc].a];
                 return .done;
             },
             .jump => {
-                f.pc = ins.a;
-                continue;
+                pc = base[pc].a;
+                continue :step base[pc].op;
+            },
+            inline .if_true, .if_false, .if_nullish, .if_not_nullish, .if_defined => |op| {
+                if (!use_stubs) {
+                    const ins = &base[pc];
+                    f.needs_poll = true;
+                    pc = if (takeBranch(op, f.registers[ins.a])) ins.b else pc + 1;
+                    continue :step base[pc].op;
+                }
+            },
+            .index_key => {
+                const ins = &base[pc];
+                const key = f.registers[ins.b];
+                if (!use_stubs and !f.registers[ins.c].nullish() and property.numericIndex(key)) {
+                    f.registers[ins.a] = key;
+                    f.needs_poll = true;
+                    pc += 1;
+                    continue :step base[pc].op;
+                }
+            },
+            inline .constant,
+            .move,
+            .argument,
+            .callee,
+            .declare_local,
+            .read_local,
+            .read_up,
+            .init_local,
+            .write_local,
+            .write_up,
+            .inc,
+            .dec,
+            .neg,
+            .pos,
+            .to_numeric,
+            .not,
+            .type_is,
+            .add,
+            .sub,
+            .mul,
+            .div,
+            .mod,
+            .pow,
+            .band,
+            .bor,
+            .bxor,
+            .shl,
+            .shr,
+            .ushr,
+            .eq,
+            .ne,
+            .strict_eq,
+            .strict_ne,
+            .lt,
+            .le,
+            .gt,
+            .ge,
+            => |op| if (!use_stubs and registerOp(f, &base[pc], op, .execute)) {
+                f.needs_poll = true;
+                pc += 1;
+                continue :step base[pc].op;
             },
             else => {},
         }
-        const status = if (f.code.profile == null) runtimeStub(f, f.pc) else profileStub(f, f.pc);
+        const ins = &base[pc];
+        const status = if (use_stubs and f.code.profile != null)
+            profileStub(f, pc)
+        else
+            stubs[@backingInt(ins.op)](f, pc);
         switch (status) {
-            .done => f.pc = if (ins.op == .loop) ins.a else f.pc + 1,
-            .taken => f.pc = ins.b,
+            .done => pc = if (ins.op == .loop) ins.a else pc + 1,
+            .taken => pc = ins.b,
             else => return status,
         }
     }
@@ -681,14 +1022,14 @@ fn runFrame(f: *Frame) Error!bc.Status {
     if (code.kind == .derived) {
         f.this_cell = try vm.heap.cell(f.registers[1]);
     } else if (f.callee.isObject() and (code.kind == .arrow or code.eval_mode)) {
-        const this = Object.from(f.callee).data.function.lexical_this;
+        const this = Object.from(f.callee).data.function.context.lexical_this;
         if (this.tag() == .cell) {
             f.this_cell = this;
             f.registers[1] = this.ptr(Cell).value;
         }
     }
     if (f.callee.isObject() and Object.from(f.callee).data == .function)
-        f.captures = Object.from(f.callee).data.function.captures.ptr;
+        f.captures = Object.from(f.callee).data.function.context.captures.ptr;
     f.fuel_limited = vm.options.fuel != 0 or vm.options.interrupt != null;
     f.managed = vm.call_depth >= managed_start;
     f.inline_allowed = !f.managed and !f.fuel_limited and vm.call_depth < vm.options.max_call_depth;
@@ -733,7 +1074,7 @@ pub const Managed = struct {
 fn canPushChild(f: *Frame, value: V) bool {
     if (!value.isObject()) return false;
     const obj = Object.from(value);
-    const code = obj.function_code orelse return false;
+    const code = obj.functionCode() orelse return false;
     if (obj.realm != f.vm.realm or code.generator or code.async_fn or code.eval_mode) return false;
     return code.kind == .function or code.kind == .method or code.kind == .arrow;
 }
@@ -748,7 +1089,7 @@ fn pushChild(parent: *Frame) Error!*Frame {
     const closure = Object.from(callee).data.function;
     const code = closure.code;
     const arrow = code.kind == .arrow;
-    var receiver = if (arrow) closure.lexical_this else callReceiver(parent, ins.c);
+    var receiver = if (arrow) closure.context.lexical_this else callReceiver(parent, ins.c);
     var cell = V.undef;
     if (arrow and receiver.tag() == .cell) {
         cell = receiver;
@@ -761,7 +1102,7 @@ fn pushChild(parent: *Frame) Error!*Frame {
     if (size > vm.options.max_managed_stack_bytes -| vm.managed_stack_bytes)
         return vm.rangeError("Maximum call stack size exceeded");
     const child, const slots = try Managed.reserve(vm, code.regs);
-    initRegisters(slots, receiver, if (arrow) closure.lexical_target else V.undef);
+    initRegisters(slots, receiver, if (arrow) closure.context.lexical_target else V.undef);
     child.tail = .{};
     child.frame = .{
         .vm = vm,
@@ -769,8 +1110,8 @@ fn pushChild(parent: *Frame) Error!*Frame {
         .code = code,
         .callee = callee,
         .registers = slots.ptr,
-        .captures = closure.captures.ptr,
-        .args = if (ins.e == none) Object.from(regs[ins.d]).items.items else regs[ins.d..][0..ins.e],
+        .captures = closure.context.captures.ptr,
+        .args = if (ins.e == none) Object.from(regs[ins.d]).itemSlice() else regs[ins.d..][0..ins.e],
         .this_cell = cell,
         .managed = true,
         .fuel_limited = parent.fuel_limited,
@@ -858,21 +1199,30 @@ inline fn driveFrame(f: *Frame) Error!bc.Status {
     if (vm.options.dialect.coverage != .off and f.pc == 0) @import("coverage.zig").previousEntry(vm, code);
     // Keep a hot entry independent of compilation, profiling and
     // exceptional exits. Reuse the ordinary resume logic on a side exit.
-    if (!vm.options.profile and !f.deoptimized and !code.tiering.invalidated and hot(vm, code)) {
-        if (code.optimized) |img| return enterOptimized(f, img, f.pc);
+    if (!f.deoptimized) {
+        if (takeOptimized(vm, code)) |img| return enterOptimized(vm, code, f, img, f.pc);
     }
     return resumeFrame(f, null);
 }
 
-inline fn enterOptimized(f: *Frame, img: *const bc.Image, pc: Index) Error!bc.Status {
-    const code = f.code;
-    f.optimized = true;
+// Consume a one-shot request only when an installed image is about to
+// execute. A known target already checked the entire tier state, including
+// the absence of any request, before reserving its register range.
+inline fn takeOptimized(vm: *VM, code: *bc.Code) ?*const bc.Image {
+    if (vm.options.profile or code.tiering.invalidated or !hot(vm, code)) return null;
+    const img = code.optimized orelse return null;
     if (code.tiering.request == .next) code.tiering.request = .normal;
+    return img;
+}
+
+inline fn enterOptimized(vm: *VM, code: *bc.Code, f: *Frame, img: *const bc.Image, pc: Index) Error!bc.Status {
+    std.debug.assert(vm == f.vm and code == f.code and code.tiering.request != .next);
+    f.optimized = true;
     code.optimized_depth += 1;
-    f.vm.stats.native_entries += 1;
-    f.vm.stats.optimized_entries += 1;
+    vm.stats.native_entries += 1;
+    vm.stats.optimized_entries += 1;
     const status = img.enter(f, pc);
-    leaveOptimized(f.vm, code);
+    leaveOptimized(vm, code);
     switch (status) {
         .done, .tail, .suspended, .call_child => return status,
         else => return resumeFrame(f, status),
@@ -888,6 +1238,9 @@ pub noinline fn resumeFrame(f: *Frame, prior: ?bc.Status) Error!bc.Status {
     const vm = f.vm;
     const code = f.code;
     var initial = prior;
+    // A different tier can expose a formerly private string. Never
+    // extend a buffer across a side exit or a managed continuation.
+    if (!code.generator and !code.async_fn) f.pending_value = V.undef;
     var sample: @import("profile.zig").Sample = undefined;
     const profiling = vm.options.profile;
     if (profiling) try sample.begin(vm, code);
@@ -964,10 +1317,47 @@ pub noinline fn resumeFrame(f: *Frame, prior: ?bc.Status) Error!bc.Status {
     }
 }
 
-fn initRegisters(regs: []V, receiver: V, target: V) void {
-    @memset(regs, V.undef);
+inline fn clearRegisters(comptime width: usize, regs: []V) void {
+    // The last store can overlap the preceding one. It must end exactly
+    // at the frame boundary since a neighboring frame may still be live.
+    const Vector = @Vector(width, u64);
+    const fill: Vector = @splat(V.undef.bits);
+    const last = regs.len - width;
+    var i: usize = 0;
+    while (i < last) : (i += width) @as(*align(@alignOf(V)) Vector, @ptrCast(regs[i..].ptr)).* = fill;
+    @as(*align(@alignOf(V)) Vector, @ptrCast(regs[last..].ptr)).* = fill;
+}
+
+inline fn clearBlock(ptr: [*]V) void {
+    const Block = @Vector(8, u64);
+    @as(*align(@alignOf(V)) Block, @ptrCast(ptr)).* = @splat(V.undef.bits);
+}
+
+inline fn initRegisters(regs: []V, receiver: V, target: V) void {
+    std.debug.assert(regs.len >= 3);
+    if (regs.len -% 8 <= 16) {
+        @branchHint(.likely);
+        // Cover frames of 8 through 24 slots with three stores. The
+        // middle block begins no more than eight slots from either end.
+        const last = regs.len - 8;
+        clearBlock(regs.ptr);
+        clearBlock(regs.ptr + (last >> 1));
+        clearBlock(regs.ptr + last);
+    } else {
+        clearOtherRegisters(regs);
+    }
     regs[1] = receiver;
     regs[2] = target;
+}
+
+noinline fn clearOtherRegisters(regs: []V) void {
+    if (regs.len >= 8) {
+        clearRegisters(8, regs);
+    } else if (regs.len >= 4) {
+        clearRegisters(4, regs);
+    } else {
+        regs[0] = V.undef;
+    }
 }
 
 test "register initialization traces only fresh values and keeps both neighbors intact" {
@@ -1076,7 +1466,7 @@ fn constructSuper(vm: *VM, owner: V, parent: V, args: []const V, target: V) Erro
 
 fn superOwner(f: *Frame) V {
     if (f.code.kind == .derived) return f.callee;
-    if (f.callee.isObject()) return Object.from(f.callee).data.function.super_owner;
+    if (f.callee.isObject()) return Object.from(f.callee).data.function.context.super_owner;
     return V.undef;
 }
 
@@ -1090,17 +1480,22 @@ fn makeClosure(f: *Frame, child: *bc.Code) Error!V {
         .lexical_this = if (arrow) (if (f.this_cell.is(V.undef)) f.registers[1] else f.this_cell) else V.undef,
         .super_owner = if (arrow) superOwner(f) else V.undef,
         .lexical_target = if (arrow) f.registers[2] else V.undef,
-        .home = if (arrow and f.callee.isObject()) Object.from(f.callee).data.function.home else V.undef,
+        .home = if (arrow and f.callee.isObject()) Object.from(f.callee).data.function.context.home else V.undef,
     }, child.captures.len);
     const obj = Object.from(fn_value);
-    const captures = obj.data.function.captures;
+    const captures = obj.data.function.context.captures;
     for (child.captures, 0..) |cap, i| {
-        captures[i] = if (cap.local) f.registers[cap.index] else Object.from(f.callee).data.function.captures[cap.index];
+        captures[i] = if (cap.local) f.registers[cap.index] else Object.from(f.callee).data.function.context.captures[cap.index];
         std.debug.assert(captures[i].tag() == .cell);
     }
-    const name = try vm.str(child.name);
+    const name = if (child.name.len == 0) V.ref(.string, &empty_name) else try vm.str(child.name);
     var proto = V.undef;
-    if (ops.constructor(fn_value) or child.generator) {
+    if (child.kind == .function and !child.async_fn and !child.generator and vm.heap.budget == null) {
+        // Ordinary closures used as callbacks often never expose a prototype.
+        // Install its non-configurable property in the correct order now.
+        // The first descriptor read creates the object in the closure's realm.
+        proto = V.empty;
+    } else if (ops.constructor(fn_value) or child.generator) {
         proto = try vm.object(if (child.generator) (if (child.async_fn) .async_generator else .generator) else .object, .ordinary);
         if (!child.generator) try Object.from(proto).initConstructor(vm.a, fn_value);
     }
@@ -1123,18 +1518,24 @@ pub fn setFunctionName(vm: *VM, fn_value: V, key: V, kind: bc.PropertyKind) Erro
     _ = obj.props.replace("name", desc);
 }
 
+/// The superclass can return a proxy or other exotic object. Trap lookup
+/// and value conversion may call JS before the new field is reachable.
+pub fn defineField(vm: *VM, receiver: V, key: V, value: V) Error!void {
+    vm.gc_block += 1;
+    defer vm.gc_block -= 1;
+    _ = try objects.define(vm, receiver, key.bytes(), .{ .value = value, .symbol = objects.keySymbol(key) }, true);
+}
+
 pub fn installField(vm: *VM, receiver: V, key: V, initializer: V, flags: u8) Error!void {
     if (flags == 8) return @import("decorators.zig").initialize(vm, receiver, key, initializer);
     if (flags == 16) return @import("decorators.zig").extras(vm, receiver, initializer);
     const kind: bc.PropertyKind = @fromBackingInt(flags & 3);
     const value = if (kind == .normal) try vm.call(initializer, receiver, if (flags == bc.field_name_arg) &.{key} else &.{}) else initializer;
     if ((flags & 4) != 0) try setFunctionName(vm, value, key, .normal);
-    if (!objects.private(key.bytes())) {
-        _ = try objects.define(vm, receiver, key.bytes(), .{ .value = value, .symbol = objects.keySymbol(key) }, true);
-        return;
-    }
+    if (!objects.private(key.bytes())) return defineField(vm, receiver, key, value);
     const obj = Object.from(receiver);
-    if (!obj.extensible or obj.data == .namespace) return vm.typeError("Cannot install private element on a non-extensible object");
+    if (!obj.flags.extensible or obj.data == .namespace) return vm.typeError("Cannot install private element on a non-extensible object");
+    try obj.materializeFields(vm);
     var desc = mem.Descriptor{ .symbol = key, .enumerable = false, .writable = kind == .normal, .configurable = false };
     if (kind == .getter or kind == .setter) {
         desc = obj.props.get(key.bytes()) orelse desc;
@@ -1149,7 +1550,7 @@ pub fn installField(vm: *VM, receiver: V, key: V, initializer: V, flags: u8) Err
 }
 
 pub fn initializeFields(vm: *VM, fn_value: V, receiver: V) Error!void {
-    const fields = Object.from(fn_value).items.items;
+    const fields = Object.from(fn_value).itemSlice();
     var i: usize = 0;
     while (i + 2 < fields.len) : (i += 3) {
         const kind: u8 = @intFromFloat(fields[i + 2].asNum());
@@ -1169,8 +1570,9 @@ fn runSuspension(task: V, frame: *Frame) Error!bc.Status {
     }
     defer vm.async_hooks.await_parent = old;
     if (vm.gc_block != 0) return runFrame(frame);
-    try vm.retain(task);
-    defer vm.release(task);
+    var roots = rt.NativeRoots{ .values = &.{task} };
+    roots.link(vm);
+    defer roots.unlink(vm);
     return runFrame(frame);
 }
 
@@ -1278,7 +1680,8 @@ fn resumeTask(vm: *VM, task: V, method: Name, input: V) Error!V {
     } else if (g.state == .suspended) g.registers[g.resume_reg] = input;
     g.state = .running;
     errdefer g.state = .done;
-    var frame = Frame{
+    var frame: Frame = undefined;
+    frame.initCall(.{
         .vm = vm,
         .parent = vm.frame,
         .code = code,
@@ -1286,8 +1689,21 @@ fn resumeTask(vm: *VM, task: V, method: Name, input: V) Error!V {
         .registers = g.registers.ptr,
         .args = g.args,
         .pc = g.pc,
-    };
-    const status = try runSuspension(task, &frame);
+    });
+    // The active resume job already owns this suspension. An ordinary
+    // async function has no derived-constructor this cell or eval state.
+    // Retain normal tier selection, heat and exception handling.
+    const status = if (vm.frame == null and vm.active_job and vm.gc_block == 0 and
+        vm.jobs.front().?.callback.is(task) and !vm.options.expose_async_hooks and
+        vm.call_depth < managed_start and code.kind == .function and !code.eval_mode and
+        vm.options.interrupt == null and vm.options.fuel == 0)
+    blk: {
+        frame.captures = Object.from(g.callee).data.function.context.captures.ptr;
+        frame.inline_allowed = vm.call_depth < vm.options.max_call_depth;
+        vm.frame = &frame;
+        defer vm.frame = null;
+        break :blk try driveFrame(&frame);
+    } else try runSuspension(task, &frame);
     if (status == .suspended) {
         g.state = .suspended;
         g.pc = frame.pc;
@@ -1301,11 +1717,11 @@ fn resumeTask(vm: *VM, task: V, method: Name, input: V) Error!V {
             @memset(g.registers[keep..], V.undef);
         };
         if (pause.op == .await_value) {
-            try promises.resumeLater(vm, task, frame.yield_value, frame.await_immediate);
+            try promises.resumeLater(vm, task, frame.pending_value, frame.await_immediate);
             return V.empty;
         }
-        if (pause.e & 1 != 0) return frame.yield_value;
-        return iterator.result(vm, .{ .done = false, .value = frame.yield_value });
+        if (pause.e & 1 != 0) return frame.pending_value;
+        return iterator.result(vm, .{ .done = false, .value = frame.pending_value });
     }
     g.state = .done;
     if (code.repl) {
@@ -1352,7 +1768,7 @@ fn runAsyncTask(vm: *VM, task: V, method: Name, input: V) Error!V {
         defer vm.gc_block -= 1;
         try promises.resolve(vm, promise, result, reject);
         g.promise = V.undef;
-        const queue = &Object.from(task).items;
+        const queue = Object.from(task).itemList();
         if (queue.items.len == 0) return V.undef;
         command = queue.items[0].bytes();
         value = queue.items[1];
@@ -1380,7 +1796,7 @@ pub fn resumeGenerator(vm: *VM, generator: V, method: Name, input: V, async_kind
     if (!g.async_fn) return resumeTask(vm, generator, method, input);
     const result = try promises.pending(vm);
     if (!g.promise.is(V.undef)) {
-        try Object.from(generator).items.appendSlice(vm.heap.payloadAllocator(), &.{ try vm.str(method), input, result });
+        try Object.from(generator).itemList().appendSlice(vm.heap.payloadAllocator(), &.{ try vm.str(method), input, result });
         return result;
     }
     g.promise = result;
@@ -1473,7 +1889,14 @@ fn invokeOne(vm: *VM, callee: V, receiver: V, args: []const V, target: V, tail: 
         .bound => |b| {
             vm.gc_block += 1;
             defer vm.gc_block -= 1;
-            const all = try std.mem.concat(vm.temp(), V, &.{ obj.items.items, args });
+            // Both slices stay live for this invocation. Only a prefix
+            // followed by more arguments needs a contiguous copy.
+            const prefix = obj.itemSlice();
+            const all = if (prefix.len == 0) args else if (args.len == 0) prefix else try std.mem.concat(vm.temp(), V, &.{ prefix, args });
+            // The bound function owns its immutable prefix. A combined
+            // list is in the caller's scratch arena, saved by callRooted.
+            if (!construct and vm.canRootCall(callee, receiver, args, b.target))
+                return vm.callRooted(callee, b.target, b.receiver, all, V.undef);
             return invoke(vm, b.target, b.receiver, all, if (target.is(callee)) b.target else target);
         },
         .proxy => |p| {
@@ -1494,16 +1917,16 @@ fn invokeOne(vm: *VM, callee: V, receiver: V, args: []const V, target: V, tail: 
             var this = receiver;
             if (!construct and (code.kind == .constructor or code.kind == .derived)) return vm.typeError("Class constructor requires new");
             if (code.kind == .arrow) {
-                this = closure.lexical_this;
+                this = closure.context.lexical_this;
             } else if (construct) {
                 this = if (code.kind == .derived) V.empty else try vm.heap.object(try vm.prototypeFrom(target, .object), .ordinary);
             } else if (!code.strict) {
                 this = if (this.nullish()) vm.realm.global else try objects.box(vm, this);
             }
             if (code.generator or code.async_fn) {
-                return createGenerator(vm, callee, this, args, if (code.kind == .arrow) closure.lexical_target else target);
+                return createGenerator(vm, callee, this, args, if (code.kind == .arrow) closure.context.lexical_target else target);
             }
-            if (code.kind == .arrow) return runInRealm(vm, code, callee, this, args, closure.lexical_target, caller, tail);
+            if (code.kind == .arrow) return runInRealm(vm, code, callee, this, args, closure.context.lexical_target, caller, tail);
             return runInRealm(vm, code, callee, this, args, target, caller, if (construct) null else tail);
         },
         else => return vm.typeError("Value is not a function"),
@@ -1556,7 +1979,11 @@ fn evalSource(vm: *VM, input: V, caller: ?*Frame, direct: ?*bc.EvalScope, shadow
     const strict = site.strict;
     const code = if (site.cached != null and text.eq(site.cached.?.source, source) and @import("coverage.zig").compatible(vm, site.cached.?)) site.cached.? else blk: {
         vm.freshDiagnostic();
-        const c = @import("compiler.zig").compileEval(vm.syntax.allocator(), a, try a.dupe(u8, source), filename, &vm.diagnostic, strict, site, vm.options.dialect) catch |err| {
+        const buffer = try vm.dynamicSource(a, source, true);
+        // Direct eval retains its enclosing program. An indirect eval
+        // can outlive the frame whose filename it inherited.
+        const file = if (caller != null and caller == vm.frame and caller.?.code.owner != null) filename else try a.dupe(u8, filename);
+        const c = @import("compiler.zig").compileEval(vm.syntax.allocator(), a, buffer, file, &vm.diagnostic, strict, site, vm.options.dialect, .v3) catch |err| {
             try vm.keepDiagnostic();
             if (!shadow and err == error.SyntaxError) return vm.fail(.syntax_error, vm.diagnostic.message);
             return err;
@@ -1573,10 +2000,10 @@ fn evalSource(vm: *VM, input: V, caller: ?*Frame, direct: ?*bc.EvalScope, shadow
     for (site.bindings, 0..) |binding, i| {
         const f = caller.?;
         const ref = binding.from;
-        captures[i] = if (ref.local) f.registers[ref.index] else Object.from(f.callee).data.function.captures[ref.index];
+        captures[i] = if (ref.local) f.registers[ref.index] else Object.from(f.callee).data.function.context.captures[ref.index];
     }
     const outer = if (caller) |f| f.callee else V.undef;
-    const home = if (outer.isObject()) Object.from(outer).data.function.home else V.undef;
+    const home = if (outer.isObject()) Object.from(outer).data.function.context.home else V.undef;
     const closure = vm.object(.function, .{ .function = .{ .code = code, .captures = captures, .home = home, .lexical_this = if (caller) |f| f.this_cell else V.undef, .super_owner = if (caller) |f| superOwner(f) else V.undef } }) catch |err| {
         vm.heap.payloadAllocator().free(captures);
         return err;
@@ -1597,7 +2024,7 @@ fn globals(f: *Frame, ins: bc.Inst) Error!void {
     const key = f.code.keys[index];
     const realm = vm.realm;
     const binding = realm.lexical.getPtr(key);
-    if (ins.op == .read_global or ins.op == .resolve_global or (ins.op == .write_global and ins.d == 0)) {
+    if (ins.op == .read_global or ins.op == .typeof_global or ins.op == .resolve_global or (ins.op == .write_global and ins.d == 0)) {
         const global = Object.from(realm.bindings());
         const own = if (binding == null) global.props.descriptorPtr(key) else null;
         const slot = if (binding) |b| &b.value else if (own != null and !own.?.accessor) &own.?.value else null;
@@ -1695,7 +2122,7 @@ fn local(f: *Frame, index: Index) *V {
 }
 
 fn upvalue(f: *Frame, index: Index) *V {
-    return &Object.from(f.callee).data.function.captures[index].ptr(Cell).value;
+    return &Object.from(f.callee).data.function.context.captures[index].ptr(Cell).value;
 }
 
 fn define(f: *Frame, ins: bc.Inst) Error!void {
@@ -1759,15 +2186,29 @@ pub inline fn resolveReceiver(value: V) V {
     return if (value.isObject() and Object.from(value).data == .eval_env) V.undef else value;
 }
 
-/// Fast paths below neither execute user code nor change realm. The call
-/// instruction has already checked the GC safepoint. Preserve the fuel
-/// charge and call-depth limit, including on failed intrinsic guards.
+// Exact numeric inputs cannot invoke user code. Keep the entry charge
+// and depth check of invokeOne, including when fuel is shared by workers.
+inline fn numericMath(vm: *VM, n: *const mem.Native, args: []const V) Error!?V {
+    if (args.len == 0 or args.len > 2 or !args[0].isNumber() or
+        (args.len == 2 and !args[1].isNumber()) or vm.callLimitReached()) return null;
+    const op = @import("math_ops.zig").Operation.lookup(n.name) orelse return null;
+    if (args.len != op.arity()) return null;
+    try vm.tick();
+    const result = V.num(op.compute(args[0].asNum(), if (args.len == 2) args[1].asNum() else 0));
+    if (vm.options.fuel != 0) try vm.work(0);
+    return result;
+}
+
+/// These fast paths can neither execute user code nor change realm. The
+/// call instruction has already checked the GC safepoint. Charge the call
+/// exactly once, even if a guard sends it through the ordinary dispatcher.
 fn intrinsic(vm: *VM, callee: V, receiver: V, args: []const V) Error!?V {
     if (!callee.isObject() or vm.call_depth >= vm.options.max_call_depth) return null;
     const obj = Object.from(callee);
     if (obj.data != .native or obj.realm != vm.realm) return null;
     const n = obj.data.native;
     switch (n.family) {
+        .math => return numericMath(vm, n, args),
         .collection => return @import("collections.zig").direct(vm, n, receiver, args),
         .array => {
             const arrays = @import("arrays.zig");
@@ -1781,18 +2222,37 @@ fn intrinsic(vm: *VM, callee: V, receiver: V, args: []const V) Error!?V {
     return null;
 }
 
+/// The implicit local starts as undefined. A missing index, inherited
+/// getter or key coercion can expose the receiver and mutate it. Store the
+/// object before such a lookup and consult it on every subsequent read.
+fn argumentGet(f: *Frame, slot: Index, key: V) Error!V {
+    const local_slot = &f.registers[slot];
+    if (local_slot.is(V.undef)) {
+        if (property.numericIndex(key)) {
+            const idx: u32 = @intFromFloat(key.asNum());
+            if (idx < f.args.len) return f.args[idx];
+            // The missing own property cannot reach an inherited getter
+            // while all indexed prototype lookups are still protected.
+            if (f.vm.protectors.no_elements) return V.undef;
+        } else if (key.isString() and text.eq(key.bytes(), "length")) return V.int(f.args.len);
+        local_slot.* = try makeArguments(f);
+    }
+    const obj = local_slot.*;
+    return property.get(f, obj, try property.indexKey(f.vm, obj, key), obj, null);
+}
+
 fn makeArguments(f: *Frame) Error!V {
     const vm = f.vm;
     const code = f.code;
     const regs = f.registers;
     const args = try vm.object(.object, .arguments);
-    Object.from(args).length = @intCast(f.args.len);
+    Object.from(args).data.arguments = @intCast(f.args.len);
     if (try vm.argumentNames(f.args.len)) |names| {
         const n = f.args.len;
         const fields = Object.from(args).initRecord(vm.a, names) catch |err| return vm.allocationError(err);
         for (f.args, fields[0..n]) |v, *field| field.* = .{ .value = v };
         fields[n] = .{ .value = V.int(n), .enumerable = false };
-        fields[n + 1] = if (code.mapped_args != null) .{ .value = f.callee, .enumerable = false } else .{
+        fields[n + 1] = if (code.tables().mapped_args != null) .{ .value = f.callee, .enumerable = false } else .{
             .accessor = true,
             .enumerable = false,
             .writable = false,
@@ -1802,9 +2262,9 @@ fn makeArguments(f: *Frame) Error!V {
         };
         fields[n + 2] = .{ .value = vm.realm.array_values, .enumerable = false, .symbol = vm.sym(.iterator) };
         Object.from(args).array_flags.sparse_indices = n != 0;
-        if (code.mapped_args) |indices| {
+        if (code.tables().mapped_args) |indices| {
             const count = @min(indices.len, n);
-            const items = &Object.from(args).items;
+            const items = Object.from(args).itemList();
             items.ensureTotalCapacityPrecise(vm.heap.payloadAllocator(), count) catch |err| return vm.allocationError(err);
             for (indices[0..count]) |idx| items.appendAssumeCapacity(if (idx == none) V.undef else regs[idx]);
         }
@@ -1812,10 +2272,10 @@ fn makeArguments(f: *Frame) Error!V {
     }
     for (f.args, 0..) |v, i| try vm.put(args, try objects.indexString(vm, i), v);
     try vm.builtin(args, "length", V.int(f.args.len));
-    if (code.mapped_args) |indices| {
+    if (code.tables().mapped_args) |indices| {
         try vm.builtin(args, "callee", f.callee);
         for (indices[0..@min(indices.len, f.args.len)]) |idx| {
-            try Object.from(args).items.append(vm.heap.payloadAllocator(), if (idx == none) V.undef else regs[idx]);
+            try Object.from(args).itemList().append(vm.heap.payloadAllocator(), if (idx == none) V.undef else regs[idx]);
         }
     } else {
         const thrower = vm.realm.thrower;
@@ -1869,6 +2329,15 @@ noinline fn inlineCandidate(site: bc.Inst) bool {
     return @import("jit_loop.zig").Plan.function(site) != null or @import("jit_decision.zig").Plan.analyze(site) != null or forwardingCandidate(site);
 }
 
+// After the fixed target set fills, a call to observeExtra could only
+// repeat the same checks and immediately return.
+inline fn saturated(f: *Frame, ins: *const bc.Inst) bool {
+    if (ins.extra_targets == 0) return false;
+    const owner = f.code.owner orelse return false;
+    const set = &owner.extra.items[ins.extra_targets - 1];
+    return set.count == set.targets.len;
+}
+
 noinline fn observeExtra(f: *Frame, code: *bc.Code) void {
     const site = &f.code.insts[f.pc];
     if (site.op != .call or site.callTarget() == null or site.callTarget() == code) return;
@@ -1898,13 +2367,13 @@ fn observeCall(f: *Frame, ins: bc.Inst) void {
     if (!f.optimized and f.inline_allowed and ins.callTarget() != null) {
         if (ins.feedback.callFlag()) @import("jit_decision.zig").observe(&f.code.insts[f.pc], f.registers);
         const value = f.registers[ins.b];
-        if (value.isObject()) if (Object.from(value).function_code) |target| if (target != ins.callTarget()) observeExtra(f, target);
+        if (value.isObject()) if (Object.from(value).functionCode()) |target| if (target != ins.callTarget()) observeExtra(f, target);
     }
     if (ins.callTarget() != null or ins.builtinCall().revision != 0 or ins.evalScope() != null or ins.e == none or !f.inline_allowed) return;
     const callee = f.registers[ins.b];
     if (!callee.isObject()) return;
     const site = &f.code.insts[f.pc];
-    const target = Object.from(callee).function_code orelse return @import("jit_builtin.zig").observe(f, site, Object.from(callee));
+    const target = Object.from(callee).functionCode() orelse return @import("jit_builtin.zig").observe(f, site, Object.from(callee));
     target.prepare(f.vm) catch return;
     site.record(.target, target);
     @import("jit_decision.zig").observe(site, f.registers);
@@ -1933,6 +2402,30 @@ inline fn recordTail(f: *Frame, callee: V, receiver: Index, args: []const V) Err
     return .tail;
 }
 
+// Metered frames cannot use uncharged inlined calls. A fixed-arity
+// numeric builtin can still run directly after the live target check.
+// A pending collection or a conversion needs the normal dispatcher.
+fn meteredCallStub(ptr: *anyopaque, pc: Index) callconv(.c) bc.Status {
+    const f: *Frame = @ptrCast(@alignCast(ptr));
+    const vm = f.vm;
+    const ins = &f.code.insts[pc];
+    if (!f.fuel_limited) return fastCallStub(ptr, pc);
+    if (ins.e == 0 or ins.e > 2 or ins.d == none or pc == f.code.forward_pc or f.managed or
+        f.deopt_requested or vm.needsSafepoint() or vm.realm.profiler.recording != null)
+        return dispatch(ptr, pc, .call);
+    const callee = f.registers[ins.b];
+    if (!callee.isObject()) return dispatch(ptr, pc, .call);
+    const obj = Object.from(callee);
+    if (obj.data != .native or obj.realm != vm.realm or obj.data.native.family != .math)
+        return dispatch(ptr, pc, .call);
+    f.pc = pc;
+    const result = numericMath(vm, obj.data.native, f.registers[ins.d..][0..ins.e]) catch |err| {
+        f.failure = err;
+        return .failed;
+    };
+    return finishFastCall(f, ins.a, result orelse return dispatch(ptr, pc, .call));
+}
+
 /// Native call sites arrive here after all arguments have been
 /// evaluated. The complete dispatcher handles initial feedback, native
 /// functions, direct eval, proxies, and any pending safepoint.
@@ -1947,7 +2440,7 @@ fn fastCallStub(ptr: *anyopaque, pc: Index) callconv(.c) bc.Status {
             // dispatches it after this frame has been unlinked.
             const callee = f.registers[ins.b];
             if (f.tail == null or pc == f.code.forward_pc or vm.realm.profiler.recording != null or
-                !callee.isObject() or Object.from(callee).function_code != ins.callTarget())
+                !callee.isObject() or Object.from(callee).functionCode() != ins.callTarget())
                 return dispatch(ptr, pc, .call);
             std.debug.assert(ins.d != none and ins.e != none and ins.evalScope() == null);
             f.pc = pc;
@@ -1980,7 +2473,7 @@ fn directCall(f: *Frame, ins: *const bc.Inst) Error!?V {
     const obj = Object.from(callee);
     // Multiple closures and method overrides may share the site. Use
     // the actual function's code on every non-inlined call.
-    const code = obj.function_code orelse return null;
+    const code = obj.functionCode() orelse return null;
     if (code != ins.callTarget()) {
         @branchHint(.unlikely);
         observeExtra(f, code);
@@ -1993,7 +2486,7 @@ inline fn enterClosure(f: *Frame, callee: V, code: *bc.Code, receiver_index: Ind
 }
 
 pub fn transferTail(f: *Frame, callee: V, receiver: V, args: []const V) Error!V {
-    if (Object.from(callee).function_code) |code| {
+    if (Object.from(callee).functionCode()) |code| {
         if (try enterEvaluated(f, callee, code, receiver, args)) |result| return result;
     }
     return f.vm.call(callee, receiver, args);
@@ -2006,40 +2499,20 @@ inline fn enterEvaluated(f: *Frame, callee: V, code: *bc.Code, this: V, args: []
         break :blk &next;
     } else null;
     defer if (tail) |t| t.args.deinit(f.vm.a);
-    const value = try enterEvaluatedOnce(f, callee, code, this, args, tail) orelse return null;
+    const value = try enterEvaluatedOnce(f.vm, f, callee, code, this, args, tail) orelse return null;
     if (tail == null or !next.active) return value;
-    return try continueTails(f, &next);
+    return try resumeTail(f, &next);
 }
 
-// The original child is already unlinked. Transfer to another live,
-// optimized closure in the same physical stack slot. Like invoke,
-// the incoming arguments stay live until the next tail instruction.
-fn continueTails(f: *Frame, next: *rt.TailCall) Error!V {
-    const vm = f.vm;
-    while (true) {
-        std.debug.assert(next.active);
-        vm.stats.tail_calls += 1;
-        if (!f.inline_allowed or vm.call_depth + 1 >= managed_start or vm.needsSafepoint() or vm.callLimitReached() or
-            vm.options.profile or vm.realm.profiler.recording != null or
-            (vm.options.jit != .auto and vm.options.jit != .optimized) or
-            !next.callee.isObject()) break;
-        const code = Object.from(next.callee).function_code orelse break;
-        if (code.optimized == null or !code.tiering.stable()) break;
-        next.active = false;
-        const value = try enterEvaluatedOnce(f, next.callee, code, next.receiver, next.args.items(), if (code.has_tail_calls) next else null) orelse break;
-        if (!next.active) return value;
-    }
-    return vm.call(next.callee, next.receiver, next.args.items());
+// A transfer that could not reuse the child runs after it is unlinked.
+fn resumeTail(f: *Frame, next: *rt.TailCall) Error!V {
+    std.debug.assert(next.active);
+    f.vm.stats.tail_calls += 1;
+    return f.vm.call(next.callee, next.receiver, next.args.items());
 }
 
-inline fn enterEvaluatedOnce(f: *Frame, callee: V, code: *bc.Code, this: V, args: []const V, tail: ?*rt.TailCall) Error!?V {
-    const obj = Object.from(callee);
-    const vm = f.vm;
-    if (obj.realm != vm.realm or code.generator or code.async_fn or code.eval_mode) return null;
-    try code.prepare(vm);
-    const base = vm.register_top;
-    const end = base + code.regs;
-    if (end > vm.register_stack.len or vm.call_depth >= vm.options.max_call_depth) return null;
+const DirectReceiver = struct { receiver: V, target: V };
+inline fn directReceiver(vm: *VM, code: *const bc.Code, obj: *const Object, this: V) ?DirectReceiver {
     const closure = obj.data.function;
     var receiver: V = undefined;
     var target = V.undef;
@@ -2052,17 +2525,27 @@ inline fn enterEvaluatedOnce(f: *Frame, callee: V, code: *bc.Code, this: V, args
             }
         },
         .arrow => {
-            receiver = closure.lexical_this;
+            receiver = closure.context.lexical_this;
             if (receiver.tag() == .cell) return null;
-            target = closure.lexical_target;
+            target = closure.context.lexical_target;
         },
         else => return null,
     }
+
+    return .{ .receiver = receiver, .target = target };
+}
+
+inline fn enterEvaluatedOnce(vm: *VM, f: ?*Frame, callee: V, code: *bc.Code, this: V, args: []const V, tail: ?*rt.TailCall) Error!?V {
+    const obj = Object.from(callee);
+    if (obj.realm != vm.realm or code.generator or code.async_fn or code.eval_mode) return null;
+    try code.prepare(vm);
+    const range = directRegisters(vm, code) orelse return null;
+    const input = directReceiver(vm, code, obj, this) orelse return null;
     if (vm.options.fuel != 0 or vm.options.interrupt != null) return null;
-    const img = if (!vm.options.profile and !code.tiering.invalidated and hot(vm, code)) code.optimized else null;
-    const regs = vm.register_stack[base..end];
-    initRegisters(regs, receiver, target);
-    const status = try enterDirect(f, code, callee, closure.captures.ptr, args, regs, tail, img);
+    const img = takeOptimized(vm, code);
+    const regs = range.slots;
+    initRegisters(regs, input.receiver, input.target);
+    const status = try enterDirect(vm, f, code, callee, obj.data.function.context.captures.ptr, args, range, tail, img);
     std.debug.assert((status == .tail) == (tail != null and tail.?.active));
     return if (status == .tail) V.undef else regs[0];
 }
@@ -2088,26 +2571,25 @@ pub fn constructStub(ptr: *anyopaque, pc: Index) callconv(.c) bc.Status {
     const ins = &f.code.insts[pc];
     const callee = f.registers[ins.b];
     const code = ins.callTarget().?;
-    if (code.deferred != null) return dispatch(ptr, pc, .construct);
-    const base = vm.register_top;
-    const end = base + code.regs;
-    if (!f.inline_allowed or vm.callLimitReached() or end > vm.register_stack.len or vm.needsSafepoint() or
+    if (code.deferred() != null) return dispatch(ptr, pc, .construct);
+    const range = directRegisters(vm, code) orelse return dispatch(ptr, pc, .construct);
+    if (!f.inline_allowed or vm.callLimitReached() or vm.needsSafepoint() or
         vm.options.fuel != 0 or vm.options.interrupt != null or !callee.isObject())
         return dispatch(ptr, pc, .construct);
     const obj = Object.from(callee);
-    if (obj.function_code != code or obj.realm != vm.realm or obj.items.items.len != 0) return dispatch(ptr, pc, .construct);
+    if (obj.functionCode() != code or obj.realm != vm.realm or obj.itemSlice().len != 0) return dispatch(ptr, pc, .construct);
     const prop = obj.props.valuePtr("prototype", false) orelse return dispatch(ptr, pc, .construct);
     const proto = if (prop.isObject()) prop.* else vm.proto(.object);
     f.pc = pc;
     f.needs_poll = true;
-    const receiver = vm.heap.plain(proto, .ordinary) catch |err| {
+    const receiver = vm.heap.plainRecord(proto) catch |err| {
         f.failure = err;
         return .failed;
     };
-    const regs = vm.register_stack[base..end];
+    const regs = range.slots;
     initRegisters(regs, receiver, callee);
     const args = f.registers[ins.d..][0..ins.e];
-    const status = enterDirect(f, code, callee, obj.data.function.captures.ptr, args, regs, null, null) catch |err| {
+    const status = enterDirect(vm, f, code, callee, obj.data.function.context.captures.ptr, args, range, null, null) catch |err| {
         f.failure = err;
         return .failed;
     };
@@ -2118,18 +2600,43 @@ pub fn constructStub(ptr: *anyopaque, pc: Index) callconv(.c) bc.Status {
     return finishFastCall(f, ins.a, if (regs[0].isObject()) regs[0] else receiver);
 }
 
-/// Native array methods already have a parent frame and a rooted
-/// argument snapshot. Use the ordinary direct entry when possible.
-/// Bound functions, proxies, foreign realms and deep calls use invoke.
-pub fn nativeCallback(vm: *VM, callee: V, args: []const V) Error!V {
-    if (vm.gc_block != 0 and vm.call_depth < managed_start and vm.options.jit != .off and callee.isObject()) {
-        if (vm.frame) |f| {
-            if (f.inline_allowed) if (Object.from(callee).function_code) |code| {
-                if (try enterClosure(f, callee, code, none, args)) |v| return v;
-            };
+/// An ordinary reaction can also be the outermost JS entry. The active
+/// queue entry keeps its arguments alive. Keep the generic entry for
+/// profiling, interrupts, foreign realms and calls from a nested drain.
+pub fn jobCallback(vm: *VM, callee: V, args: []const V) Error!V {
+    if (vm.frame == null and vm.call_depth == 0 and vm.gc_block == 0 and vm.options.jit != .off and
+        vm.options.parent_interrupt == null and vm.canSkipBuiltin() and callee.isObject())
+    {
+        if (Object.from(callee).functionCode()) |code| {
+            var next = rt.TailCall{};
+            defer next.args.deinit(vm.a);
+            if (try enterEvaluatedOnce(vm, null, callee, code, V.undef, args, if (code.has_tail_calls) &next else null)) |value| {
+                if (!next.active) return value;
+                vm.stats.tail_calls += 1;
+                return vm.call(next.callee, next.receiver, next.args.items());
+            }
         }
     }
     return vm.call(callee, V.undef, args);
+}
+
+/// Native array and replacement callers hold a block or have traced
+/// every input. An adapter with a live CallbackScope can collect here,
+/// including between many small comparator calls with no JS backedges.
+pub fn nativeCallback(vm: *VM, callee: V, args: []const V) Error!V {
+    return invokeCallback(vm, callee, V.undef, args);
+}
+
+pub fn invokeCallback(vm: *VM, callee: V, receiver: V, args: []const V) Error!V {
+    if (vm.needsSafepoint()) try vm.safepoint();
+    if (vm.call_depth < managed_start and vm.options.jit != .off and vm.options.parent_interrupt == null and callee.isObject()) {
+        if (vm.frame) |f| {
+            if (f.inline_allowed) if (Object.from(callee).functionCode()) |code| {
+                if (try enterEvaluated(f, callee, code, receiver, args)) |v| return v;
+            };
+        }
+    }
+    return vm.call(callee, receiver, args);
 }
 
 // The target and every argument of Function.prototype.call are already in
@@ -2146,7 +2653,7 @@ pub fn forwardCallStub(ptr: *anyopaque, pc: Index) callconv(.c) bc.Status {
         Object.from(builtin).header.revision != ins.builtinCall().revision or
         Object.from(builtin).realm != vm.realm or vm.needsSafepoint()) return callFallback(ptr, pc);
     const obj = Object.from(target);
-    const code = obj.function_code orelse return callFallback(ptr, pc);
+    const code = obj.functionCode() orelse return callFallback(ptr, pc);
     const receiver = if (ins.e == 0) none else ins.d;
     const args = if (ins.e == 0) &.{} else regs[ins.d + 1 ..][0 .. ins.e - 1];
     f.pc = pc;
@@ -2167,7 +2674,10 @@ pub fn forwardCallStub(ptr: *anyopaque, pc: Index) callconv(.c) bc.Status {
 }
 
 pub inline fn finishFastCall(f: *Frame, result: Index, value: V) bc.Status {
-    const vm = f.vm;
+    return finishFastCallWith(f.vm, f, result, value);
+}
+
+inline fn finishFastCallWith(vm: *VM, f: *Frame, result: Index, value: V) bc.Status {
     f.registers[result] = value;
     vm.stats.fast_calls += 1;
     if (vm.gc_requested and vm.gc_block == 0) vm.completeCollection() catch |err| {
@@ -2205,30 +2715,32 @@ inline fn enterKnown(comptime kind: KnownKind, ptr: *anyopaque, bits: u64, expec
     const vm = f.vm;
     if (!f.inline_allowed or !callee.isObject() or vm.needsSafepoint()) return fastCallStub(ptr, site.pc);
     const obj = Object.from(callee);
-    const code = if (polymorphic) obj.function_code orelse return fastCallStub(ptr, site.pc) else expected;
+    const code = if (polymorphic) obj.functionCode() orelse return fastCallStub(ptr, site.pc) else expected;
     // A pending request uses the ordinary call path, which honors the
     // request even when an older optimized image is still executing.
     // A stable tier with an installed image already meets atThreshold.
     // Check the live mode as the embedder can disable optimization.
-    if ((!polymorphic and obj.function_code != expected) or obj.realm != vm.realm or !code.tiering.stable() or
+    if ((!polymorphic and obj.functionCode() != expected) or obj.realm != vm.realm or !code.tiering.stable() or
         (vm.options.jit != .auto and vm.options.jit != .optimized) or vm.options.profile or vm.options.fuel != 0 or vm.options.interrupt != null)
     {
         @branchHint(.unlikely);
         return fastCallStub(ptr, site.pc);
     }
-    const img = code.optimized orelse return fastCallStub(ptr, site.pc);
-    const base = vm.register_top;
-    const end = base + code.regs;
-    if (end > vm.register_stack.len or vm.call_depth >= vm.options.max_call_depth) return fastCallStub(ptr, site.pc);
+    // A polymorphic stub can reuse the callee and receiver checks
+    // even for an interpreted target. An earlier entry has already
+    // materialized it. Other targets still need ordinary call dispatch.
+    const img = code.optimized;
+    if (img == null and (!polymorphic or !code.interpreted_feedback or code.has_tail_calls)) return fastCallStub(ptr, site.pc);
+    const range = directRegisters(vm, code) orelse return fastCallStub(ptr, site.pc);
     var receiver = V{ .bits = this };
     var target = V.undef;
     if (kind == .arrow or ((polymorphic or kind == .transferring) and code.kind == .arrow)) {
         // A different closure can share this code at the next invocation.
         // An arrow belonging to a derived constructor follows a mutable
         // this cell. The general entry handles that cell and its TDZ.
-        receiver = obj.data.function.lexical_this;
+        receiver = obj.data.function.context.lexical_this;
         if (receiver.tag() == .cell) return fastCallStub(ptr, site.pc);
-        target = obj.data.function.lexical_target;
+        target = obj.data.function.context.lexical_target;
     } else if (receiver.isObject()) {
         if (Object.from(receiver).data == .eval_env) return fastCallStub(ptr, site.pc);
     } else if (!code.strict) {
@@ -2238,37 +2750,51 @@ inline fn enterKnown(comptime kind: KnownKind, ptr: *anyopaque, bits: u64, expec
     f.pc = site.pc;
     if (polymorphic and code != expected) {
         if (!jit.CallSite.eligible(code)) return fastCallStub(ptr, site.pc);
-        observeExtra(f, code);
+        if (!saturated(f, &f.code.insts[site.pc])) observeExtra(f, code);
     }
     f.needs_poll = true;
-    const regs = vm.register_stack[base..end];
+    const regs = range.slots;
+    if (polymorphic and img == null) {
+        if (callLeaf(f, code, callee, receiver, target, args[0..site.count], regs)) |value| return finishFastCallWith(vm, f, site.result, value);
+    }
     initRegisters(regs, receiver, target);
     vm.stats.known_calls += 1;
     // A monomorphic callee may return normally on the hot branch and
-    // transfer on another branch. Unlink its frame before the transfer.
+    // transfer on another branch. Unlink before the general fallback.
     var transfer: rt.TailCall = .{};
     defer if (kind == .transferring) transfer.args.deinit(vm.a);
     const tail = if (kind == .transferring) &transfer else null;
-    const status = enterDirect(f, code, callee, obj.data.function.captures.ptr, args[0..site.count], regs, tail, img) catch |err| {
+    const status = enterDirect(vm, f, code, callee, obj.data.function.context.captures.ptr, args[0..site.count], range, tail, img) catch |err| {
         f.failure = err;
         return .failed;
     };
     if (kind == .transferring and status == .tail) {
-        const result = continueTails(f, &transfer) catch |err| {
+        const result = resumeTail(f, &transfer) catch |err| {
             f.failure = err;
             return .failed;
         };
-        return finishFastCall(f, site.result, result);
+        return finishFastCallWith(vm, f, site.result, result);
     }
     std.debug.assert(status == .done);
-    return finishFastCall(f, site.result, regs[0]);
+    return finishFastCallWith(vm, f, site.result, regs[0]);
+}
+
+// No frame is published here. Check the register range once, then use
+// that same base for both entering and unlinking the child.
+const DirectRegisters = struct { base: usize, slots: []V };
+inline fn directRegisters(vm: *VM, code: *const bc.Code) ?DirectRegisters {
+    const base = vm.register_top;
+    const end = base + code.regs;
+    if (end > vm.register_stack.len or vm.call_depth >= vm.options.max_call_depth) return null;
+    return .{ .base = base, .slots = vm.register_stack[base..end] };
 }
 
 // Keep the entire child visible to exception unwinding, collection and
 // stack inspection. Callers finish all guards before publishing the frame.
-inline fn enterDirect(f: *Frame, code: *bc.Code, callee: V, captures: [*]const V, args: []const V, regs: []V, tail: ?*rt.TailCall, img: ?*const bc.Image) Error!bc.Status {
-    const vm = f.vm;
-    const base = vm.register_top;
+inline fn enterDirect(vm: *VM, f: ?*Frame, code: *bc.Code, callee: V, captures: [*]const V, args: []const V, range: DirectRegisters, tail: ?*rt.TailCall, img: ?*const bc.Image) Error!bc.Status {
+    const regs = range.slots;
+    const base = range.base;
+    std.debug.assert(vm.register_top == base and vm.register_stack[base..].ptr == regs.ptr);
     vm.call_depth += 1;
     vm.register_top = base + regs.len;
     var child: Frame = undefined;
@@ -2290,19 +2816,61 @@ inline fn enterDirect(f: *Frame, code: *bc.Code, callee: V, captures: [*]const V
         vm.call_depth -= 1;
     }
     vm.stats.direct_calls += 1;
-    if (img) |ready| {
+    const status = if (img) |ready| blk: {
         @branchHint(.likely);
         code.heat +|= 1;
         if (vm.options.dialect.coverage != .off) @import("coverage.zig").previousEntry(vm, code);
-        return enterOptimized(&child, ready, 0);
+        break :blk try enterOptimized(vm, code, &child, ready, 0);
+    } else try driveFrame(&child);
+    if (tail != null and f != null and status == .tail) return replaceChild(vm, f.?, &child, base, tail.?);
+    return status;
+}
+
+// A same-realm optimized closure can replace a returning child in place.
+// The original register base and direct-call depth stay reserved. All
+// guards precede writes. A miss leaves the transfer intact for vm.call
+// once the caller unlinks this frame.
+noinline fn replaceChild(vm: *VM, parent: *Frame, child: *Frame, base: usize, next: *rt.TailCall) Error!bc.Status {
+    while (true) {
+        std.debug.assert(next.active and vm.frame == child and child.parent == parent);
+        if (!parent.inline_allowed or vm.call_depth >= managed_start or vm.call_depth > vm.options.max_call_depth or
+            vm.needsSafepoint() or vm.metered() or vm.options.parent_interrupt != null or vm.options.profile or vm.realm.profiler.recording != null or
+            (vm.options.jit != .auto and vm.options.jit != .optimized) or !next.callee.isObject()) return .tail;
+        const obj = Object.from(next.callee);
+        const code = obj.functionCode() orelse return .tail;
+        const ready = code.optimized orelse return .tail;
+        if (!code.tiering.stable() or obj.realm != vm.realm or code.generator or code.async_fn or code.eval_mode) return .tail;
+        const end = base + code.regs;
+        if (end > vm.register_stack.len) return .tail;
+        const input = directReceiver(vm, code, obj, next.receiver) orelse return .tail;
+        const regs = vm.register_stack[base..end];
+        initRegisters(regs, input.receiver, input.target);
+        next.active = false;
+        vm.register_top = end;
+        child.initCall(.{
+            .vm = vm,
+            .parent = parent,
+            .code = code,
+            .callee = next.callee,
+            .registers = regs.ptr,
+            .captures = obj.data.function.context.captures.ptr,
+            .args = next.args.items(),
+            .inline_allowed = vm.call_depth < vm.options.max_call_depth,
+            .tail = if (code.has_tail_calls) next else null,
+        });
+        vm.stats.tail_calls += 1;
+        vm.stats.direct_calls += 1;
+        code.heat +|= 1;
+        if (vm.options.dialect.coverage != .off) @import("coverage.zig").previousEntry(vm, code);
+        const status = try enterOptimized(vm, code, child, ready, 0);
+        if (status != .tail) return status;
     }
-    return driveFrame(&child);
 }
 
 fn invokeInstruction(f: *Frame, ins: bc.Inst) Error!void {
     const vm = f.vm;
     const regs = f.registers;
-    const args = if (ins.e == none) Object.from(regs[ins.d]).items.items else regs[ins.d..][0..ins.e];
+    const args = if (ins.e == none) Object.from(regs[ins.d]).itemSlice() else regs[ins.d..][0..ins.e];
     if (ins.evalScope() != null and regs[ins.b].is(vm.realm.eval_fn)) {
         regs[ins.a] = try performEval(vm, builtins.arg(args, 0), f, ins.evalScope());
     } else if (ins.op == .call_super) {
@@ -2328,6 +2896,28 @@ fn invokeInstruction(f: *Frame, ins: bc.Inst) Error!void {
     }
 }
 
+// Only emitted immediately before a counted for-of loop. Its hidden
+// iterator cannot escape before a side exit. A marked array is a normal
+// GC root. The following next can recreate the original record without
+// reading either method again.
+fn openDirect(ptr: *anyopaque, pc: Index) callconv(.c) bc.Status {
+    const f: *Frame = @ptrCast(@alignCast(ptr));
+    const vm = f.vm;
+    const ins = f.code.insts[pc];
+    const receiver = f.registers[ins.b];
+    if (!f.inline_allowed or f.deopt_requested or f.code.tiering.invalidated or ins.callTarget() != null or
+        vm.heap.budget != null or vm.options.parent_interrupt != null or vm.options.gc_interval != 0 or
+        vm.options.dialect.coverage != .off or !vm.canSkipBuiltin() or !iterator.standardArray(vm, receiver))
+        return dispatch(ptr, pc, .iterator);
+    const step = f.code.insts[pc + 1];
+    f.pc = pc;
+    f.needs_poll = true;
+    f.registers[ins.a] = receiver;
+    f.registers[step.c] = V.int(0);
+    vm.stats.array_iterators += 1;
+    return .done;
+}
+
 // Read @@iterator exactly once. On a changed method, finish the current
 // operation with that method before transferring to the next instruction.
 // In particular, an observable getter must not be replayed on a side exit.
@@ -2346,7 +2936,7 @@ fn openIterator(f: *Frame, receiver: V) Error!V {
     }
     const method = try iterator.syncMethod(vm, receiver);
     const obj = if (method.isObject()) Object.from(method) else null;
-    const actual = if (obj) |o| o.function_code else null;
+    const actual = if (obj) |o| o.functionCode() else null;
     if (site.callTarget()) |expected| {
         if (expected != actual) {
             site.record(.empty, 0);
@@ -2359,12 +2949,10 @@ fn openIterator(f: *Frame, receiver: V) Error!V {
             (expected.strict or Object.from(receiver).data != .eval_env) and vm.call_depth < vm.options.max_call_depth)
         {
             try expected.prepare(vm);
-            const base = vm.register_top;
-            const end = base + expected.regs;
-            if (end <= vm.register_stack.len) {
-                const regs = vm.register_stack[base..end];
+            if (directRegisters(vm, expected)) |range| {
+                const regs = range.slots;
                 initRegisters(regs, receiver, V.undef);
-                const status = try enterDirect(f, expected, method, obj.?.data.function.captures.ptr, &.{}, regs, null, null);
+                const status = try enterDirect(vm, f, expected, method, obj.?.data.function.context.captures.ptr, &.{}, range, null, null);
                 std.debug.assert(status == .done);
                 return iterator.fromResult(vm, regs[0]);
             }
@@ -2409,7 +2997,7 @@ fn execute(f: *Frame, comptime hint: ?bc.Op) Error!bc.Status {
         try vm.safepoint();
         f.needs_poll = f.fuel_limited;
         code.heat +|= 1;
-        if (!f.optimized and code.baseline != null) {
+        if (!f.optimized and code.hasFeedback()) {
             f.backedges +|= 1;
             code.peak_backedges = @max(code.peak_backedges, f.backedges);
         }
@@ -2455,7 +3043,7 @@ fn execute(f: *Frame, comptime hint: ?bc.Op) Error!bc.Status {
             }
         }
         if (ins.tail and f.tail != null and regs[b].isObject() and Object.from(regs[b]).data == .function) {
-            const args = if (ins.e == none) Object.from(regs[ins.d]).items.items else regs[ins.d..][0..ins.e];
+            const args = if (ins.e == none) Object.from(regs[ins.d]).itemSlice() else regs[ins.d..][0..ins.e];
             return recordTail(f, regs[b], c, args);
         }
         if (f.managed and canPushChild(f, regs[b])) return .call_child;
@@ -2469,12 +3057,25 @@ fn execute(f: *Frame, comptime hint: ?bc.Op) Error!bc.Status {
         if (vm.gc_requested and vm.gc_block == 0) try vm.completeCollection();
         return .done;
     }
+    // A direct construction has the target and every argument in the
+    // current frame. The callee's frame holds the allocated receiver.
+    // Native constructors and proxies install their own block in invokeOne.
+    if ((op == .construct or op == .call_super) and ins.e != none and ins.d != none) {
+        try vm.safepoint();
+        try invokeInstruction(f, ins);
+        if (vm.gc_requested and vm.gc_block == 0) try vm.completeCollection();
+        return .done;
+    }
     // Some of the remaining operations can reenter JavaScript via accessors
     // or conversion hooks. Their transient values live on the native stack.
     vm.gc_block += 1;
     defer vm.gc_block -= 1;
     switch (op) {
-        .eval_binding => regs[a] = Object.from(f.callee).data.function.captures[b],
+        .eval_binding => {
+            const count = @as(usize, c) + 1;
+            const captures = Object.from(f.callee).data.function.context.captures;
+            @memcpy(regs[a..][0..count], captures[b..][0..count]);
+        },
         .eval_env => regs[a] = try vm.heap.object(V.nil, .eval_env),
         .eval_declare => {
             const env = local(f, a).*;
@@ -2486,34 +3087,23 @@ fn execute(f: *Frame, comptime hint: ?bc.Op) Error!bc.Status {
         .number_hint => @import("intrinsics.zig").record(f, ins),
         .intrinsic => regs[a] = try @import("intrinsics.zig").invoke(f, ins),
         .coverage => @import("coverage.zig").hit(vm, code, ins.a),
-        .constant => regs[a] = code.constants[b],
         .bigint => regs[a] = (try bigint.parse(vm, code.keys[b])) orelse return vm.fail(.syntax_error, "Invalid BigInt"),
-        .move => regs[a] = regs[b],
-        .argument => regs[a] = if (b < f.args.len) f.args[b] else V.undef,
         .rest => regs[a] = try vm.array(f.args[@min(b, f.args.len)..]),
         .arguments => regs[a] = try makeArguments(f),
-        .callee => regs[a] = f.callee,
-        .declare_local => {
-            const initial = if (b == 1) V.undef else V.empty;
-            regs[a] = if (code.isBoxed(a)) try vm.heap.cell(initial) else initial;
+        .argument_get => regs[a] = try argumentGet(f, b, if (ins.e != 0) code.constants[ins.e - 1] else regs[c]),
+        .type_is, .not, .constant, .move, .argument, .callee, .init_local, .read_local, .write_local, .read_up, .write_up, .declare_local => {
+            if (registerOp(f, &code.insts[f.pc], null, .execute)) return .done;
+            switch (op) {
+                .declare_local => regs[a] = try vm.heap.cell(if (b == 1) V.undef else V.empty),
+                .read_local, .read_up, .write_local, .write_up => return if (op == .read_local and b == 1)
+                    vm.referenceError(uninitialized_this)
+                else
+                    uninitializedBinding(vm, ins.bindingName()),
+                else => unreachable,
+            }
         },
         .clone_local => if (code.isBoxed(a)) {
             regs[a] = try vm.heap.cell(local(f, a).*);
-        },
-        .init_local => {
-            if (code.isBoxed(a)) vm.heap.setCell(regs[a], regs[b]) else regs[a] = regs[b];
-        },
-        .read_local, .read_up => {
-            const v = if (ins.op == .read_local) local(f, b).* else upvalue(f, b).*;
-            if (v.is(V.empty)) return if (ins.op == .read_local and b == 1) vm.referenceError(uninitialized_this) else uninitializedBinding(vm, ins.bindingName());
-            regs[a] = v;
-        },
-        .write_local, .write_up => {
-            const slot = if (ins.op == .write_local) local(f, a) else upvalue(f, a);
-            if (slot.is(V.empty)) return uninitializedBinding(vm, ins.bindingName());
-            if (ins.op == .write_up)
-                vm.heap.setCell(Object.from(f.callee).data.function.captures[a], regs[b])
-            else if (code.isBoxed(a)) vm.heap.setCell(regs[a], regs[b]) else slot.* = regs[b];
         },
         .with_get => {
             const key = regs[c].bytes();
@@ -2540,7 +3130,7 @@ fn execute(f: *Frame, comptime hint: ?bc.Op) Error!bc.Status {
         .closure => regs[a] = try makeClosure(f, code.children[b]),
         .array => regs[a] = try @import("jit_literal.zig").array(vm, code, ins, if (ins.e == 0 or c == 0) &.{} else regs[b..][0..c]),
         .object => regs[a] = try @import("jit_literal.zig").object(vm, code, ins, if (c == 0) &.{} else regs[b..][0..c]),
-        .regexp => regs[a] = try @import("regexp.zig").literal(vm, code.patterns[b], code.owner),
+        .regexp => regs[a] = try @import("regexp.zig").literal(vm, code.tables().patterns[b], code.owner),
         .push => try Object.from(regs[a]).append(&vm.heap, regs[b]),
         .spread => if (c == 1) try iterator.appendIterator(vm, regs[a], regs[b]) else try iterator.appendAll(vm, regs[a], regs[b]),
         .copy_props => {
@@ -2550,7 +3140,7 @@ fn execute(f: *Frame, comptime hint: ?bc.Op) Error!bc.Status {
         .object_rest => {
             if (regs[b].nullish()) return vm.typeError("Cannot destructure null or undefined");
             const result = try vm.object(.object, .ordinary);
-            try objects.copy(vm, result, regs[b], Object.from(regs[c]).items.items, false);
+            try objects.copy(vm, result, regs[b], Object.from(regs[c]).itemSlice(), false);
             regs[a] = result;
         },
         .index_key => {
@@ -2605,7 +3195,7 @@ fn execute(f: *Frame, comptime hint: ?bc.Op) Error!bc.Status {
             _ = try objects.setPrototype(vm, regs[a], regs[b], true);
         },
         .get_super => {
-            const home = if (b == 1) superOwner(f) else Object.from(f.callee).data.function.home;
+            const home = if (b == 1) superOwner(f) else Object.from(f.callee).data.function.context.home;
             if (!home.isObject()) return vm.referenceError("Invalid super reference");
             regs[a] = Object.from(home).proto;
         },
@@ -2653,10 +3243,25 @@ fn execute(f: *Frame, comptime hint: ?bc.Op) Error!bc.Status {
             regs[c] = V.boolean(r.done);
         },
         .next => {
-            const r = try iterator.advance(vm, regs[b], ins.d != 0);
+            // The first unsuccessful guard can be at entry or after any
+            // prefix. Materialize before a getter, conversion or close
+            // could observe the actual iterator and its updated index.
+            if (regs[b].isObject() and Object.from(regs[b]).data == .array) {
+                const receiver = regs[b];
+                const index: usize = @intFromFloat(regs[c].asNum());
+                if (index >= Object.from(receiver).indexedLength()) {
+                    regs[b] = V.undef;
+                    regs[a] = V.undef;
+                    regs[c] = V.yes;
+                    return .done;
+                }
+                regs[b] = try iterator.create(vm, receiver, .values);
+                Object.from(regs[b]).data.iterator.index = index;
+            }
+            const r = try iterator.advanceFrom(.frame, vm, regs[b], ins.d != 0);
             if (ins.indexed == .dense) {
                 const record = Object.from(regs[b]).data.iterator;
-                if (record.kind == .enumerate and record.extra.isNumber()) code.insts[f.pc].feedback = .record_keys;
+                if (ins.feedback != .record_keys and record.kind == .enumerate and record.extra.isNumber()) code.insts[f.pc].feedback = .record_keys;
                 if (record.kind == .values and record.target.isObject()) {
                     const target = Object.from(record.target);
                     if (target.data == .view) if (bc.Indexed.from(target.data.view.kind)) |kind| {
@@ -2679,7 +3284,7 @@ fn execute(f: *Frame, comptime hint: ?bc.Op) Error!bc.Status {
             const feedback = &code.insts[f.pc].feedback;
             if (feedback.* != .generic) {
                 const input: bc.Feedback = if (regs[b].isNumber() and regs[c].isNumber())
-                    if (feedback.* != .number and code.baseline != null) @import("jit_word.zig").observe(ins.op, regs[b], regs[c]) else .number
+                    if (feedback.* != .number and code.hasFeedback()) @import("jit_word.zig").observe(ins.op, regs[b], regs[c]) else .number
                 else if (regs[b].tag() == .bigint and regs[c].tag() == .bigint and @import("jit_bigint.zig").scalar(ins.op) != null)
                     .bigint
                 else if (ins.op == .add)
@@ -2695,19 +3300,14 @@ fn execute(f: *Frame, comptime hint: ?bc.Op) Error!bc.Status {
                         code.insts[f.pc].record(.mask_exponent, exponent);
                 }
             }
-            regs[a] = try ops.binary(vm, ins.op, regs[b], regs[c]);
+            regs[a] = try ops.frameBinary(vm, ins.op, regs[b], regs[c]);
             if (feedback.* == .word and !@import("jit_word.zig").exact(regs[a])) feedback.* = .number;
         },
-        .type_is => regs[a] = V.boolean((@backingInt(ops.runtimeType(regs[b])) == c) != (ins.d != 0)),
-        .not, .neg, .pos, .bnot, .typeof, .to_string, .to_key, .to_numeric, .inc, .dec => {
+        .neg, .pos, .bnot, .typeof, .to_string, .to_key, .to_numeric, .inc, .dec => {
             if (!regs[b].isNumber()) code.insts[f.pc].feedback = .generic;
-            regs[a] = try ops.unary(vm, ins.op, regs[b]);
+            regs[a] = try ops.frameUnary(vm, ins.op, regs[b]);
         },
-        .if_true => if (ops.truthy(regs[a])) return .taken,
-        .if_false => if (!ops.truthy(regs[a])) return .taken,
-        .if_nullish => if (regs[a].nullish()) return .taken,
-        .if_not_nullish => if (!regs[a].nullish()) return .taken,
-        .if_defined => if (!regs[a].is(V.undef)) return .taken,
+        .if_true, .if_false, .if_nullish, .if_not_nullish, .if_defined => if (takeBranch(op, regs[a])) return .taken,
         .reference_error => return vm.referenceError("Invalid assignment target"),
         .throw => {
             vm.exception = regs[a];
@@ -2723,7 +3323,7 @@ fn execute(f: *Frame, comptime hint: ?bc.Op) Error!bc.Status {
             return .suspended;
         },
         .yield, .await_value => {
-            f.yield_value = if (ins.op == .await_value) try promises.prepareAwait(f, regs[b]) else regs[b];
+            f.pending_value = if (ins.op == .await_value) try promises.prepareAwait(f, regs[b]) else regs[b];
             f.resume_reg = a;
             f.pc += 1;
             return .suspended;
@@ -2732,6 +3332,33 @@ fn execute(f: *Frame, comptime hint: ?bc.Op) Error!bc.Status {
         .jump, .loop, .ret, .call => unreachable,
     }
     return .done;
+}
+
+test "array iteration can finish without allocation and restore a live iterator on a side exit" {
+    if (!bc.supported) return error.SkipZigTest;
+    var vm = try rt.Engine.init(std.testing.allocator, .{ .threshold = 4 });
+    defer vm.deinit();
+    const result = try vm.eval(
+        \\function sum(a) { let t=0; for(const x of a) t+=x; return t; }
+        \\const a=[1,2,3,4,5,6,7,8];
+        \\for(let i=0;i<80;i++)sum(a);
+        \\sum(a)
+    , "dense-iterator.js");
+    try std.testing.expectEqual(36, result.asNum());
+    try std.testing.expect(vm.stats.iterator_elisions > 0);
+    const saved = try vm.eval(
+        \\const proto=Object.getPrototypeOf(a.values()), log=[];
+        \\let iter;
+        \\proto.return=function(){iter=this;log.push(this.next().value);return {}};
+        \\a[4]={valueOf(){log.push("convert");throw 73}};
+        \\try{sum(a)}catch(e){log.push(e)}
+        \\delete proto.return;
+        \\log.join()
+    , "partial-iterator.js");
+    try std.testing.expectEqualStrings("convert,6,73", saved.bytes());
+    try vm.collect();
+    const rest = try vm.eval("[iter.next().value,sum(iter),iter.next().done].join()", "exposed-iterator.js");
+    try std.testing.expectEqualStrings("7,8,true", rest.bytes());
 }
 
 test "inline array iterator factory keeps early close, next lookup and symbol getters observable" {

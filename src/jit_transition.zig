@@ -49,7 +49,7 @@ pub const Fixed = struct {
 
 pub const Plan = struct {
     cache: paths.Cache,
-    key: V,
+    key: Source,
     base: Source,
     input: Source,
 
@@ -117,7 +117,7 @@ pub const Plan = struct {
         // transition validates the realm, extensibility, old layout and
         // each prototype through null. It also remembers old receivers
         // and clears the receiving object's revision on success.
-        const applied = plan.cache.transition(vm, Object.from(base), plan.key, input) catch |err| {
+        const applied = plan.cache.transition(vm, Object.from(base), plan.key.read(f, spills), input) catch |err| {
             f.failure = err;
             return V.empty.bits;
         };

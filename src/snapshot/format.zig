@@ -17,7 +17,7 @@ pub const Error = rt.Error || error{
     SnapshotKeyUnavailable,
 };
 
-pub const version: u16 = 2;
+pub const version: u16 = 3;
 const magic = "BUBALI\x00\x00";
 const header_len = magic.len + 2 + 2 + 4;
 const Mac = std.crypto.auth.hmac.sha2.HmacSha256;
@@ -49,7 +49,8 @@ pub fn open(options: rt.Options, bytes: Name) Error!Reader {
     if (bytes.len < header_len + Mac.mac_length or !std.mem.startsWith(u8, bytes, magic)) return error.InvalidSnapshot;
     const end = bytes.len - Mac.mac_length;
     var r = Reader{ .data = bytes[0..end], .pos = magic.len };
-    if (try r.int(u16) != version) return error.UnsupportedSnapshotVersion;
+    r.format = try r.int(u16);
+    if (r.format != version and r.format != 2) return error.UnsupportedSnapshotVersion;
     if (try r.int(u16) != 0 or try r.int(u32) != end - header_len) return error.InvalidSnapshot;
     var expected: [Mac.mac_length]u8 = undefined;
     Mac.create(&expected, bytes[0..end], &try keyFor(options));
@@ -150,6 +151,7 @@ fn WireInt(comptime T: type) type {
 }
 
 pub const Reader = struct {
+    format: u16 = version,
     data: Name,
     pos: usize = 0,
     nodes: []const V = &.{},

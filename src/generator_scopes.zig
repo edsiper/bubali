@@ -74,7 +74,7 @@ const View = struct {
             .task = g,
             .realm = callee.realm orelse vm.realm,
             .code = code,
-            .layout = code.generator_layout orelse return null,
+            .layout = code.tables().generator_layout orelse return null,
             .pc = g.pc - 1,
         };
     }
@@ -121,7 +121,7 @@ const View = struct {
     }
 
     fn outerSlot(self: View, slot: bc.Index, write: ?*VM) ?*V {
-        const captures = Object.from(self.task.callee).data.function.captures;
+        const captures = Object.from(self.task.callee).data.function.context.captures;
         if (slot >= captures.len or captures[slot].tag() != .cell) return null;
         if (write) |vm| vm.heap.rememberCell(captures[slot].ptr(Cell));
         return &captures[slot].ptr(Cell).value;

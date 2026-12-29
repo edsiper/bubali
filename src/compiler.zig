@@ -30,12 +30,12 @@ pub fn compile(a: Allocator, source: Name, filename: Name, diag: *lex.Diagnostic
 }
 
 pub fn compileIn(a: Allocator, out: Allocator, source: Name, filename: Name, diag: *lex.Diagnostic, strict: bool, dialect: lex.Dialect) Error!*bc.Code {
-    return compileScript(a, out, source, filename, diag, strict, dialect, false);
+    return compileScript(a, out, source, filename, diag, strict, dialect, false, .v3);
 }
 
-pub fn compileScript(a: Allocator, out: Allocator, source: Name, filename: Name, diag: *lex.Diagnostic, strict: bool, dialect: lex.Dialect, repl: bool) Error!*bc.Code {
+pub fn compileScript(a: Allocator, out: Allocator, source: Name, filename: Name, diag: *lex.Diagnostic, strict: bool, dialect: lex.Dialect, repl: bool, layout: bc.Code.Layout) Error!*bc.Code {
     const program = try parser.parseEval(a, source, diag, strict, if (repl) .repl else .normal, dialect);
-    var c = Compiler{ .dialect = dialect, .track_smi = dialect.native_syntax and std.mem.find(u8, source, "IsSmi") != null, .a = a, .out = out, .source_text = source, .diag = diag, .filename = filename, .kind = .script, .strict = program.strict };
+    var c = Compiler{ .dialect = dialect, .layout = layout, .track_smi = dialect.native_syntax and std.mem.find(u8, source, "IsSmi") != null, .a = a, .out = out, .source_text = source, .diag = diag, .filename = filename, .kind = .script, .strict = program.strict };
     try c.coverageEntry(source.len);
     try c.statements(program.body, true);
     try c.emit(.{ .op = .ret, .a = 0 });
@@ -45,12 +45,12 @@ pub fn compileScript(a: Allocator, out: Allocator, source: Name, filename: Name,
     return code;
 }
 
-pub fn compileDynamic(a: Allocator, out: Allocator, source: Name, params_end: usize, diag: *lex.Diagnostic, options: lex.Dialect) Error!*bc.Code {
+pub fn compileDynamic(a: Allocator, out: Allocator, source: Name, params_end: usize, diag: *lex.Diagnostic, options: lex.Dialect, layout: bc.Code.Layout) Error!*bc.Code {
     // The caller asked for this function and will most likely run it.
     var dialect = options;
     dialect.lazy = false;
     const f = try parser.parseDynamic(a, source, diag, params_end, dialect);
-    var c = Compiler{ .dialect = dialect, .track_smi = dialect.native_syntax and std.mem.find(u8, source, "IsSmi") != null, .a = a, .out = out, .source_text = source, .diag = diag, .filename = "<Function>", .kind = .script, .strict = false };
+    var c = Compiler{ .dialect = dialect, .layout = layout, .track_smi = dialect.native_syntax and std.mem.find(u8, source, "IsSmi") != null, .a = a, .out = out, .source_text = source, .diag = diag, .filename = "<Function>", .kind = .script, .strict = false };
     // "anonymous" is the visible name, never a lexically bound identifier.
     try c.coverageEntry(source.len);
     const reg = try c.closure(f, false, "");
@@ -61,9 +61,10 @@ pub fn compileDynamic(a: Allocator, out: Allocator, source: Name, params_end: us
 /// Emit a function that was deferred. Nothing in the code object changes
 /// unless this succeeds, so a failed allocation can be retried.
 pub fn materialize(a: Allocator, out: Allocator, code: *bc.Code, diag: *lex.Diagnostic, dialect: lex.Dialect) Error!void {
-    const site = code.deferred.?;
+    const site = code.deferred().?;
     const f = try parser.parseDeferred(a, code, diag, dialect);
     var c = Compiler{
+        .layout = code.register_layout,
         .dialect = dialect,
         .track_smi = false,
         .a = a,
@@ -83,19 +84,21 @@ pub fn materialize(a: Allocator, out: Allocator, code: *bc.Code, diag: *lex.Diag
     const fresh = try c.functionCode(f, site.named, if (site.has_name) "" else code.name);
     std.debug.assert(fresh.length == code.length and fresh.captures.len == code.captures.len and
         fresh.strict == code.strict and fresh.has_templates == code.has_templates);
+    // Constructors and dialects that require debug metadata are eager.
+    // A deferred function acquires its optional tables with its body.
+    std.debug.assert(code.extra_tables == null);
     inline for (.{
-        "regs",        "insts",          "positions",     "patterns",   "constants",    "literals",
-        "keys",        "children",       "mapped_args",   "forward_pc", "forward_slot", "boxed",
-        "class_plans", "has_tail_calls", "has_templates",
+        "regs",           "insts",         "positions",  "extra_tables", "constants",
+        "keys",           "children",      "forward_pc", "forward_slot", "boxed",
+        "has_tail_calls", "has_templates",
     }) |field| @field(code, field) = @field(fresh, field);
-    code.deferred = null;
 }
 
 const Module = @import("module_record.zig").Module;
 
-pub fn compileModule(a: Allocator, out: Allocator, source: Name, m: *Module, diag: *lex.Diagnostic, dialect: lex.Dialect) Error!*bc.Code {
+pub fn compileModule(a: Allocator, out: Allocator, source: Name, m: *Module, diag: *lex.Diagnostic, dialect: lex.Dialect, layout: bc.Code.Layout) Error!*bc.Code {
     const nodes = try parser.parseModule(a, source, diag, m, dialect);
-    var c = Compiler{ .dialect = dialect, .track_smi = dialect.native_syntax and std.mem.find(u8, source, "IsSmi") != null, .a = a, .out = out, .source_text = source, .diag = diag, .filename = m.filename, .kind = .module, .strict = true, .module = m };
+    var c = Compiler{ .dialect = dialect, .layout = layout, .track_smi = dialect.native_syntax and std.mem.find(u8, source, "IsSmi") != null, .a = a, .out = out, .source_text = source, .diag = diag, .filename = m.filename, .kind = .module, .strict = true, .module = m };
     try c.coverageEntry(source.len);
     for (m.imports.items) |item| try c.declare(item.local, .constant);
     try c.statements(nodes, true);
@@ -111,20 +114,30 @@ pub fn compileModule(a: Allocator, out: Allocator, source: Name, m: *Module, dia
     return code;
 }
 
-pub fn compileEval(a: Allocator, out: Allocator, source: Name, filename: Name, diag: *lex.Diagnostic, strict: bool, site: *bc.EvalScope, options: lex.Dialect) Error!*bc.Code {
+pub fn compileEval(a: Allocator, out: Allocator, source: Name, filename: Name, diag: *lex.Diagnostic, strict: bool, site: *bc.EvalScope, options: lex.Dialect, layout: bc.Code.Layout) Error!*bc.Code {
     var dialect = options;
     dialect.lazy = false;
     const parsed = try parser.parseEval(a, source, diag, strict, if (site.owner != .script and site.owner != .module) .target else .normal, dialect);
-    var c = Compiler{ .dialect = dialect, .track_smi = dialect.native_syntax and std.mem.find(u8, source, "IsSmi") != null, .a = a, .out = out, .source_text = source, .diag = diag, .filename = filename, .kind = .script, .strict = parsed.strict, .eval_scope = site, .forbid_arguments = site.forbid_arguments };
+    var c = Compiler{ .dialect = dialect, .layout = layout, .track_smi = dialect.native_syntax and std.mem.find(u8, source, "IsSmi") != null, .a = a, .out = out, .source_text = source, .diag = diag, .filename = filename, .kind = .script, .strict = parsed.strict, .eval_scope = site, .forbid_arguments = site.forbid_arguments };
     try c.coverageEntry(source.len);
     if (!parsed.strict) c.env_name = site.env;
+    const base = c.next_reg;
     for (site.bindings, 0..) |binding, i| {
         const reg = try c.temp();
+        std.debug.assert(reg == base + i);
         try c.addVar(.{ .name = binding.name, .kind = binding.kind, .depth = 0, .index = reg, .global = false, .eval_policy = binding.policy });
         while (c.boxed.items.len <= reg) try c.boxed.append(a, false);
         c.boxed.items[reg] = true;
-        try c.emit(.{ .op = .eval_binding, .a = reg, .b = @intCast(i) });
+        // The old snapshot format validates one instruction per binding.
+        if (layout == .v2) {
+            try c.emit(.{ .op = .eval_binding, .a = reg, .b = @intCast(i) });
+        } else if ((i + 1) % 64 == 0) {
+            // Still charge for walking the scope when the loads are batched.
+            if (diag.meter) |meter| try meter.work(64 * 64);
+        }
     }
+    if (layout != .v2 and site.bindings.len != 0)
+        try c.emit(.{ .op = .eval_binding, .a = base, .c = @intCast(site.bindings.len - 1) });
     c.depth = 1;
     try c.statements(parsed.body, true);
     try c.emit(.{ .op = .ret, .a = 0 });
@@ -201,6 +214,7 @@ const Workspace = struct {
 
 const Compiler = struct {
     dialect: lex.Dialect,
+    layout: bc.Code.Layout,
     // Only sources using the representation diagnostic need the shadow
     // register bank. This keeps tier-control tests on regular bytecode.
     track_smi: bool,
@@ -231,6 +245,7 @@ const Compiler = struct {
     region_end: u32 = 0,
     loc: lex.Loc = .{},
     insts: std.ArrayList(Inst) = .empty,
+    argument_reads: std.ArrayList(struct { load: Reg, get: Reg }) = .empty,
     positions: @import("positions.zig").Builder = .{},
     constants: std.ArrayList(V) = .empty,
     strings: std.StringHashMapUnmanaged(V) = .empty,
@@ -319,13 +334,17 @@ const Compiler = struct {
 
     fn finish(self: *Compiler, id: Name, source: Name) Error!*bc.Code {
         const a = self.out;
-        const code = try a.create(bc.Code);
+        // During materialization the original Code and capture list stay
+        // live. Only this temporary copy may use the parser workspace.
+        const record = if (self.outer == null) a else self.a;
+        const code = try record.create(bc.Code);
         const insts = try a.dupe(Inst, self.insts.items);
         const keys = try a.alloc(Name, self.keys.items.len);
         for (keys, self.keys.items) |*key, name| key.* = try self.keep(name);
         const plans = try a.alloc([]const bc.ClassElement, self.class_plans.items.len);
         for (plans, self.class_plans.items) |*dest, plan| dest.* = try a.dupe(bc.ClassElement, plan);
         code.* = .{
+            .register_layout = self.layout,
             .kind = self.kind,
             .module = self.module,
             .strict = self.strict,
@@ -336,14 +355,17 @@ const Compiler = struct {
             .insts = insts,
             .positions = try self.positions.finish(a),
             .constants = try a.dupe(V, self.constants.items),
-            .literals = try a.dupe(bc.Literal, self.literals.items),
             .keys = keys,
             .children = try a.dupe(*bc.Code, self.children.items),
-            .captures = try a.dupe(bc.Capture, self.captures.items),
+            .captures = try record.dupe(bc.Capture, self.captures.items),
             .boxed = try a.dupe(bool, self.boxed.items),
-            .patterns = try a.dupe(*const @import("pattern.zig").Program, self.patterns.items),
-            .class_plans = plans,
         };
+        if (plans.len != 0 or self.patterns.items.len != 0 or self.literals.items.len != 0) {
+            const data = try code.ensureTables(a);
+            data.class_plans = plans;
+            data.patterns = try a.dupe(*const @import("pattern.zig").Program, self.patterns.items);
+            data.literals = try a.dupe(bc.Literal, self.literals.items);
+        }
         if (self.dialect.native_syntax) {
             const info = try a.create(coverage.Function);
             const offset = @intFromPtr(source.ptr) -% @intFromPtr(self.source_text.ptr);
@@ -409,11 +431,23 @@ const Compiler = struct {
         return at;
     }
 
+    // Version 2 held these registers to the end of the enclosing
+    // statement or function. Keep its numbering for restored frames.
+    fn releaseTemps(self: *Compiler, mark: Reg) void {
+        if (self.layout != .v2) self.next_reg = mark;
+    }
+
     // The condition's temporary is dead on both outgoing edges. Do
     // not mark short-circuit expressions, whose value can still escape.
-    fn testJump(self: *Compiler, op: Op, cond: Reg) Error!Reg {
+    fn testJump(self: *Compiler, op: Op, cond: Reg, start: ?Reg, mark: Reg) Error!Reg {
         const at = try self.jump(op, cond);
-        self.insts.items[at].c = 1;
+        const branch = &self.insts.items[at];
+        branch.c = 1;
+        if (start) |pc_start| {
+            branch.d = pc_start + 1;
+            branch.e = mark;
+            self.next_reg = mark;
+        }
         return at;
     }
 
@@ -464,11 +498,8 @@ const Compiler = struct {
         }
         const mark = self.next_reg;
         const start = self.pc();
-        const at = try self.testJump(op, try self.expression(n));
+        const at = try self.testJump(op, try self.expression(n), start, mark);
         self.insts.items[at].b = exits;
-        self.insts.items[at].d = start + 1;
-        self.insts.items[at].e = mark;
-        self.next_reg = mark;
         return at;
     }
 
@@ -522,7 +553,9 @@ const Compiler = struct {
         if (!slot.found_existing) {
             const saved = try self.keep(s);
             slot.value_ptr.* = try V.literal(self.out, saved);
-            slot.value_ptr.ptr(@import("value.zig").String).header.interned = true;
+            // Each deferred body builds a fresh table under the same program
+            // owner. Only the initial table is unique for that owner.
+            slot.value_ptr.ptr(@import("value.zig").String).header.storage = if (root.outer == null) .interned else .normal;
             // The original key may have been cooked in reusable workspace.
             slot.key_ptr.* = saved;
         }
@@ -865,7 +898,7 @@ const Compiler = struct {
         if (self.outer) |site| for (site.outer, 0..) |item, i| if (eq(item.name, name)) return .{
             .kind = .up,
             .index = @intCast(i),
-            .binding_name = item.binding_name,
+            .binding_name = if (item.lexical) item.name else "",
             .immutable = item.immutable,
             .immutable_module = item.immutable_module,
             .named_fn = item.named_fn,
@@ -1159,6 +1192,7 @@ const Compiler = struct {
             const workspace = try self.nestedWorkspace();
             var child = Compiler{
                 .dialect = self.dialect,
+                .layout = self.layout,
                 .track_smi = self.track_smi,
                 .workspace = workspace,
                 .dynamic = self.dynamic,
@@ -1203,6 +1237,7 @@ const Compiler = struct {
         };
         var child = Compiler{
             .dialect = self.dialect,
+            .layout = self.layout,
             .track_smi = false,
             .a = a,
             .out = self.out,
@@ -1224,7 +1259,7 @@ const Compiler = struct {
             const kept = try self.keep(name);
             try outer.append(a, .{
                 .name = kept,
-                .binding_name = if (ref.binding_name.len != 0) kept else "",
+                .lexical = ref.binding_name.len != 0,
                 .immutable = ref.immutable,
                 .immutable_module = ref.immutable_module,
                 .named_fn = ref.named_fn,
@@ -1242,7 +1277,10 @@ const Compiler = struct {
             .outer = try self.out.dupe(lazy.Outer, outer.items),
         };
         const code = try self.out.create(bc.Code);
+        var placeholder = Inst{ .op = .reference_error };
+        placeholder.record(.deferred, site);
         code.* = .{
+            .register_layout = self.layout,
             .kind = f.kind,
             .module = self.module,
             .strict = f.strict,
@@ -1258,8 +1296,7 @@ const Compiler = struct {
             .captures = try self.out.dupe(bc.Capture, child.captures.items),
             .has_templates = analyzer.templates,
             .regs = 3,
-            .insts = try self.out.dupe(Inst, &.{.{ .op = .reference_error }}),
-            .deferred = site,
+            .insts = try self.out.dupe(Inst, &.{placeholder}),
         };
         return code;
     }
@@ -1288,6 +1325,7 @@ const Compiler = struct {
             const fn_reg = try self.temp();
             try self.emit(.{ .op = .callee, .a = fn_reg });
             try self.write(try self.resolve(f.name), fn_reg, true);
+            self.releaseTemps(fn_reg);
         }
         // Sloppy direct eval can introduce var bindings unknown at compile
         // time. Reserve a null-prototype environment only in potential callers.
@@ -1320,8 +1358,11 @@ const Compiler = struct {
                 args_pc = self.pc();
                 try self.emit(.{ .op = .arguments, .a = args });
                 try self.emit(.{ .op = .init_local, .a = self.vars.items[args_var.?].index, .b = args });
+                self.releaseTemps(args);
             }
         }
+        // declarePattern has already reserved every binding. Once bind
+        // returns, its input and any destructuring scratch are dead.
         self.parameters = true;
         var length: Reg = 0;
         for (f.params, 0..) |param, i| {
@@ -1330,6 +1371,7 @@ const Compiler = struct {
             const value = try self.temp();
             try self.emit(.{ .op = if (rest) .rest else .argument, .a = value, .b = @intCast(i) });
             try self.bind(if (rest) param.data.spread.operand else param, value, true);
+            self.releaseTemps(value);
         }
         self.parameters = false;
         // Closures created by parameter expressions cannot see var bindings
@@ -1384,44 +1426,81 @@ const Compiler = struct {
             mapped = slots;
         }
         const code = try self.finish(if (f.name.len > 0) f.name else inferred, f.source);
-        code.mapped_args = mapped;
+        if (mapped) |map| (try code.ensureTables(self.out)).mapped_args = map;
         code.simple_parameters = simple;
         code.opaque_source = f.opaque_source;
         code.params_offset = f.params_offset;
         code.field_init = f.field_init;
-        if (args_var != null and code.insts[args_pc].op == .arguments) analyzeForwarding(code, args_pc);
         code.length = length;
         code.generator = f.generator;
-        if (self.debug_generator) code.generator_layout = try self.finishGeneratorLayout();
+        if (self.debug_generator) (try code.ensureTables(self.out)).generator_layout = try self.finishGeneratorLayout();
         code.async_fn = f.async_fn;
+        if (args_var != null and code.insts[args_pc].op == .arguments) self.analyzeArguments(code, args_pc);
         // V8 exposes the caller to Error.prepareStackTrace even in strict
         // tail position. Keep the frame only in the shell dialect.
         if (!self.dialect.d8) markTailCalls(code);
         return code;
     }
 
-    /// Keep an unaliased arguments list virtual when its only use is the
-    /// final input of a call. The runtime checks the actual callee and
-    /// materializes a persistent object on the first observable escape.
-    fn analyzeForwarding(code: *bc.Code, init: Reg) void {
-        if (code.mapped_args) |mapped| if (mapped.len != 0) return;
+    /// Only the implicit, unaliased binding can be replaced by frame reads.
+    /// A direct eval, a captured binding or an assignment needs the object.
+    fn analyzeArguments(self: *Compiler, code: *bc.Code, init: Reg) void {
+        if (code.tables().mapped_args) |mapped| if (mapped.len != 0) return;
         const ins = code.insts;
         const slot = ins[init + 1].a;
         if (code.isBoxed(slot)) return;
         var use: Reg = none;
+        var reads: usize = 0;
         for (ins, 0..) |inst, i| {
             if (inst.evalScope() != null) return;
             switch (inst.op) {
                 .eval_env, .with_enter => return,
                 .init_local, .write_local => if (inst.a == slot and i != init + 1) return,
                 .read_local => if (inst.b == slot) {
-                    if (use != none) return;
                     use = @intCast(i);
+                    reads += 1;
                 },
                 else => {},
             }
         }
-        if (use == none or use + 1 >= ins.len) return;
+        if (reads == 0) return;
+        const sites = self.argument_reads.items;
+        if (self.layout == .v2 or reads != sites.len or code.tables().mapped_args != null or code.generator or code.async_fn or self.dialect.native_syntax) {
+            if (reads == 1) analyzeForwarding(code, init, slot, use);
+            return;
+        }
+
+        // Verify every recorded pair, including the local slot in case
+        // another scope shadows the name. Key expressions stay in place.
+        for (sites) |site| {
+            const base = ins[site.load];
+            const get = ins[site.get];
+            if (base.b != slot or get.op != .get or get.b != base.a) return;
+            if (get.e == 0) {
+                const key = ins[site.get - 1];
+                if (key.op != .index_key or key.c != base.a or key.a != get.c) return;
+            }
+        }
+        ins[init] = .{ .op = .move };
+        ins[init + 1] = .{ .op = .move };
+        for (sites) |site| {
+            ins[site.load] = .{ .op = .move };
+            const get = &ins[site.get];
+            if (get.e == 0) {
+                get.c = ins[site.get - 1].b;
+                ins[site.get - 1] = .{ .op = .move };
+            }
+            get.op = .argument_get;
+            get.b = slot;
+        }
+    }
+
+    /// Keep an unaliased arguments list virtual when its only use is the
+    /// final input of a call. The runtime checks the actual callee and
+    /// materializes a persistent object on the first observable escape.
+    fn analyzeForwarding(code: *bc.Code, init: Reg, slot: Reg, use: Reg) void {
+        const ins = code.insts;
+        if (use + 1 >= ins.len) return;
         var pc_after = use + 1;
         var argument = ins[use].a;
         if (ins[pc_after].op == .move) {
@@ -1600,9 +1679,10 @@ const Compiler = struct {
         // Function.prototype.toString returns the whole class. A stack
         // frame for an explicit constructor starts at its method instead.
         const constructor = self.children.items[self.children.items.len - 1];
-        if (!constructor.default_ctor) constructor.constructor_source = constructor.source;
+        const source_info = try constructor.ensureTables(self.out);
+        if (!constructor.default_ctor) source_info.constructor_source = constructor.source;
         constructor.source = try self.keep(class.source);
-        constructor.field_range = class.field_range;
+        source_info.field_range = class.field_range;
         const proto = try self.temp();
         try self.emit(.{ .op = .class, .a = ctor.?, .b = base, .c = proto });
         // Static fields, blocks and decorators can observe the inferred name.
@@ -1689,14 +1769,41 @@ const Compiler = struct {
         }
         const names = try self.out.alloc(Name, props.len);
         self.next_reg = dst;
+        var array_pc: ?Reg = null;
         for (props, names) |p, *name| {
             name.* = try self.keep(p.key.data.string);
+            const start = self.pc();
             try self.appendOperand(p.value, name.*);
+            // A single constant array instruction has no user effects. Its
+            // only consumer is the object below. Keep all other expressions
+            // and the first allocation at this site in source order.
+            if (array_pc == null and props.len <= @import("shapes.zig").inline_count and
+                !sparse and !self.dialect.native_syntax and p.value.data == .array and self.pc() == start + 1)
+            {
+                const ins = self.insts.items[start];
+                if (ins.op == .array and ins.e == 0 and ins.d == 0 and ins.c > @import("shapes.zig").inline_count)
+                    array_pc = start;
+            }
         }
         const site: Reg = @intCast(self.literals.items.len);
         try self.literals.append(self.a, .{ .names = names, .sparse_indices = sparse });
+        var record = Inst{ .op = .object, .a = dst, .b = dst, .c = @intCast(props.len), .d = site };
+        if (array_pc) |at| {
+            // A suspended operand can survive a snapshot. The restored
+            // program starts with fresh feedback, so keep a real array.
+            for (self.insts.items[at + 1 ..]) |later| {
+                if (later.op == .yield or later.op == .await_value) break;
+            } else {
+                const child = &self.insts.items[at];
+                std.debug.assert(child.a >= dst and child.a < dst + props.len);
+                const store = try self.out.create(@import("heap.zig").Properties.Store);
+                store.* = .{ .array_field = .{ .pc = at, .index = @intCast(child.a - dst) } };
+                child.record(.literal_store, store);
+                record.record(.literal_store, store);
+            }
+        }
         // The object is published only after copying its fields.
-        try self.emit(.{ .op = .object, .a = dst, .b = dst, .c = @intCast(props.len), .d = site });
+        try self.emit(record);
         self.next_reg = dst + 1;
         return true;
     }
@@ -1786,7 +1893,7 @@ const Compiler = struct {
             try self.countRegion(node.loc.offset, node.end_offset);
         }
         const key = try self.expression(m.key);
-        const literal_key = if (!super and m.key.data == .string) self.markLiteralKey(key) else 0;
+        const literal_key = if (m.key.data == .string) self.markLiteralKey(key) else 0;
         if (super) try self.emit(.{ .op = .get_super, .a = base });
         return .{ .kind = .property, .index = base, .key = key, .literal_key = literal_key, .convert_key = m.key.data != .string, .receiver = if (super) 1 else none };
     }
@@ -1900,7 +2007,19 @@ const Compiler = struct {
         self.loc = n.loc;
         defer self.loc = prev;
         return switch (n.data) {
-            .member => |m| self.read(try self.member(m, chain, n)),
+            .member => |m| blk: {
+                // Record only value reads. Assignment targets and method
+                // receivers take different paths and require an object.
+                const start = self.pc();
+                const ref = try self.member(m, chain, n);
+                const result = try self.read(ref);
+                if (!m.optional and m.base.data == .id and eq(m.base.data.id, "arguments")) {
+                    const base_inst = self.insts.items[start];
+                    if (base_inst.op == .read_local and base_inst.a == ref.index)
+                        try self.argument_reads.append(self.a, .{ .load = start, .get = self.pc() - 1 });
+                }
+                break :blk result;
+            },
             .call => |c| self.call(c, chain, n),
             else => self.expression(n),
         };
@@ -2075,7 +2194,7 @@ const Compiler = struct {
                 const m = pair.left.data.member;
                 const child = self.children.items[self.children.items.len - 1];
                 if (child.name.len == 0 and m.base.data == .id and m.key.data == .string) {
-                    child.debug_name = try std.mem.concat(self.out, u8, &.{ m.base.data.id, ".", m.key.data.string });
+                    (try child.ensureTables(self.out)).debug_name = try std.mem.concat(self.out, u8, &.{ m.base.data.id, ".", m.key.data.string });
                 }
             }
             try self.write(ref, src, false);
@@ -2306,12 +2425,14 @@ const Compiler = struct {
                 if (try self.simpleObject(props, dst)) return dst;
                 try self.emit(.{ .op = .object, .a = dst });
                 var has_proto = false;
+                const mark = self.next_reg;
                 for (props) |p| {
                     if (p.spread == .none and !p.computed and !p.shorthand and p.kind == .normal and p.key.data == .string and eq(p.key.data.string, "__proto__")) {
                         if (has_proto) return self.fail("Duplicate __proto__ property");
                         has_proto = true;
                     }
                     try self.method(p, dst, false, null);
+                    self.releaseTemps(mark);
                 }
                 return dst;
             },
@@ -2625,6 +2746,9 @@ const Compiler = struct {
         self.flow = &flow;
         defer self.flow = flow.parent;
         for (s.cases) |case| for (case.body) |n| try self.predeclare(n);
+        // Keep the discriminant and the shared lexical scope across cases.
+        // Each test and statement can reuse everything above them, even
+        // when control falls through to the next case.
         const mark = self.next_reg;
         for (s.cases) |case| for (case.body) |stmt| {
             const n = annex.unlabel(stmt);
@@ -2635,8 +2759,9 @@ const Compiler = struct {
         for (s.cases, 0..) |case, i| {
             if (case.condition) |condition| {
                 const cmp = try self.temp();
+                const begin = self.pc();
                 try self.emit(.{ .op = .strict_eq, .a = cmp, .b = value, .c = try self.expression(condition) });
-                jumps[i] = try self.testJump(.if_true, cmp);
+                jumps[i] = try self.testJump(.if_true, cmp, if (self.layout == .v2) null else begin, mark);
             }
         }
         const fallback = try self.jump(.jump, 0);
@@ -2645,7 +2770,10 @@ const Compiler = struct {
             if (case.condition == null) has_default = true;
             self.patch(if (case.condition == null) fallback else jumps[i]);
             try self.countRegion(case.range[0], case.range[1]);
-            for (case.body) |n| try self.statement(n, "");
+            for (case.body) |n| {
+                try self.statement(n, "");
+                self.releaseTemps(mark);
+            }
         }
         if (!has_default) self.patch(fallback);
         self.patchAll(flow.breaks);
@@ -2861,6 +2989,8 @@ const Compiler = struct {
                 if (self.kind == .script) try self.move(0, value);
             },
             .declaration => |d| for (d.vars) |v| {
+                const mark = self.next_reg;
+                defer self.releaseTemps(mark);
                 if (d.kind == .variable) try self.checkVar(v.target);
                 if (d.kind == .variable and v.init == null) continue;
                 const prepared = if (d.kind == .variable and v.target.data == .id) try self.resolve(v.target.data.id) else null;
@@ -2878,9 +3008,11 @@ const Compiler = struct {
                 try self.write(try self.resolve(c.name), ctor, true);
             },
             .branch => |b| {
+                const mark = self.next_reg;
                 const otherwise = try self.testCondition(b.condition, .if_false, none);
                 try self.countRegion(b.yes.loc.offset, b.yes.end_offset);
                 try self.statement(b.yes, "");
+                self.releaseTemps(mark);
                 if (b.no) |other| {
                     const skip = try self.jump(.jump, 0);
                     self.patchCondition(otherwise);

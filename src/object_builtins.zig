@@ -86,9 +86,96 @@ fn defineAll(vm: *VM, target: V, props: V) Error!V {
     return target;
 }
 
+fn hasHoles(items: []const V) bool {
+    const words: [*]const u64 = @ptrCast(items.ptr);
+    return std.mem.findScalar(u64, words[0..items.len], V.empty.bits) != null;
+}
+
+fn indexArray(vm: *VM, prefix: []const V, n: usize) Error!V {
+    const result = try vm.arrayWithCapacity(prefix, n);
+    if (prefix.len == n) return result;
+    const array = Object.from(result);
+    const list = array.itemList();
+    while (list.items.len < n) {
+        const key = ops.indexLiteral(list.items.len) orelse break;
+        list.appendAssumeCapacity(key);
+    }
+    vm.heap.appendIndexStrings(list, n) catch |err| return vm.allocationError(err);
+    array.data.array.length = @intCast(n);
+    return result;
+}
+
+// A private Array keeps the immutable names live through automatic collections
+// while a caller repeatedly enumerates dense storage. Only a copy escapes.
+// Build any suffix beyond the limit directly in the result.
+const max_index_keys = 32 * 1024;
+fn indexKeys(vm: *VM, n: usize) Error!V {
+    const limit = @min(n, max_index_keys);
+    var keys: []const V = if (vm.index_keys.isObject() and Object.from(vm.index_keys).realm == vm.realm)
+        Object.from(vm.index_keys).itemSlice()
+    else
+        &.{};
+    if (keys.len < limit) {
+        vm.index_keys = try indexArray(vm, keys, limit);
+        keys = Object.from(vm.index_keys).itemSlice();
+    }
+    vm.index_keys_used = true;
+    return indexArray(vm, keys[0..limit], n);
+}
+
+fn simpleEntries(vm: *VM, obj: V, name: Name) Error!?V {
+    const source = Object.from(obj);
+    if (vm.metered() or vm.options.parent_interrupt != null or vm.heap.budget != null or
+        source.realm != vm.realm or objects.restricted(vm, obj)) return null;
+    if (source.data == .ordinary) {
+        // Only compact string fields with no indices are already in
+        // enumeration order and guaranteed to be enumerable data slots.
+        const layout = source.props.layout orelse return null;
+        if (layout.external or source.array_flags.sparse_indices or !eq(name, "values")) return null;
+        return try vm.arrayWithCapacity(source.props.storage.slots[0..layout.names.len], layout.names.len);
+    }
+    if (source.props.count() != 0) return null;
+    if (eq(name, "keys")) {
+        const len = if (source.data == .array)
+            source.itemSlice().len
+        else if (@import("typed_arrays.zig").isTyped(obj))
+            source.data.view.length()
+        else
+            return null;
+        if (len < 8 or len > std.math.maxInt(u32)) return null;
+        if (source.data == .array and hasHoles(source.itemSlice())) return null;
+        return try indexKeys(vm, len);
+    }
+    if (source.data != .array) return null;
+    const items = source.itemSlice();
+    if (hasHoles(items)) return null;
+    if (eq(name, "values")) return try vm.arrayWithCapacity(items, items.len);
+    const result = try vm.arrayWithCapacity(&.{}, items.len);
+    const out = Object.from(result);
+    for (items, 0..) |item, i| {
+        const pair = try vm.array(&.{ try objects.indexValue(vm, i), item });
+        out.itemList().appendAssumeCapacity(pair);
+    }
+    out.data.array.length = @intCast(items.len);
+    return result;
+}
+
 fn entries(vm: *VM, obj: V, name: Name) Error!V {
-    if (Object.from(obj).data == .access_policy and eq(name, "keys"))
+    const source = Object.from(obj);
+    if (source.data == .access_policy and eq(name, "keys"))
         return vm.array(try objects.keys(vm, obj, true, .strings));
+    // Proxy descriptor traps and getters on earlier properties can change
+    // later descriptors. Retain the ordered checks below for those cases.
+    switch (source.data) {
+        .ordinary, .array, .view, .boxed => {
+            if (try simpleEntries(vm, obj, name)) |result| return result;
+            if (eq(name, "keys")) {
+                const keys = try objects.keys(vm, obj, true, .strings);
+                return vm.arrayWithCapacity(keys, keys.len);
+            }
+        },
+        else => {},
+    }
     const result = try vm.array(&.{});
     const array = Object.from(result);
     for (try objects.keys(vm, obj, false, .strings)) |key| {
@@ -169,10 +256,11 @@ pub fn integrity(vm: *VM, value: V, freeze: bool, check: bool) Error!V {
     }
     if (@import("typed_arrays.zig").isTyped(value) and obj.data.view.length() > 0 and !obj.data.view.backing().immutable)
         return vm.typeError(if (!vm.options.dialect.d8) "Cannot freeze or seal typed array elements" else if (freeze) "Cannot freeze array buffer views with elements" else "Cannot seal array buffer views with elements");
+    try obj.materializeFields(vm);
     obj.array_flags.sealed = true;
     if (freeze) {
         obj.array_flags.frozen = true;
-        obj.store_barrier = true;
+        obj.array_flags.store_barrier = true;
         obj.array_flags.length_writable = false;
     }
     if (obj.props.count() == 0) return value;
@@ -215,7 +303,7 @@ fn legacy(vm: *VM, name: Name, this: V, args: []const V) Error!V {
     return V.undef;
 }
 
-pub fn invoke(vm: *VM, name: Name, this: V, args: []const V, reflect: bool) Error!V {
+pub fn invoke(vm: *VM, callee: V, name: Name, this: V, args: []const V, reflect: bool) Error!V {
     const target = arg(args, 0);
     const second = arg(args, 1);
     const third = arg(args, 2);
@@ -297,12 +385,18 @@ pub fn invoke(vm: *VM, name: Name, this: V, args: []const V, reflect: bool) Erro
     if (eq(name, "isExtensible")) return V.boolean(target.isObject() and try objects.extensible(vm, target));
     if (eq(name, "apply")) {
         if (!ops.callable(target) or !third.isObject()) return vm.typeError("Invalid Reflect.apply arguments");
-        return vm.call(target, second, try builtins.arrayLike(vm, third));
+        const inputs = try builtins.ArgumentList.init(vm, third);
+        defer inputs.deinit(vm);
+        if (vm.canRootCall(callee, this, args, target))
+            return vm.callRooted(callee, target, second, inputs.values, third);
+        return vm.call(target, second, inputs.values);
     }
     if (eq(name, "construct")) {
         const new_target = if (args.len < 3) target else third;
         if (!ops.constructor(target) or !second.isObject() or !ops.constructor(new_target)) return vm.typeError("Invalid Reflect.construct arguments");
-        return vm.construct(target, try builtins.arrayLike(vm, second), new_target);
+        const inputs = try builtins.ArgumentList.init(vm, second);
+        defer inputs.deinit(vm);
+        return vm.construct(target, inputs.values, new_target);
     }
     const key = try ops.toKey(vm, second);
     if (eq(name, "get")) return objects.get(vm, target, key.bytes(), if (args.len >= 3) third else target);

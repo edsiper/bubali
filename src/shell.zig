@@ -189,7 +189,7 @@ pub const Shell = struct {
             }
             // Share one binding, not the public property descriptor, across
             // realms. Deletion and replacement affect just that realm.
-            try Object.from(realm).items.append(vm.heap.payloadAllocator(), self.shared);
+            try Object.from(realm).itemList().append(vm.heap.payloadAllocator(), self.shared);
             try vm.put(realm, "shared", V.undef);
         } else try Object.from(realm).put(vm.a, "shared", .{
             .accessor = true,
@@ -410,7 +410,7 @@ pub const Shell = struct {
         to.props = from.props;
         to.shape = from.shape;
         to.proto = from.proto;
-        to.extensible = from.extensible;
+        to.flags.extensible = from.flags.extensible;
         to.array_flags.sparse_indices = from.array_flags.sparse_indices;
         from.props = .{};
         from.proto = V.nil;
@@ -578,7 +578,7 @@ pub const Shell = struct {
         if (!ops.callable(callback)) return error.Exception;
         vm.exception = V.undef;
         const stack = @import("error_stack.zig");
-        const origin: stack.Origin = if (vm.options.dialect.d8 and vm.active_job != null)
+        const origin: stack.Origin = if (vm.options.dialect.d8 and vm.active_job)
             stack.exceptionOrigin(exception)
         else
             .{ .file = try vm.utf8String(filename), .line = V.int(loc.line), .column = V.int(loc.column) };

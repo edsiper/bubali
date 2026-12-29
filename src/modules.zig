@@ -101,7 +101,7 @@ pub fn compile(vm: *VM, src: Name, filename: Name) Error!*bc.Code {
     var arena = std.heap.ArenaAllocator.init(vm.heap.programAllocator());
     defer arena.deinit();
     const unit = arena.allocator();
-    const code = compiler.compileModule(vm.syntax.allocator(), unit, try unit.dupe(u8, src), m, &vm.diagnostic, vm.options.dialect) catch |err| {
+    const code = compiler.compileModule(vm.syntax.allocator(), unit, try unit.dupe(u8, src), m, &vm.diagnostic, vm.options.dialect, .v3) catch |err| {
         try vm.keepDiagnostic();
         return err;
     };
@@ -282,7 +282,7 @@ fn initNamespace(vm: *VM, m: *Module) Error!void {
         var desc = mem.Descriptor.constant(try vm.str(if (ns.is(m.namespace)) "Module" else "Deferred Module"));
         desc.symbol = symbol;
         try obj.put(vm.a, symbol.bytes(), desc);
-        obj.extensible = false;
+        obj.flags.extensible = false;
     }
 }
 
@@ -494,14 +494,14 @@ pub fn handle(vm: *VM, n: mem.Native, this: V, value: V) Error!V {
         return V.undef;
     }
     if (eq(n.name, "import")) {
-        performImport(vm, Object.from(n.data).items.items, value) catch |err| {
+        performImport(vm, Object.from(n.data).itemSlice(), value) catch |err| {
             if (err != error.Exception) return err;
             try promises.resolve(vm, value, promises.takeException(vm), true);
         };
         return V.undef;
     }
     if (eq(n.name, "resolveImport") or eq(n.name, "rejectImport")) {
-        const state = Object.from(n.data).items.items;
+        const state = Object.from(n.data).itemSlice();
         if (eq(n.name, "rejectImport")) {
             try promises.resolve(vm, state[0], value, true);
         } else {
@@ -551,7 +551,7 @@ fn performImport(vm: *VM, args: []const V, dest: V) Error!void {
         if (promise.is(V.undef)) continue;
         if (state.is(V.undef)) state = try vm.array(&.{ dest, V.zero, result });
         count += 1;
-        Object.from(state).items.items[1] = V.int(count);
+        Object.from(state).itemSlice()[1] = V.int(count);
         const yes = try b.native(vm, .module_handler, "resolveImport", 1, state);
         const no = try b.native(vm, .module_handler, "rejectImport", 1, state);
         try promises.then(vm, promise, yes, no, V.undef);
@@ -590,6 +590,6 @@ pub fn dynamic(vm: *VM, filename: Name, specifier: V, options: V, phase: mod.Pha
         return result;
     };
     const job = try b.native(vm, .module_handler, "import", 0, args);
-    try vm.jobs.append(vm.heap.payloadAllocator(), .{ .context = vm.continuation_data, .callback = job, .argument = result });
+    try vm.jobs.pushBack(vm.heap.payloadAllocator(), .{ .context = vm.continuation_data, .callback = job, .argument = result });
     return result;
 }

@@ -16,6 +16,7 @@ const objects = @import("objects.zig");
 const arrays = @import("arrays.zig");
 const b = @import("builtins.zig");
 const arg = b.arg;
+const max_depth = 512;
 
 pub fn install(vm: *VM) Error!void {
     const obj = try vm.object(.object, .ordinary);
@@ -24,21 +25,71 @@ pub fn install(vm: *VM) Error!void {
     try b.methods(vm, obj, .json, &.{ .{ "parse", 2 }, .{ "stringify", 3 }, .{ "rawJSON", 1 }, .{ "isRawJSON", 1 } });
 }
 
-/// Parse records exist only for a callable reviver. Keep the original
-/// primitive spelling, and restrict it to the original parent and value.
-/// Repeated JSON input often consists of the same immutable text and
-/// mutable results. Keep one private tree per realm, built only on the
-/// second parse. Never allow JavaScript to reach a cached container.
-/// Only the two traced values below survive the call. No source slices
-/// into the temporary arena or caller-owned objects can enter the cache.
+/// Retain a private parse tree after the second occurrence of a document.
+/// Every result exposed to JS owns its mutable containers. A second entry
+/// lets short interleaved documents reuse their trees without a lookup table.
 pub const Cache = struct {
     source: V = V.undef,
     tree: V = V.undef,
+    previous_source: V = V.undef,
+    previous_tree: V = V.undef,
+    misses: u6 = 0,
     base_revision: u32 = 0,
     array_revision: u32 = 0,
 
-    fn matches(cache: *const Cache, input: V) bool {
-        return cache.source.is(input) or (cache.source.isString() and eq(cache.source.bytes(), input.bytes()));
+    pub fn trace(cache: *Cache, heap: *mem.Heap) !void {
+        if (heap.pressure()) {
+            // Reset the prototype revision hints along with the templates.
+            cache.* = .{};
+            return;
+        }
+        try heap.mark(cache.source);
+        try heap.mark(cache.tree);
+        try heap.mark(cache.previous_source);
+        try heap.mark(cache.previous_tree);
+    }
+
+    // A small view can pin a much larger string, append buffer or program.
+    // Allow a pair of literals only when they already share an owner.
+    fn pairable(source: V, input: V) bool {
+        if (!source.isString() or source.bytes().len > 256 or input.bytes().len > 256) return false;
+        const String = @import("value.zig").String;
+        const a = source.ptr(String);
+        const b_str = input.ptr(String);
+        if (a.header.kind != b_str.header.kind) return false;
+        return switch (a.header.kind) {
+            .literal => a.storage.large.source.owner == b_str.storage.large.source.owner,
+            .string => (a.isInline() or a.storage.large.source.buffer == null) and
+                (b_str.isInline() or b_str.storage.large.source.buffer == null),
+            else => false,
+        };
+    }
+
+    fn select(cache: *Cache, input: V) bool {
+        if (cache.source.is(input)) return true;
+        if (cache.source.isString() and eq(cache.source.bytes(), input.bytes())) return true;
+        if (!cache.previous_source.isString()) return false;
+        if (!cache.previous_source.is(input) and !eq(cache.previous_source.bytes(), input.bytes())) return false;
+        std.mem.swap(V, &cache.source, &cache.previous_source);
+        std.mem.swap(V, &cache.tree, &cache.previous_tree);
+        cache.misses = 0;
+        return true;
+    }
+
+    fn remember(cache: *Cache, input: V) void {
+        // A stream of unique records should normally pay for one comparison.
+        // The u6 counter wraps every 64 misses to detect a change in traffic.
+        const probe = cache.misses < 8;
+        cache.misses +%= 1;
+        if (probe and pairable(cache.source, input)) {
+            cache.previous_source = cache.source;
+            cache.previous_tree = cache.tree;
+        } else if (cache.previous_source.isString()) {
+            cache.previous_source = V.undef;
+            cache.previous_tree = V.undef;
+        }
+        cache.source = input;
+        cache.tree = V.undef;
     }
 
     // Bound retained heap space, recursion and work on one-off documents.
@@ -48,7 +99,7 @@ pub const Cache = struct {
         if (depth == 32) return false;
         const obj = Object.from(value);
         if (obj.array_flags.sparse_indices or obj.props.layout == null) return false;
-        const fields = if (obj.data == .array) obj.items.items else obj.props.storage.slots[0..obj.props.layout.?.names.len];
+        const fields = if (obj.data == .array) obj.itemSlice() else obj.props.storage.slots[0..obj.props.layout.?.names.len];
         if (fields.len > budget.*) return false;
         budget.* -= fields.len;
         for (fields) |item| if (!eligible(item, budget, depth + 1)) return false;
@@ -58,18 +109,16 @@ pub const Cache = struct {
     fn clone(vm: *VM, value: V) Error!V {
         const obj = Object.from(value);
         const result = if (obj.data == .array) blk: {
-            const copy = try vm.heap.plain(vm.proto(.array), .array);
-            try Object.from(copy).initElements(&vm.heap, obj.items.items, obj.items.items.len, null);
+            const copy = try vm.heap.arrayStorage(vm.proto(.array), obj.itemSlice().len);
+            try Object.from(copy).initElements(&vm.heap, obj.itemSlice(), obj.itemSlice().len, null);
             break :blk copy;
         } else blk: {
-            const copy = try vm.heap.plain(vm.proto(.object), .ordinary);
             const layout = obj.props.layout.?;
             var site = @import("bytecode.zig").Literal{ .names = layout.names, .layout = layout, .sparse_indices = false };
-            try Object.from(copy).initLiteral(vm.a, &site, obj.props.storage.slots[0..layout.names.len]);
-            break :blk copy;
+            break :blk try vm.heap.createRecord(vm.proto(.object), &site, obj.props.storage.slots[0..layout.names.len], .literal, 0);
         };
         const copy = Object.from(result);
-        const fields = if (copy.data == .array) copy.items.items else copy.props.storage.slots[0..copy.props.layout.?.names.len];
+        const fields = if (copy.data == .array) copy.itemSlice() else copy.props.storage.slots[0..copy.props.layout.?.names.len];
         for (fields) |*item| if (item.isObject()) {
             item.* = try clone(vm, item.*);
         };
@@ -77,18 +126,20 @@ pub const Cache = struct {
     }
 
     pub fn read(cache: *Cache, vm: *VM, input: V) Error!?V {
-        if (!cache.tree.isObject() or !cache.matches(input)) return null;
+        if (!cache.tree.isObject() and !cache.previous_tree.isObject()) return null;
+        if (!cache.select(input) or !cache.tree.isObject()) return null;
+        cache.misses = 0;
         vm.stats.json_template_hits +%= 1;
         return try clone(vm, cache.tree);
     }
 
     fn save(cache: *Cache, vm: *VM, input: V, result: V) Error!V {
         if (!result.isObject()) return result;
-        if (!cache.matches(input)) {
-            cache.source = input;
-            cache.tree = V.undef;
+        if (!cache.select(input)) {
+            cache.remember(input);
             return result;
         }
+        cache.misses = 0;
         if (!cache.tree.is(V.undef)) return result;
         var budget: usize = 1024;
         if (!eligible(result, &budget, 0)) {
@@ -102,6 +153,8 @@ pub const Cache = struct {
     }
 };
 
+/// Parse records exist only for a callable reviver. Keep the original
+/// primitive spelling, and restrict it to the original parent and value.
 const Record = struct {
     value: V = V.undef,
     source: Name = "",
@@ -140,6 +193,10 @@ fn normalRun(s: Name, comptime writing: bool) usize {
 const Parser = struct {
     vm: *VM,
     src: Name,
+    // A reviver may replace a subtree that is still needed for the
+    // original-value check on a later source record.
+    reviver_parent: ?V = null,
+    references: std.ArrayList(V) = .empty,
     i: usize = 0,
     depth: usize = 0,
     /// Input before this offset has been charged to the engine.
@@ -290,19 +347,61 @@ const Parser = struct {
         obj.adoptLayout(shape.observeRecord(obj.props.storage.slots[0..layout.names.len]));
     }
 
-    fn parse(p: *Parser, record: ?*Record) Error!V {
+    // Nine digits fit in u32. Commit the cursor only on a delimiter,
+    // leaving signs, leading zeroes, fractions, exponents and diagnostics
+    // to the general grammar. Respect the same nesting limit.
+    inline fn smallInteger(p: *Parser) ?V {
+        if (p.depth >= max_depth or p.i + 1 >= p.src.len) return null;
+        const digit = p.src[p.i];
+        if (!std.ascii.isDigit(digit)) return null;
+        switch (p.src[p.i + 1]) {
+            ',', ']', '}' => {
+                p.i += 1;
+                return V.int(digit - '0');
+            },
+            '0'...'9' => if (digit == '0') return null,
+            else => return null,
+        }
+        var n: u32 = digit - '0';
+        var end = p.i + 1;
+        while (end < p.src.len and std.ascii.isDigit(p.src[end])) : (end += 1) {
+            if (end - p.i >= 9) return null;
+            n = n * 10 + (p.src[end] - '0');
+        }
+        if (end == p.src.len) return null;
+        switch (p.src[end]) {
+            ',', ']', '}' => p.i = end,
+            else => return null,
+        }
+        return V.int(n);
+    }
+
+    inline fn parse(p: *Parser, record: ?*Record) Error!V {
         p.skip();
         const start = p.i;
         if (start - p.paid >= 4096) {
             try p.vm.work(4 * (start - p.paid));
             p.paid = start;
         }
-        const value = try p.parseValue(record);
+        const value = p.smallInteger() orelse try p.parseValue(record);
         if (record) |r| {
             r.value = value;
             r.source = p.src[start..p.i];
+            if (p.reviver_parent != null and (value.isObject() or value.isString()))
+                try p.references.append(p.vm.temp(), value);
         }
         return value;
+    }
+
+    // The opening quote is already checked. The first key chooses a
+    // candidate only. knownObject verifies the entire sequence as it goes.
+    fn candidate(p: *Parser, hints: *const shapes.Table.JsonLayouts) ?*shapes.Layout {
+        const recent = hints.recent orelse return null;
+        const previous = hints.previous orelse return recent;
+        const first = recent.names[0];
+        const rest = p.src[p.i + 1 ..];
+        if (rest.len <= first.len or rest[first.len] != '"' or !std.mem.startsWith(u8, rest, first)) return previous;
+        return recent;
     }
 
     /// Repeated records often have the same ordered list of keys. Only
@@ -310,9 +409,9 @@ const Parser = struct {
     /// prefix already read and continue with the general grammar, without
     /// reparsing nested values or losing duplicate-key semantics.
     fn knownObject(p: *Parser, obj: *Object, layout: *shapes.Layout) Error!bool {
-        var values: [16]V = undefined;
+        var values: [shapes.Table.JsonLayouts.limit]V = undefined;
         const names = layout.names;
-        if (!layout.simple_json or names.len > values.len) return false;
+        std.debug.assert(layout.simple_json and names.len <= values.len);
         var count: usize = 0;
         var ended = false;
         while (count < names.len) {
@@ -345,15 +444,14 @@ const Parser = struct {
     fn parseValue(p: *Parser, record: ?*Record) Error!V {
         p.depth += 1;
         defer p.depth -= 1;
-        if (p.depth > 512) return p.vm.rangeError("JSON nesting limit exceeded");
-        p.skip();
+        if (p.depth > max_depth) return p.vm.rangeError("JSON nesting limit exceeded");
         if (p.take('[')) {
             const result = try p.vm.array(&.{});
             p.skip();
             if (p.take(']')) return result;
             while (true) {
                 const obj = Object.from(result);
-                const next = if (record == null) null else try Record.child(record, p.vm, try objects.indexString(p.vm, obj.length));
+                const next = if (record == null) null else try Record.child(record, p.vm, try objects.indexString(p.vm, obj.indexedLength()));
                 try obj.append(&p.vm.heap, try p.parse(next));
                 p.skip();
                 if (p.take(']')) return result;
@@ -361,16 +459,16 @@ const Parser = struct {
             }
         }
         if (p.take('{')) {
-            const result = try p.vm.object(.object, .ordinary);
+            const result = p.vm.heap.plainRecord(p.vm.proto(.object)) catch |err| return p.vm.allocationError(err);
             p.skip();
             if (p.take('}')) return result;
             if (p.peek() != '"') return p.diagnostic(p.i, "Expected property name or '}' in JSON");
             const obj = Object.from(result);
             const hints = &p.vm.heap.shapes_table.?.json_recent;
             const use_hint = record == null and p.depth < hints.len;
-            if (use_hint) if (hints[p.depth]) |layout| {
+            if (use_hint) if (p.candidate(&hints[p.depth])) |layout| {
                 if (try p.knownObject(obj, layout)) {
-                    hints[p.depth] = obj.props.layout;
+                    hints[p.depth].remember(obj.props.layout);
                     return result;
                 }
             };
@@ -381,6 +479,9 @@ const Parser = struct {
                 if (!p.take(':')) return p.diagnostic(p.i, "Expected ':' after property name in JSON");
                 const value = try p.parse(try Record.child(record, p.vm, key));
                 const before = obj.props.count();
+                if (obj.props.layout) |layout| {
+                    if (!layout.admitJson(key)) _ = try obj.dictionaryStorage(p.vm.a);
+                }
                 try obj.put(p.vm.a, key, .{ .value = value });
                 // A repeated name consumes an input field without adding
                 // a slot. Keep last-value semantics and insertion order,
@@ -391,7 +492,7 @@ const Parser = struct {
                 p.skip();
                 if (p.take('}')) {
                     if (p.vm.options.dialect.native_syntax) finishLayout(obj);
-                    if (use_hint) hints[p.depth] = obj.props.layout;
+                    if (use_hint) hints[p.depth].remember(obj.props.layout);
                     return result;
                 }
                 if (!p.take(',')) return p.diagnostic(p.i, "Expected ',' or '}' after property value in JSON");
@@ -413,17 +514,23 @@ const Parser = struct {
     }
 };
 
-fn revive(vm: *VM, parent: V, key: V, callback: V, depth: usize, record: ?*const Record) Error!V {
-    if (depth > 512) return vm.rangeError("JSON nesting limit exceeded");
+fn revive(parser: *Parser, parent: V, key: V, callback: V, depth: usize, record: ?*const Record) Error!V {
+    const vm = parser.vm;
+    if (depth > max_depth) return vm.rangeError("JSON nesting limit exceeded");
     const value = try vm.get(parent, key.bytes());
     const active = if (record != null and ops.sameValue(value, record.?.value)) record else null;
     if (value.isObject()) {
         const list = try arrays.isArray(vm, value);
         const keys = if (list) &.{} else try objects.keys(vm, value, true, .strings);
         const len = if (list) try ops.length(vm, try vm.get(value, "length")) else keys.len;
+        // A sibling can remove a property (or the whole parent) while
+        // we still need its captured key list and the holder.
+        var roots = rt.NativeRoots{ .values = &.{ parent, key, value }, .args = keys };
+        if (parser.reviver_parent != null) roots.link(vm);
+        defer if (parser.reviver_parent != null) roots.unlink(vm);
         for (0..len) |i| {
-            const prop = if (list) try vm.str(try objects.indexString(vm, i)) else keys[i];
-            const next = try revive(vm, value, prop, callback, depth + 1, if (active) |r| r.children.get(prop.bytes()) else null);
+            const prop = if (list) try objects.indexValue(vm, i) else keys[i];
+            const next = try revive(parser, value, prop, callback, depth + 1, if (active) |r| r.children.get(prop.bytes()) else null);
             if (next.is(V.undef)) {
                 _ = try objects.remove(vm, value, prop.bytes(), false);
             } else _ = try objects.define(vm, value, prop.bytes(), .{ .value = next }, false);
@@ -431,7 +538,9 @@ fn revive(vm: *VM, parent: V, key: V, callback: V, depth: usize, record: ?*const
     }
     const context = try vm.object(.object, .ordinary);
     if (!value.isObject() and active != null) try vm.put(context, "source", try vm.str(active.?.source));
-    return vm.call(callback, parent, &.{ key, value, context });
+    const args = [_]V{ key, value, context };
+    if (parser.reviver_parent) |callee| return vm.callRooted(callee, callback, parent, &args, V.undef);
+    return vm.call(callback, parent, &args);
 }
 
 pub fn quote(a: std.mem.Allocator, out: *text.Bytes, s: Name) Error!void {
@@ -476,6 +585,7 @@ const Writer = struct {
     out: text.Bytes = .empty,
     gap: Name = "",
     replacer: V = V.undef,
+    replacer_parent: ?V = null,
     keys: ?[]const V = null,
     stack: std.ArrayList(Path) = .empty,
 
@@ -541,7 +651,7 @@ const Writer = struct {
         } else if (unbox(space).isString()) w.gap = text.slice(try vm.string(space), 0, 10);
     }
 
-    fn append(w: *Writer, s: Name) Error!void {
+    inline fn append(w: *Writer, s: Name) Error!void {
         if (w.out.items.len + s.len > 128 * 1024 * 1024) return w.vm.rangeError("Invalid string length");
         try w.out.appendSlice(w.vm.temp(), s);
     }
@@ -559,7 +669,13 @@ const Writer = struct {
             const to_json = try vm.get(v, "toJSON");
             if (ops.callable(to_json)) v = try vm.call(to_json, v, &.{key});
         }
-        if (!w.replacer.is(V.undef)) v = try vm.call(w.replacer, obj, &.{ key, v });
+        if (!w.replacer.is(V.undef)) {
+            const args = [_]V{ key, v };
+            v = if (w.replacer_parent) |callee|
+                try vm.callRooted(callee, w.replacer, obj, &args, V.undef)
+            else
+                try vm.call(w.replacer, obj, &args);
+        }
         if (v.isObject() and Object.from(v).data == .boxed) {
             const raw = unbox(v);
             if (raw.isNumber()) v = V.num(try vm.number(v)) else if (raw.isString()) v = try vm.str(try vm.string(v)) else if (raw.isBool() or raw.tag() == .bigint) v = raw;
@@ -572,7 +688,7 @@ const Writer = struct {
     /// No getters, proxies, replacers or conversions may run while
     /// speculating. If a guard fails, discard the bytes and restart at
     /// the root. That makes toJSON and other user code run exactly once.
-    fn plain(w: *Writer, v: V, ancestors: []V, depth: usize) Error!bool {
+    inline fn plain(w: *Writer, v: V, ancestors: []V, depth: usize) Error!bool {
         if (v.isString()) {
             try quote(w.vm.temp(), &w.out, v.bytes());
         } else if (v.isNumber()) {
@@ -582,49 +698,52 @@ const Writer = struct {
             try w.append(if (v.is(V.yes)) "true" else "false");
         } else if (v.is(V.nil) or v.is(V.undef) or v.tag() == .symbol) {
             try w.append("null");
-        } else {
-            if (!v.isObject() or depth >= ancestors.len) return false;
-            const obj = Object.from(v);
-            if (obj.array_flags.sparse_indices) return false;
-            for (ancestors[0..depth]) |parent| if (v.is(parent)) return false;
-            ancestors[depth] = v;
-            if (obj.data == .array) {
-                if (!obj.proto.is(w.vm.proto(.array)) or obj.props.count() != 0 or obj.length != obj.items.items.len) return false;
-                try w.append("[");
-                for (obj.items.items, 0..) |item, i| {
-                    if (item.is(V.empty)) return false;
-                    if (i != 0) try w.append(",");
-                    if (!try w.plain(item, ancestors, depth + 1)) return false;
+        } else return w.plainObject(v, ancestors, depth);
+        return true;
+    }
+
+    fn plainObject(w: *Writer, v: V, ancestors: []V, depth: usize) Error!bool {
+        if (!v.isObject() or depth >= ancestors.len) return false;
+        const obj = Object.from(v);
+        if (obj.array_flags.sparse_indices) return false;
+        for (ancestors[0..depth]) |parent| if (v.is(parent)) return false;
+        ancestors[depth] = v;
+        if (obj.data == .array) {
+            if (!obj.proto.is(w.vm.proto(.array)) or obj.props.count() != 0 or obj.indexedLength() != obj.itemSlice().len) return false;
+            try w.append("[");
+            for (obj.itemSlice(), 0..) |item, i| {
+                if (item.is(V.empty)) return false;
+                if (i != 0) try w.append(",");
+                if (!try w.plain(item, ancestors, depth + 1)) return false;
+            }
+            try w.append("]");
+        } else if (obj.data == .ordinary) {
+            if (!obj.proto.is(w.vm.proto(.object)) and !obj.proto.is(V.nil)) return false;
+            const layout = obj.props.layout orelse return false;
+            try w.append("{");
+            var first = true;
+            for (layout.names, 0..) |key, i| {
+                if (!layout.simple_json and eq(key, "toJSON")) return false;
+                const item = obj.props.storage.slots[i];
+                if (item.is(V.undef) or item.tag() == .symbol) continue;
+                if (layout.simple_json) {
+                    const offset: usize = @intFromBool(!first);
+                    const token = try w.out.addManyAsSlice(w.vm.temp(), key.len + 3 + offset);
+                    if (!first) token[0] = ',';
+                    token[offset] = '"';
+                    @memcpy(token[offset + 1 ..][0..key.len], key);
+                    token[token.len - 2] = '"';
+                    token[token.len - 1] = ':';
+                } else {
+                    if (!first) try w.append(",");
+                    try quote(w.vm.temp(), &w.out, key);
+                    try w.append(":");
                 }
-                try w.append("]");
-            } else if (obj.data == .ordinary) {
-                if (!obj.proto.is(w.vm.proto(.object)) and !obj.proto.is(V.nil)) return false;
-                const layout = obj.props.layout orelse return false;
-                try w.append("{");
-                var first = true;
-                for (layout.names, 0..) |key, i| {
-                    if (!layout.simple_json and eq(key, "toJSON")) return false;
-                    const item = obj.props.storage.slots[i];
-                    if (item.is(V.undef) or item.tag() == .symbol) continue;
-                    if (layout.simple_json) {
-                        const offset: usize = @intFromBool(!first);
-                        const token = try w.out.addManyAsSlice(w.vm.temp(), key.len + 3 + offset);
-                        if (!first) token[0] = ',';
-                        token[offset] = '"';
-                        @memcpy(token[offset + 1 ..][0..key.len], key);
-                        token[token.len - 2] = '"';
-                        token[token.len - 1] = ':';
-                    } else {
-                        if (!first) try w.append(",");
-                        try quote(w.vm.temp(), &w.out, key);
-                        try w.append(":");
-                    }
-                    first = false;
-                    if (!try w.plain(item, ancestors, depth + 1)) return false;
-                }
-                try w.append("}");
-            } else return false;
-        }
+                first = false;
+                if (!try w.plain(item, ancestors, depth + 1)) return false;
+            }
+            try w.append("}");
+        } else return false;
         return true;
     }
 
@@ -650,7 +769,7 @@ const Writer = struct {
         return w.plain(v, &ancestors, 0);
     }
 
-    fn write(w: *Writer, v: V, name: Name, index: bool) Error!void {
+    fn write(w: *Writer, v: V, name: V, index: bool) Error!void {
         const vm = w.vm;
         if (v.isString()) {
             try vm.work(2 * v.bytes().len);
@@ -659,15 +778,18 @@ const Writer = struct {
         if (v.is(V.undef) or (v.isNumber() and !std.math.isFinite(v.asNum()))) return w.append("null");
         if (!v.isObject()) return w.append(try vm.string(v));
         if (Object.from(v).data == .raw_json) return w.append((try vm.get(v, "rawJSON")).bytes());
-        const path: Path = .{ .object = v, .key = name, .index = index };
+        const path: Path = .{ .object = v, .key = name.bytes(), .index = index };
         try vm.work(w.stack.items.len);
         for (w.stack.items, 0..) |item, i| if (v.is(item.object)) return w.circular(i, path);
-        if (w.stack.items.len > 512) return vm.rangeError("JSON nesting limit exceeded");
+        if (w.stack.items.len > max_depth) return vm.rangeError("JSON nesting limit exceeded");
         try w.stack.append(vm.temp(), path);
         defer _ = w.stack.pop();
         const list = try arrays.isArray(vm, v);
         const keys = if (list) &.{} else w.keys orelse try objects.keys(vm, v, true, .strings);
         const len = if (list) try ops.length(vm, try vm.get(v, "length")) else keys.len;
+        var roots = rt.NativeRoots{ .values = &.{ v, name }, .args = keys };
+        if (w.replacer_parent != null) roots.link(vm);
+        defer if (w.replacer_parent != null) roots.unlink(vm);
         // A nonempty array needs at least one character per element, a
         // separator between elements, and two brackets. Check before any
         // potentially unbounded list walk or temporary allocations.
@@ -676,7 +798,7 @@ const Writer = struct {
         var first = true;
         for (0..len) |i| {
             try vm.tick();
-            const key = if (list) try vm.str(try objects.indexString(vm, i)) else keys[i];
+            const key = if (list) try objects.indexValue(vm, i) else keys[i];
             const item = try w.convert(v, key);
             if (item.is(V.undef) and !list) continue;
             if (!first) try w.append(",");
@@ -686,7 +808,7 @@ const Writer = struct {
                 try quote(vm.temp(), &w.out, key.bytes());
                 try w.append(if (w.gap.len == 0) ":" else ": ");
             }
-            try w.write(item, key.bytes(), list);
+            try w.write(item, key, list);
         }
         if (!first) try w.indent(w.stack.items.len - 1);
         try w.append(if (list) "]" else "}");
@@ -702,6 +824,14 @@ pub fn stringifyPlain(vm: *VM, value: V) Error!?V {
     return try vm.str(writer.out.items);
 }
 
+fn callbackParent(vm: *VM, args: []const V, callback: V) ?V {
+    const f = vm.frame orelse return null;
+    const native = f.callback orelse return null;
+    if (native.native.family != .json or native.construct or native.console != null or
+        !vm.canRootCall(native.callee, native.receiver, args, callback)) return null;
+    return native.callee;
+}
+
 pub fn invoke(vm: *VM, name: Name, args: []const V) Error!V {
     const value = arg(args, 0);
     const callback = arg(args, 1);
@@ -714,11 +844,18 @@ pub fn invoke(vm: *VM, name: Name, args: []const V) Error!V {
             w.out.clearRetainingCapacity();
         }
         try w.setup(callback, arg(args, 2));
+        if (!w.replacer.is(V.undef)) {
+            w.replacer_parent = callbackParent(vm, args, callback);
+            // A boxed spacer may have supplied a transient string.
+            if (w.replacer_parent != null and w.gap.len != 0)
+                w.gap = try vm.temp().dupe(u8, w.gap);
+        }
         const holder = try vm.object(.object, .ordinary);
         try vm.put(holder, "", value);
-        const v = try w.convert(holder, try vm.str(""));
+        const name_key = try vm.str("");
+        const v = try w.convert(holder, name_key);
         if (v.is(V.undef)) return V.undef;
-        try w.write(v, "", false);
+        try w.write(v, name_key, false);
         return vm.str(w.out.items);
     }
     var parser = Parser{ .vm = vm, .src = try vm.string(value) };
@@ -735,21 +872,65 @@ pub fn invoke(vm: *VM, name: Name, args: []const V) Error!V {
         const raw = try vm.heap.object(V.nil, .raw_json);
         const obj = Object.from(raw);
         try obj.put(vm.a, "rawJSON", .{ .value = try vm.str(parser.src), .writable = false, .configurable = false });
-        obj.extensible = false;
+        obj.flags.extensible = false;
         return raw;
     }
-    const revive_result = ops.callable(callback);
-    const reusable = !revive_result and value.isString() and parser.src.len >= 2 and parser.src.len <= 16384;
-    const cache = &vm.realm.json_cache;
-    if (reusable) if (try cache.read(vm, value)) |hit| return hit;
+    const reviver = if (ops.callable(callback)) callback else V.undef;
+    if (reviver.is(V.undef) and value.isString()) {
+        if (try vm.realm.json_cache.read(vm, value)) |hit| return hit;
+    }
+    // A primitive string argument owns the source bytes borrowed by
+    // every record. Converted inputs keep the conservative native path.
+    if (value.isString() and !reviver.is(V.undef))
+        parser.reviver_parent = callbackParent(vm, args, reviver);
+    return parseDocument(&parser, value, reviver);
+}
+
+/// The one-argument call stub has already checked the callee and realm.
+/// A cache miss still needs a native frame for JSON syntax errors.
+pub fn inlineParse(f: *rt.Frame, callee: V, receiver: V, input: V) Error!?V {
+    const vm = f.vm;
+    if (!input.isString() or !vm.canSkipBuiltin() or vm.options.parent_interrupt != null or vm.wasm_run != null) return null;
+    f.needs_poll = true;
+    if (try vm.realm.json_cache.read(vm, input)) |hit| return hit;
+    if (vm.needsSafepoint()) try vm.safepoint();
+    const saved = f.callback;
+    const frame = rt.NativeFrame{
+        .native = Object.from(callee).data.native,
+        .construct = false,
+        .callee = callee,
+        .receiver = receiver,
+        .console = if (saved != null and saved.?.native.family == .console) saved else null,
+    };
+    f.callback = &frame;
+    vm.call_depth += 1;
+    vm.gc_block += 1;
+    defer {
+        vm.gc_block -= 1;
+        vm.call_depth -= 1;
+        f.callback = saved;
+    }
+    var parser = Parser{ .vm = vm, .src = input.bytes() };
+    return try parseDocument(&parser, input, V.undef);
+}
+
+fn parseDocument(parser: *Parser, value: V, callback: V) Error!V {
+    const vm = parser.vm;
+    const revive_result = !callback.is(V.undef);
     var root = Record{};
     const result = try parser.parse(if (revive_result) &root else null);
     parser.skip();
     try vm.work(4 * (parser.i - parser.paid));
     if (parser.i != parser.src.len) return parser.diagnostic(parser.i, "Unexpected non-whitespace character after JSON");
-    if (reusable) return cache.save(vm, value, result);
-    if (!revive_result) return result;
+    if (!revive_result) {
+        if (value.isString() and parser.src.len >= 2 and parser.src.len <= 16384)
+            return vm.realm.json_cache.save(vm, value, result);
+        return result;
+    }
     const holder = try vm.object(.object, .ordinary);
     try vm.put(holder, "", result);
-    return revive(vm, holder, try vm.str(""), callback, 0, &root);
+    var roots = rt.NativeRoots{ .values = &.{ value, holder }, .args = parser.references.items };
+    if (parser.reviver_parent != null) roots.link(vm);
+    defer if (parser.reviver_parent != null) roots.unlink(vm);
+    return revive(parser, holder, try vm.str(""), callback, 0, &root);
 }

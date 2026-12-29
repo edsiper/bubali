@@ -189,7 +189,7 @@ fn concat(vm: *VM, args: []const V) Error!V {
         if (!v.isObject()) return vm.typeError("Expected an iterable object");
         const method = try vm.get(v, vm.sym(.iterator).bytes());
         if (!ops.callable(method)) return vm.typeError("No iterator method");
-        try Object.from(result).items.appendSlice(vm.heap.payloadAllocator(), &.{ v, method });
+        try Object.from(result).itemList().appendSlice(vm.heap.payloadAllocator(), &.{ v, method });
     }
     return result;
 }
@@ -199,9 +199,9 @@ fn concatNext(vm: *VM, obj: *Object) Error!Step {
     while (true) {
         try vm.tick();
         if (h.inner.is(V.undef)) {
-            if (h.index >= obj.items.items.len) return .{};
-            const value = obj.items.items[h.index];
-            const method = obj.items.items[h.index + 1];
+            if (h.index >= obj.itemSlice().len) return .{};
+            const value = obj.itemSlice()[h.index];
+            const method = obj.itemSlice()[h.index + 1];
             h.index += 2;
             h.inner = try direct(vm, try vm.call(method, value, &.{}));
         }
@@ -235,19 +235,19 @@ fn lazyNext(vm: *VM, obj: *Object) Error!Step {
         .chunks, .windows => {
             const size: usize = @intFromFloat(h.remaining);
             const window = h.kind == .windows;
-            if (window and obj.items.items.len == size) _ = obj.items.orderedRemove(0);
-            while (obj.items.items.len < size) {
+            if (window and obj.itemSlice().len == size) _ = obj.itemList().orderedRemove(0);
+            while (obj.itemSlice().len < size) {
                 try vm.tick();
                 const step = try iter.next(vm, source);
                 if (step.done) {
-                    if (obj.items.items.len == 0 or (window and (!h.callback.is(V.yes) or h.index > 0))) return .{};
+                    if (obj.itemSlice().len == 0 or (window and (!h.callback.is(V.yes) or h.index > 0))) return .{};
                     break;
                 }
-                try obj.items.append(vm.heap.payloadAllocator(), step.value);
+                try obj.itemList().append(vm.heap.payloadAllocator(), step.value);
             }
-            const result = try vm.array(obj.items.items);
+            const result = try vm.array(obj.itemSlice());
             h.index += 1;
-            if (!window or obj.items.items.len < size) obj.items.clearRetainingCapacity();
+            if (!window or obj.itemSlice().len < size) obj.itemList().clearRetainingCapacity();
             return .{ .value = result, .done = false };
         },
         .map, .filter, .flatMap => {
@@ -276,11 +276,11 @@ fn lazyNext(vm: *VM, obj: *Object) Error!Step {
 // One triplet per input, in iteration order: key, iterator record, padding.
 // The helper's item storage keeps every live input reachable between calls.
 fn zipClose(vm: *VM, obj: *Object) Error!void {
-    var i = obj.items.items.len;
+    var i = obj.itemSlice().len;
     var failure: ?Error = null;
     while (i > 0) {
         i -= 3;
-        const record = obj.items.items[i + 1];
+        const record = obj.itemSlice()[i + 1];
         if (failure != null) closeAbrupt(vm, record) else iter.close(vm, record) catch |err| {
             failure = err;
         };
@@ -325,7 +325,7 @@ fn zip(vm: *VM, args: []const V, keyed: bool) Error!V {
             if (!desc.enumerable) continue;
             const item = try vm.get(source, key.bytes());
             if (item.is(V.undef)) continue;
-            try obj.items.appendSlice(vm.heap.payloadAllocator(), &.{ key, try flattenable(vm, item, false), V.undef });
+            try obj.itemList().appendSlice(vm.heap.payloadAllocator(), &.{ key, try flattenable(vm, item, false), V.undef });
         }
     } else {
         input = try iter.from(vm, source, false);
@@ -336,14 +336,14 @@ fn zip(vm: *VM, args: []const V, keyed: bool) Error!V {
                 return err;
             };
             if (step.done) break;
-            try obj.items.appendSlice(vm.heap.payloadAllocator(), &.{ V.undef, try flattenable(vm, step.value, false), V.undef });
+            try obj.itemList().appendSlice(vm.heap.payloadAllocator(), &.{ V.undef, try flattenable(vm, step.value, false), V.undef });
         }
     }
     if (!padding.is(V.undef)) {
         const pads = if (keyed) V.undef else try iter.from(vm, padding, false);
         var i: usize = 0;
-        while (i < obj.items.items.len) : (i += 3) {
-            obj.items.items[i + 2] = if (keyed) try vm.get(padding, obj.items.items[i].bytes()) else (try iter.next(vm, pads)).value;
+        while (i < obj.itemSlice().len) : (i += 3) {
+            obj.itemSlice()[i + 2] = if (keyed) try vm.get(padding, obj.itemSlice()[i].bytes()) else (try iter.next(vm, pads)).value;
         }
         if (!keyed) try iter.close(vm, pads);
     }
@@ -351,7 +351,7 @@ fn zip(vm: *VM, args: []const V, keyed: bool) Error!V {
 }
 
 fn zipNext(vm: *VM, obj: *Object) Error!Step {
-    const items = obj.items.items;
+    const items = obj.itemSlice();
     if (items.len == 0) return .{};
     const h = obj.data.helper;
     const keyed = h.kind == .zipKeyed;

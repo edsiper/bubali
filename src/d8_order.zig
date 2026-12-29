@@ -76,6 +76,7 @@ fn rebaseIntrinsics(vm: *rt.Engine, obj: *Object, previous: u32) void {
     const realm = vm.realm;
     if (previous == realm.regexp_revision) {
         realm.regexp_exec_index = obj.props.getIndex("exec").?;
+        realm.regexp_replace_index = obj.props.getIndex(vm.sym(.replace).bytes()).?;
         realm.regexp_revision = vm.heap.revision(obj) orelse 0;
     }
     for ([_]*u32{ &realm.typed_ctor_revision, &realm.typed_shared_revision, &realm.collator_revision }) |revision| {

@@ -1,5 +1,6 @@
 //! RegExp intrinsics and the matching protocols shared by String methods.
 const std = @import("std");
+const bc = @import("bytecode.zig");
 const rt = @import("vm.zig");
 const VM = rt.Engine;
 const Error = rt.Error;
@@ -75,6 +76,11 @@ pub fn saveMatch(vm: *VM, this: V, subject: V, offsets: []const usize) void {
         r.subject = V.empty;
         return;
     }
+    legacyMatch(vm, subject, offsets);
+}
+
+fn legacyMatch(vm: *VM, subject: V, offsets: []const usize) void {
+    const r = &vm.realm.last_match;
     r.input = subject;
     r.subject = subject;
     r.count = offsets.len / 2;
@@ -110,6 +116,7 @@ pub fn install(vm: *VM) Error!void {
     }
     const holder = Object.from(proto);
     vm.realm.regexp_exec_index = holder.props.getIndex("exec").?;
+    vm.realm.regexp_replace_index = holder.props.getIndex(vm.sym(.replace).bytes()).?;
     vm.realm.regexp_revision = vm.heap.revision(holder) orelse 0;
 }
 
@@ -134,7 +141,10 @@ fn originalExec(vm: *VM, method: V) bool {
 }
 
 fn standardExec(vm: *VM, this: V) bool {
-    if (!pristine(vm, this)) return false;
+    return pristine(vm, this) and originalExecSlot(vm);
+}
+
+fn originalExecSlot(vm: *VM) bool {
     const d = Object.from(vm.proto(.regexp)).props.at(vm.realm.regexp_exec_index);
     return !d.accessor and originalExec(vm, d.value);
 }
@@ -165,7 +175,7 @@ fn make(vm: *VM, proto: V, data: mem.Pattern) Error!V {
     return vm.heap.object(proto, .{ .regexp = data });
 }
 
-pub fn literal(vm: *VM, program: *const pattern.Program, owner: ?*@import("bytecode.zig").Program) Error!V {
+pub fn literal(vm: *VM, program: *const pattern.Program, owner: ?*bc.Program) Error!V {
     return make(vm, vm.proto(.regexp), .{ .program = program, .unit = owner });
 }
 
@@ -349,13 +359,13 @@ fn buildCaptures(vm: *VM, subject: V, program: *const pattern.Program, offsets: 
             const meta = subject.ptr(String);
             break :blk try vm.array(&.{ V.int(meta.unitsBefore(start)), V.int(meta.unitsBefore(end)) });
         };
-        obj.items.appendAssumeCapacity(capture);
+        obj.itemList().appendAssumeCapacity(capture);
         if (name.len != 0) {
             if (groups.is(V.undef)) groups = try vm.heap.object(V.nil, .ordinary);
             if (!capture.is(V.undef) or !Object.from(groups).props.contains(name)) try vm.put(groups, name, capture);
         }
     }
-    obj.length = @intCast(obj.items.items.len);
+    obj.data.array.length = @intCast(obj.itemSlice().len);
     if (indices) {
         try obj.put(vm.a, "groups", .{ .value = groups });
     } else {
@@ -393,30 +403,53 @@ const Match = struct {
     program: *const pattern.Program,
 };
 
+// A RegExp's initial dictionary starts with the non-configurable lastIndex.
+// Extra properties cannot move it. Require both conversion and assignment
+// to be inert before keeping the pointer across one or more matches.
+fn numericIndex(obj: *Object) ?*V {
+    const d = &obj.props.storage.dict.?.values()[0];
+    return if (d.writable and d.value.isNumber()) &d.value else null;
+}
+
+pub const ExecResult = enum { array, test_match, index };
+
 // A generated caller has already validated the native callee and fuel.
 // Require inert lastIndex reads and writes. Test performs a second
 // method lookup and call, so it also needs the normal exec protocol.
-pub fn inlineExec(frame: *rt.Frame, this: V, subject: V, comptime test_only: bool, comptime in_region: bool) Error!?V {
+pub fn inlineExec(frame: *rt.Frame, this: V, subject: V, comptime result: ExecResult, comptime in_region: bool) Error!?V {
+    const test_only = result == .test_match;
     const vm = frame.vm;
     if (in_region and (!subject.isString() or vm.needsCollection())) return null;
     if (test_only) {
         if (vm.options.max_call_depth -| vm.call_depth < 2 or !watchedExec(frame, this)) return null;
     } else if (!isRegexp(this)) return null;
     const obj = Object.from(this);
+    const program = obj.data.regexp.program;
     if (in_region) {
         // SSA reads may reuse a field across this call. A global or
         // sticky expression can write lastIndex, even on failure.
-        const flags = obj.data.regexp.program.flags;
+        const flags = program.flags;
         if (flags.global or flags.sticky) return null;
     }
-    // The initial dictionary starts with the non-configurable lastIndex.
-    // Even after extra properties have been added it cannot move behind
-    // them. An observable conversion still has to use the ordinary path.
-    const d = &obj.props.storage.dict.?.values()[0];
-    if (!d.writable or !d.value.isNumber()) return null;
+    const last = numericIndex(obj) orelse return null;
     frame.needs_poll = true;
+    const meta = subject.ptr(String);
+    if (!vm.metered() and vm.options.parent_interrupt == null and meta.data.len < 64) {
+        if (byteMask(vm, meta, program, false)) |bits| {
+            vm.stats.regexp_fast_exec += 1;
+            for (meta.data, 0..) |c, i| if (selected(bits, c)) {
+                const offsets = [_]usize{ i, i + 1 };
+                saveMatch(vm, this, subject, &offsets);
+                if (test_only) return V.yes;
+                const index = meta.unitsBefore(i);
+                if (result == .index) return V.int(index);
+                return try buildCaptures(vm, subject, program, &offsets, index, false);
+            };
+            return if (test_only) V.no else V.nil;
+        }
+    }
     var slots: native.Slots = undefined;
-    const hit = matchAt(vm, this, subject, &slots, try ops.length(vm, d.value), &d.value) catch |err| switch (err) {
+    const hit = matchAt(vm, this, subject, &slots, try ops.length(vm, last.*), last) catch |err| switch (err) {
         // No result, capture or lastIndex write has occurred. Re-enter
         // the real frame before creating an exception with a JS stack.
         error.PatternLimit => if (in_region) return null else return vm.rangeError("Regular expression backtracking limit exceeded"),
@@ -425,6 +458,7 @@ pub fn inlineExec(frame: *rt.Frame, this: V, subject: V, comptime test_only: boo
     vm.stats.regexp_fast_exec += 1;
     if (test_only) return V.boolean(hit != null);
     const found = hit orelse return V.nil;
+    if (result == .index) return V.int(found.index);
     return try buildCaptures(vm, subject, found.program, found.offsets, found.index, false);
 }
 
@@ -446,6 +480,25 @@ fn rawExec(vm: *VM, this: V, subject: V, slots: *native.Slots) Error!?Match {
     };
 }
 
+inline fn scan(vm: *VM, program: *const pattern.Program, meta: *const String, byte: usize, slots: *native.Slots) (Error || error{PatternLimit})!?[]const usize {
+    const s = meta.data;
+    const ascii = meta.length == s.len;
+    const result: ?[]const usize = blk: {
+        switch (if (ascii) native.search(vm, program, s, byte, slots) else native.unicodeSearch(vm, program, meta, byte, slots)) {
+            .found => |offsets| break :blk offsets,
+            .miss => break :blk null,
+            .fallback => {},
+        }
+        break :blk try matcher.searchWith(vm.temp(), program, s, byte, program.flags.sticky, vm.meter(), slots, ascii);
+    };
+    // Compiled programs do not charge for the text they scan. They are fast
+    // where they apply: a run or a prefix search, never repeated attempts.
+    // A Unicode match that starts inside a surrogate pair begins before byte.
+    const scanned = if (result) |r| r[1] -| byte else if (program.anchored or program.flags.sticky) 0 else s.len -| byte;
+    if (scanned >= 64) try vm.work(12 * scanned);
+    return result;
+}
+
 // A verified numeric lastIndex requires no JavaScript conversion. Native
 // matching and the fallback matcher never call user code. Commit through
 // this slot only in that case, before allocating the captures array.
@@ -461,19 +514,7 @@ fn matchAt(vm: *VM, this: V, subject: V, slots: *native.Slots, last: usize, writ
     const ascii = meta.length == s.len;
     const beyond = start > meta.length;
     const byte = if (ascii) start else meta.offset(start);
-    const result = if (beyond) null else blk: {
-        switch (if (ascii) native.search(vm, program, s, byte, slots) else native.unicodeSearch(vm, program, meta, byte, slots)) {
-            .found => |offsets| break :blk offsets,
-            .miss => break :blk null,
-            .fallback => {},
-        }
-        break :blk try matcher.search(vm.temp(), program, s, byte, program.flags.sticky, vm.meter());
-    };
-    // Compiled programs do not charge for the text they scan. They are fast
-    // where they apply: a run or a prefix search, never repeated attempts.
-    // A Unicode match that starts inside a surrogate pair begins before byte.
-    const scanned = if (result) |r| r[1] -| byte else if (beyond or program.anchored or program.flags.sticky) 0 else s.len -| byte;
-    if (scanned >= 64) try vm.work(12 * scanned);
+    const result = if (beyond) null else try scan(vm, program, meta, byte, slots);
     const offsets = result orelse {
         if (update) {
             if (writable) |slot| slot.* = V.zero else try lastIndex(vm, this, V.zero);
@@ -541,16 +582,221 @@ fn species(vm: *VM, this: V) Error!V {
     return custom;
 }
 
+// These built-in consumers can use match ranges directly.
+// After the last observable conversion, verify that no call, getter or
+// setter can intervene. Keep byte positions until a JS index is required.
+const Scan = struct {
+    vm: *VM,
+    re: V,
+    subject: V,
+    meta: *const String,
+    program: *const pattern.Program,
+    last: *V,
+
+    fn init(vm: *VM, re: V, subject: V) ?Scan {
+        if (!vm.canSkipBuiltin() or vm.options.parent_interrupt != null or
+            vm.options.dialect.native_syntax or !standardExec(vm, re)) return null;
+        const obj = Object.from(re);
+        return .{
+            .vm = vm,
+            .re = re,
+            .subject = subject,
+            .meta = subject.ptr(String),
+            .program = obj.data.regexp.program,
+            .last = numericIndex(obj) orelse return null,
+        };
+    }
+
+    fn next(self: *const Scan, pos: usize, slots: *native.Slots) Error!?[]const usize {
+        self.vm.stats.regexp_fast_exec += 1;
+        const offsets = (scan(self.vm, self.program, self.meta, pos, slots) catch |err| switch (err) {
+            error.PatternLimit => return self.vm.rangeError("Regular expression backtracking limit exceeded"),
+            else => |e| return e,
+        }) orelse return null;
+        saveMatch(self.vm, self.re, self.subject, offsets);
+        return offsets;
+    }
+
+    // The fresh result cannot escape during matching. Use the ordinary
+    // growth and write barriers if its initial slots cannot be filled.
+    inline fn push(self: *const Scan, out: *Object, value: V) Error!void {
+        const items = out.itemList();
+        if (!out.flags.clean and items.items.len < items.capacity) {
+            std.debug.assert(out.elementStorage() == .dynamic or out.elementStorage() == .embedded);
+            items.appendAssumeCapacity(value);
+            out.data.array.length += 1;
+        } else try out.append(&self.vm.heap, value);
+    }
+
+    fn part(self: *const Scan, out: *Object, first: usize, end: usize) Error!void {
+        const v = if (first == pattern.none or end == pattern.none) V.undef else try self.vm.heap.stringSpan(self.subject, self.meta.data[first..end]);
+        try self.push(out, v);
+    }
+
+    noinline fn index(self: *const Scan) Error!V {
+        const previous = self.last.*;
+        self.last.* = V.zero;
+        var slots: native.Slots = undefined;
+        const hit = try self.next(0, &slots);
+        self.last.* = previous;
+        return if (hit) |offsets| V.int(self.meta.unitsBefore(offsets[0])) else V.int(-1);
+    }
+
+    noinline fn collect(self: *const Scan) Error!V {
+        self.last.* = V.zero;
+        const bytes = self.meta.data;
+        const p = self.program;
+        const full = p.flags.full();
+        if (p.ordered == null and p.entry.next == null and p.entry.action == .pass and p.groups.len == 1) return self.emptyMatches();
+
+        const array = try self.vm.array(&.{});
+        const out = Object.from(array);
+        if (dot(p)) |all_lines| return self.dots(out, all_lines);
+        if (byteMask(self.vm, self.meta, p, true)) |mask| {
+            var end: usize = 0;
+            for (bytes, 0..) |c, i| if (selected(mask, c)) {
+                try self.part(out, i, i + 1);
+                end = i + 1;
+            };
+            self.vm.stats.regexp_fast_exec += 1 + @as(u64, out.indexedLength());
+            if (end == 0) return V.nil;
+            saveMatch(self.vm, self.re, self.subject, &.{ end - 1, end });
+            return array;
+        }
+        var slots: native.Slots = undefined;
+        var pos: usize = 0;
+        // A failed final exec resets lastIndex to zero. A matching error
+        // leaves it at the position where the failing search began.
+        errdefer self.last.* = V.int(self.meta.unitsBefore(pos));
+        while (try self.next(pos, &slots)) |offsets| {
+            const begin = offsets[0];
+            pos = offsets[1];
+            try self.part(out, begin, pos);
+            if (begin == pos) _ = matcher.step(bytes, &pos, full, false) orelse break;
+        }
+        return if (out.indexedLength() == 0) V.nil else array;
+    }
+
+    // A single unconditional empty match succeeds at every boundary,
+    // including the end. Unicode modes advance by whole code points.
+    fn emptyMatches(self: *const Scan) Error!V {
+        const s = self.meta.data;
+        var count = self.meta.length + 1;
+        if (self.program.flags.full() and self.meta.length != s.len) {
+            count = 1;
+            var pos: usize = 0;
+            while (matcher.step(s, &pos, true, false) != null) count += 1;
+        }
+        const array = try self.vm.arrayWithCapacity(&.{}, count);
+        const empty = try self.vm.str("");
+        const out = Object.from(array);
+        @memset(out.itemList().addManyAsSliceAssumeCapacity(count), empty);
+        out.data.array.length = @intCast(count);
+        self.vm.stats.regexp_fast_exec += 1 + count;
+        saveMatch(self.vm, self.re, self.subject, &.{ s.len, s.len });
+        return array;
+    }
+
+    // Accept a single dot enclosed by zero or more complete captures.
+    // Each capture has the same bounds as the match. The instruction
+    // itself supplies dotAll because inline modifiers can change it.
+    fn dot(program: *const pattern.Program) ?bool {
+        if (program.ordered != null or program.flags.sticky or program.groups.len > 10) return null;
+        var p = program.entry;
+        for (1..program.groups.len) |i| {
+            if (p.action != .save or p.action.save != 2 * i) return null;
+            p = p.next orelse return null;
+        }
+        if (p.action != .test_char or p.action.test_char.value != .dot or p.action.test_char.invert) return null;
+        const all_lines = p.flags.dot_all;
+        var i = program.groups.len;
+        while (i > 1) {
+            i -= 1;
+            p = p.next orelse return null;
+            if (p.action != .save or p.action.save != 2 * i + 1) return null;
+        }
+        return if (p.next == null) all_lines else null;
+    }
+
+    fn dots(self: *const Scan, out: *Object, all_lines: bool) Error!V {
+        const s = self.meta.data;
+        var begin: usize = 0;
+        var end: usize = 0;
+        var pos: usize = 0;
+        while (pos < s.len) {
+            const start = pos;
+            const c = matcher.step(s, &pos, self.program.flags.full(), false).?;
+            if (!all_lines and text.isLine(c)) continue;
+            begin = start;
+            end = pos;
+            try self.part(out, start, pos);
+        }
+        self.vm.stats.regexp_fast_exec += 1 + @as(u64, out.indexedLength());
+        if (end == 0) return V.nil;
+        var slots: [20]usize = undefined;
+        for (0..self.program.groups.len) |i| slots[2 * i ..][0..2].* = .{ begin, end };
+        saveMatch(self.vm, self.re, self.subject, slots[0 .. self.program.groups.len * 2]);
+        return out.valueOf();
+    }
+
+    noinline fn separate(self: *const Scan, out: *Object, limit: u32) Error!void {
+        const s = self.meta.data;
+        var slots: native.Slots = undefined;
+        var start: usize = 0;
+        var pos: usize = 0;
+        // A custom species may retain the splitter. Publish the position
+        // of the last sticky attempt, including an early limit or a miss.
+        var observed: usize = 0;
+        defer self.last.* = V.int(self.meta.unitsBefore(observed));
+        const Filter = @import("pattern_first.zig").Filter;
+        const filter: Filter = if (s.len >= 8 and self.program.ordered == null) blk: {
+            const cache = self.program.cache;
+            if (cache.first == null) cache.first = Filter.init(self.program);
+            break :blk cache.first.?;
+        } else .{ .bits = std.math.maxInt(u128) };
+        while (pos < s.len) {
+            // The filter rejects only ASCII bytes, each one code unit.
+            while (pos < s.len and filter.rejects(s, pos)) pos += 1;
+            if (pos == s.len) {
+                observed = 0;
+                break;
+            }
+            observed = pos;
+            if (try self.next(pos, &slots)) |offsets| {
+                const end = offsets[1];
+                observed = end;
+                if (end != start) {
+                    try self.part(out, start, pos);
+                    if (out.indexedLength() == limit) return;
+                    for (1..self.program.groups.len) |i| {
+                        try self.part(out, offsets[i * 2], offsets[i * 2 + 1]);
+                        if (out.indexedLength() == limit) return;
+                    }
+                    pos = end;
+                    start = end;
+                    continue;
+                }
+            } else observed = 0;
+            _ = matcher.step(s, &pos, self.program.flags.full(), false).?;
+        }
+        try self.part(out, start, s.len);
+    }
+};
+
 fn match(vm: *VM, this: V, subject: V) Error!V {
     const flags = try vm.string(try vm.get(this, "flags"));
     if (!has(flags, 'g')) return exec(vm, this, subject);
     const full = has(flags, 'u') or has(flags, 'v');
+    if (Scan.init(vm, this, subject)) |direct| {
+        const real = direct.program.flags;
+        if (real.global and real.full() == full) return direct.collect();
+    }
     try vm.set(this, "lastIndex", V.zero);
     const out = try vm.array(&.{});
     while (true) {
         try vm.tick();
         const item = try exec(vm, this, subject);
-        if (item.is(V.nil)) return if (Object.from(out).length == 0) V.nil else out;
+        if (item.is(V.nil)) return if (Object.from(out).indexedLength() == 0) V.nil else out;
         const str = try subjectString(vm, try vm.get(item, "0"));
         try Object.from(out).append(&vm.heap, str);
         if (str.bytes().len == 0) try advanceEmpty(vm, this, subject, full);
@@ -581,6 +827,7 @@ pub fn nextMatch(vm: *VM, cursor: *mem.Iterator) Error!iter.Result {
 }
 
 fn search(vm: *VM, this: V, subject: V) Error!V {
+    if (Scan.init(vm, this, subject)) |direct| return direct.index();
     const previous = try vm.get(this, "lastIndex");
     if (!ops.sameValue(previous, V.zero)) try vm.set(this, "lastIndex", V.zero);
     const result = try exec(vm, this, subject);
@@ -605,6 +852,15 @@ fn split(vm: *VM, this: V, subject: V, limit_arg: V) Error!V {
         if ((try exec(vm, re, subject)).is(V.nil)) try out.append(&vm.heap, subject);
         return array;
     }
+    // The species constructor and limit conversion both run before
+    // we check the live exec method and the actual sticky flags.
+    if (Scan.init(vm, re, subject)) |direct| {
+        const real = direct.program.flags;
+        if (real.sticky and real.full() == full) {
+            try direct.separate(out, limit);
+            return array;
+        }
+    }
     var start: usize = 0;
     var pos: usize = 0;
     var start_byte: usize = 0;
@@ -619,7 +875,7 @@ fn split(vm: *VM, this: V, subject: V, limit_arg: V) Error!V {
         }
         const byte = meta.offset(pos);
         try out.append(&vm.heap, try vm.heap.stringSpan(subject, s[start_byte..byte]));
-        if (out.length == limit) return array;
+        if (out.indexedLength() == limit) return array;
         start_byte = meta.offset(end);
         start = end;
         const count = try ops.length(vm, try vm.get(item, "length"));
@@ -627,7 +883,7 @@ fn split(vm: *VM, this: V, subject: V, limit_arg: V) Error!V {
         while (i < count) : (i += 1) {
             try vm.tick();
             try out.append(&vm.heap, try vm.getIndex(item, i));
-            if (out.length == limit) return array;
+            if (out.indexedLength() == limit) return array;
         }
         pos = start;
     }
@@ -635,17 +891,406 @@ fn split(vm: *VM, this: V, subject: V, limit_arg: V) Error!V {
     return array;
 }
 
+// For a direct return, neither argument escapes a successful intrinsic
+// replacement. Store only bytecode indices in the image. A closure's
+// captures and its table can both change between invocations.
+pub const LiteralReplace = packed struct(u64) {
+    pc: bc.Index,
+    capture: bc.Index,
+
+    pub fn plan(code: *const bc.Code, pc: bc.Index, joins: []const bool) ?LiteralReplace {
+        const site = at(code, pc) orelse return null;
+        if (joins[pc + 1] or joins[pc + 2]) return null;
+        return site;
+    }
+
+    pub fn at(code: *const bc.Code, pc: bc.Index) ?LiteralReplace {
+        if (code.async_fn or code.generator or pc + 3 >= code.insts.len) return null;
+        const re, const second, const call, const ret = code.insts[pc..][0..4].*;
+        if (re.op != .regexp or call.op != .call or call.d != re.a or call.e != 2 or second.a != re.a + 1 or call.c == bc.none or
+            call.b == re.a or call.b == second.a or call.c == re.a or call.c == second.a or
+            re.handler != bc.none or second.handler != bc.none or call.handler != bc.none or ret.op != .ret or ret.a != call.a) return null;
+        const builtin = call.builtinCall();
+        if (builtin.intrinsic != .string_replace or builtin.revision == 0 or builtin.via_call) return null;
+        const pattern_code = code.tables().patterns[re.b];
+        if (!pattern_code.flags.global or pattern_code.flags.sticky or pattern_code.ordered != null or
+            pattern_code.groups.len != 1 or pattern_code.entry.next != null or pattern_code.entry.action != .test_char) return null;
+        const capture = switch (second.op) {
+            .constant => blk: {
+                if (second.c != 0) return null;
+                const value = code.constants[second.b];
+                if (!value.isString() or has(value.bytes(), '$')) return null;
+                break :blk bc.none;
+            },
+            .closure => tableCapture(code.children[second.b]) orelse return null,
+            else => return null,
+        };
+        return .{ .pc = pc, .capture = capture };
+    }
+
+    pub const Projected = struct {
+        const Source = @import("jit_resume.zig").Source;
+        site: LiteralReplace,
+        code: *const bc.Code,
+        subject: Source,
+        callee: Source,
+
+        pub fn run(f: *rt.Frame, p: *const Projected, spills: [*]const V) callconv(.c) u64 {
+            const subject = p.subject.read(f, spills);
+            const callee = p.callee.read(f, spills);
+            return (p.site.execute(f, p.code, callee, subject, true) orelse V.empty).bits;
+        }
+    };
+
+    // An inlined wrapper has a different callee and capture vector.
+    // Its own argument and method checks precede the replacement.
+    fn execute(site: LiteralReplace, f: *rt.Frame, code: *const bc.Code, callee: V, subject: V, comptime in_region: bool) ?V {
+        const vm = f.vm;
+        if (!subject.isString() or !f.inline_allowed or f.deopt_requested or f.fuel_limited or vm.heap.budget != null or vm.needsSafepoint() or
+            vm.options.dialect.native_syntax or vm.options.dialect.coverage != .off or
+            (vm.options.jit != .auto and vm.options.jit != .optimized)) return null;
+        const proto = Object.from(vm.proto(.regexp));
+        if (vm.realm.regexp_revision == 0 or proto.header.revision != vm.realm.regexp_revision or
+            !canInlineReplace(vm) or !originalExecSlot(vm)) return null;
+        const re, const second = code.insts[site.pc..][0..2].*;
+        const mask = byteMask(vm, subject.ptr(String), code.tables().patterns[re.b], true) orelse return null;
+        var table: ?*const Object = null;
+        var repl: Name = "";
+        if (site.capture == bc.none) {
+            repl = code.constants[second.b].bytes();
+        } else {
+            const child = code.children[second.b];
+            if (child.optimized == null or !child.tiering.stable()) return null;
+            const cap = child.captures[site.capture];
+            const cell = if (in_region) blk: {
+                if (cap.local or !callee.isObject() or Object.from(callee).functionCode() != code) return null;
+                break :blk Object.from(callee).data.function.context.captures[cap.index];
+            } else if (cap.local) f.registers[cap.index] else f.captures[cap.index];
+            table = readTable(vm, cell) orelse return null;
+        }
+        if (!in_region) f.pc = site.pc;
+        const result = ByteReplacement.resolve(vm, null, subject, mask, table, repl) catch |err| {
+            f.failure = err;
+            return null;
+        } orelse return null;
+        f.needs_poll = true;
+        vm.stats.regexp_fast_replace += 1;
+        vm.stats.inline_hits += 1;
+        vm.stats.virtual_objects += if (table == null) @as(u64, 1) else 2;
+        if (vm.options.inline_counters) vm.stats.regexp_literal_replacements += 1;
+        return result;
+    }
+
+    // A miss resumes at the regexp literal, before either argument has
+    // been created. All observable checks must precede the first write.
+    pub fn run(ptr: *anyopaque, raw: u64) callconv(.c) bc.Status {
+        const f: *rt.Frame = @ptrCast(@alignCast(ptr));
+        const site: LiteralReplace = @bitCast(raw);
+        const call = f.code.insts[site.pc + 2];
+        const builtin = call.builtinCall();
+        const method = f.registers[call.b];
+        if (!method.isObject() or builtin.intrinsic != .string_replace or builtin.revision == 0 or
+            Object.from(method).realm != f.vm.realm or Object.from(method).header.revision != builtin.revision) return .deopt;
+        f.registers[call.a] = site.execute(f, f.code, f.callee, f.registers[call.c], false) orelse return if (f.failure != null) .failed else .deopt;
+        return .done;
+    }
+};
+
+fn canInlineReplace(vm: *VM) bool {
+    if (!vm.canSkipBuiltin() or vm.options.parent_interrupt != null or vm.wasm_run != null or
+        vm.options.max_call_depth -| vm.call_depth < 4 or !vm.nativeRoom(4)) return false;
+    const d = Object.from(vm.proto(.regexp)).props.at(vm.realm.regexp_replace_index);
+    if (d.accessor or !d.value.isObject()) return false;
+    const obj = Object.from(d.value);
+    return obj.realm == vm.realm and obj.data == .native and obj.data.native.family == .regexp and eq(obj.data.native.name, "[Symbol.replace]");
+}
+
+// The JIT checked String.prototype.replace. Check the live @@replace
+// slot as well. replaceDirect guards exec before making any changes.
+pub fn inlineReplace(f: *rt.Frame, subject: V, this: V, replacement: V) Error!?V {
+    const vm = f.vm;
+    if (!subject.isString() or !pristine(vm, this) or !canInlineReplace(vm)) return null;
+    const callback = ops.callable(replacement);
+    if (!callback and !replacement.isString()) return null;
+    if (vm.needsSafepoint()) try vm.safepoint();
+    f.needs_poll = true;
+    // Model both native calls while a JS replacement function runs.
+    // The match spans live in scratch space until the last callback.
+    vm.gc_block += 2;
+    vm.call_depth += 2;
+    defer {
+        vm.gc_block -= 2;
+        vm.call_depth -= 2;
+    }
+    return replaceDirect(vm, this, subject, replacement, callback, if (callback) "" else replacement.bytes());
+}
+
+// Verify the whole callback before eliding a call. After the parameter
+// prologue, only `return capturedTable[parameter]` is allowed. The
+// capture may have been reassigned since the function was optimized.
+fn replacementTable(vm: *VM, replacement: V) ?*const Object {
+    const f = vm.frame orelse return null;
+    if (vm.gc_block == 0) return null;
+    return inlineTable(f, replacement);
+}
+
+fn inlineTable(f: *rt.Frame, replacement: V) ?*const Object {
+    const vm = f.vm;
+    if (!f.inline_allowed or f.deopt_requested) return null;
+    if (!replacement.isObject() or (vm.options.jit != .auto and vm.options.jit != .optimized) or
+        vm.options.dialect.coverage != .off or vm.options.dialect.native_syntax or
+        vm.options.parent_interrupt != null or !vm.canSkipBuiltin()) return null;
+    const obj = Object.from(replacement);
+    const code = obj.functionCode() orelse return null;
+    if (obj.realm != vm.realm or code.optimized == null or !code.tiering.stable()) return null;
+    const capture = tableCapture(code) orelse return null;
+    return readTable(vm, obj.data.function.context.captures[capture]);
+}
+
+fn readTable(vm: *VM, cell: V) ?*const Object {
+    if (cell.tag() != .cell) return null;
+    const receiver = cell.ptr(@import("value.zig").Cell).value;
+    if (!receiver.isObject() or receiver.is(vm.realm.global)) return null;
+    const table = Object.from(receiver);
+    if (table.realm != vm.realm or table.data != .ordinary or table.props.layout == null) return null;
+    return table;
+}
+
+fn tableCapture(code: *const bc.Code) ?bc.Index {
+    if ((code.kind != .function and code.kind != .arrow) or
+        code.generator or code.async_fn or code.eval_mode or !code.simple_parameters or code.length != 1 or code.deferred() != null) return null;
+    const body = code.insts;
+    if (body.len > 20 or body.len < 7) return null;
+    var pc: usize = 0;
+    while (pc < body.len) : (pc += 1) switch (body[pc].op) {
+        .declare_local, .callee, .init_local => if (code.isBoxed(body[pc].a)) return null,
+        .move => if (body[pc].a != body[pc].b) return null,
+        .argument => break,
+        else => return null,
+    };
+    if (pc + 7 > body.len) return null;
+    const param, const local, const base, const key, const index, const get, const ret = body[pc..][0..7].*;
+    if (param.b != 0 or local.op != .init_local or local.b != param.a or code.isBoxed(local.a)) return null;
+    if (base.op != .read_up or base.a == local.a or key.op != .read_local or key.b != local.a or key.a == base.a) return null;
+    if (index.op != .index_key or index.b != key.a or index.c != base.a or index.a == base.a) return null;
+    if (get.op != .get or get.b != base.a or get.c != index.a or get.e != 0 or get.d != bc.none or
+        ret.op != .ret or ret.a != get.a) return null;
+    return base.b;
+}
+
+// An inlined caller can reuse a previous load of lastIndex. Require
+// writable positive zero, the exact value left by the global scan.
+// Exit before a callback, coercion or collection can observe the frame.
+pub fn regionReplace(f: *rt.Frame, subject: V, this: V, replacement: V) Error!?V {
+    const vm = f.vm;
+    if (!subject.isString() or !standardExec(vm, this) or !canInlineReplace(vm) or
+        vm.options.dialect.coverage != .off or vm.needsSafepoint() or vm.heap.budget != null) return null;
+    const obj = Object.from(this);
+    const last = numericIndex(obj) orelse return null;
+    if (!last.is(V.zero)) return null;
+    const mask = byteMask(vm, subject.ptr(String), obj.data.regexp.program, true) orelse return null;
+    const table = if (replacement.isString()) null else inlineTable(f, replacement) orelse return null;
+    const text_value = if (table == null) replacement.bytes() else "";
+    if (has(text_value, '$')) return null;
+    f.needs_poll = true;
+    const value = (try ByteReplacement.resolve(vm, this, subject, mask, table, text_value)) orelse return null;
+    vm.stats.regexp_fast_replace += 1;
+    return value;
+}
+
+/// Slot numbers for a replace callback. Layouts live for the life of
+/// the engine. A different table can share a layout and a write can
+/// keep that layout, so the cache never stores a JS value.
+pub const ReplacementKeys = struct {
+    const Layout = @import("shapes.zig").Layout;
+    const missing = std.math.maxInt(u8);
+
+    comptime {
+        std.debug.assert(@import("shapes.zig").max_fields < missing);
+    }
+
+    layout: ?*const Layout = null,
+    mask: [2]u64 = undefined,
+    slots: [256]u8 = @splat(0),
+
+    fn lookup(self: *ReplacementKeys, layout: *const Layout, mask: [2]u64) *const [256]u8 {
+        if (self.layout == layout and self.mask[0] == mask[0] and self.mask[1] == mask[1]) return &self.slots;
+        // Zero skips the byte. Mark possible matches as missing until
+        // the layout supplies an own field. Keep bytes 128..255 zero
+        // so a mixed UTF-16 subject needs no extra bounds check.
+        @memset(self.slots[0..128], 0);
+        for (mask, 0..) |word, k| {
+            var bits = word;
+            while (bits != 0) : (bits &= bits - 1) {
+                const c = k * 64 + @ctz(bits);
+                self.slots[c] = missing;
+            }
+        }
+        for (layout.names, 0..) |key, i| {
+            if (key.len == 1 and self.slots[key[0]] == missing) self.slots[key[0]] = @intCast(i + 1);
+        }
+        self.layout = layout;
+        self.mask = mask;
+        return &self.slots;
+    }
+};
+
+// A global one-character match either copies a fixed string or indexes
+// a table with that character. Resolve every needed entry before writing
+// anything. Accessors, missing properties and conversions must run on the
+// normal path with all matches collected before the first callback.
+const ByteReplacement = struct {
+    // The sizing pass checks every value. Heap.fillString completes
+    // the copy before another callback or collection can run.
+    const Map = struct {
+        slots: [*]const V,
+        indices: *const [256]u8,
+    };
+
+    input: Name,
+    mask: [2]u64,
+    repl: Name,
+    mapping: ?Map,
+    hits: []const u16,
+
+    pub fn fill(self: ByteReplacement, out: []u8) void {
+        var from: usize = 0;
+        var used: usize = 0;
+        if (self.hits.len != 0) {
+            for (self.hits) |index| {
+                const i: usize = index;
+                const c = self.input[i];
+                self.piece(out, &from, &used, i, c);
+            }
+        } else for (self.input, 0..) |c, i| {
+            if (!selected(self.mask, c)) continue;
+            self.piece(out, &from, &used, i, c);
+        }
+        @memcpy(out[used..], self.input[from..]);
+    }
+
+    inline fn piece(self: ByteReplacement, out: []u8, from: *usize, used: *usize, i: usize, c: u8) void {
+        const gap = i - from.*;
+        @memcpy(out[used.*..][0..gap], self.input[from.*..i]);
+        used.* += gap;
+        const part = if (self.mapping) |map| map.slots[map.indices[c] - 1].ptr(String).data else self.repl;
+        @memcpy(out[used.*..][0..part.len], part);
+        used.* += part.len;
+        from.* = i + 1;
+    }
+
+    // RegExp legacy properties keep byte offsets. Each matching ASCII
+    // byte removes exactly one UTF-16 unit, even in a mixed subject.
+    fn run(vm: *VM, this: V, subject: V, mask: [2]u64, replacement: V, callback: bool, repl: Name) Error!?V {
+        const obj = if (callback) replacementTable(vm, replacement) orelse return null else null;
+        if (!callback and has(repl, '$')) return null;
+        return resolve(vm, this, subject, mask, obj, repl);
+    }
+
+    // Without a receiver this is a fresh same-realm literal with legacy accessors.
+    fn resolve(vm: *VM, this: ?V, subject: V, mask: [2]u64, obj: ?*const Object, repl: Name) Error!?V {
+        const input = subject.ptr(String);
+        // Keep the positions from the sizing pass when all of them fit.
+        // A longer scan replays the mask instead of allocating a list.
+        var hits: [64]u16 = undefined;
+        var mapping: ?Map = null;
+        var count: usize = 0;
+        var last: usize = 0;
+        var bytes: usize = 0;
+        var units: usize = 0;
+        if (obj) |table| {
+            const layout = table.props.layout.?;
+            const indices = vm.replacement_keys.lookup(layout, mask);
+            const slots = table.props.storage.slots;
+            mapping = .{ .slots = slots, .indices = indices };
+            for (input.data, 0..) |c, i| {
+                const pos = indices[c];
+                if (pos == 0) continue;
+                if (pos == ReplacementKeys.missing) return null;
+                const part = slots[pos - 1];
+                if (!part.isString()) return null;
+                const str = part.ptr(String);
+                bytes +|= str.data.len;
+                if (bytes > ops.max_string_bytes) return null;
+                units += str.length;
+                hits[count % hits.len] = @truncate(i);
+                count += 1;
+                last = i;
+            }
+        } else for (input.data, 0..) |c, i| {
+            if (!selected(mask, c)) continue;
+            hits[count % hits.len] = @truncate(i);
+            count += 1;
+            last = i;
+        }
+        if (count == 0) {
+            vm.stats.regexp_fast_exec += 1;
+            return subject;
+        }
+        if (obj == null) {
+            bytes = count *| repl.len;
+            if (bytes > ops.max_string_bytes) return null;
+            units = count * text.len(repl);
+        }
+        bytes +|= input.data.len - count;
+        if (bytes > ops.max_string_bytes) return null;
+        units += input.length - count;
+        if (this) |receiver| saveMatch(vm, receiver, subject, &.{ last, last + 1 }) else legacyMatch(vm, subject, &.{ last, last + 1 });
+        vm.stats.regexp_fast_exec += 1 + count;
+        if (obj != null) vm.stats.regexp_table_hits += count;
+        return try vm.heap.fillString(bytes, units, ByteReplacement{
+            .hits = if (count <= hits.len and last <= std.math.maxInt(u16)) hits[0..count] else &.{},
+            .input = input.data,
+            .mask = mask,
+            .repl = repl,
+            .mapping = mapping,
+        });
+    }
+};
+
+inline fn selected(mask: [2]u64, c: u8) bool {
+    return c < 128 and (mask[c >> 6] >> @truncate(c)) & 1 != 0;
+}
+
+// Only use a byte scan if all possible matches in this subject are
+// single ASCII bytes. Preserve the generic paths for sticky matches,
+// captures, metered scans and native-syntax diagnostics.
+fn byteMask(vm: *VM, subject: *const String, program: *const pattern.Program, global: bool) ?[2]u64 {
+    if (program.flags.global != global or program.flags.sticky or program.ordered != null or
+        program.groups.len != 1 or vm.options.dialect.native_syntax) return null;
+    const ascii = subject.data.len == subject.length;
+    const warmed = if (ascii) program.cache.attempted else program.cache.wide_attempted;
+    if (!warmed) return null;
+    const bits = @import("pattern_first.zig").Filter.singleCharacter(program) orelse return null;
+    if (!ascii and !program.entry.action.test_char.asciiOnly(program.entry.flags)) return null;
+    return bits;
+}
+
+// On a hot single-character pattern the matcher's slot buffer can hold
+// every (index, start, end) triple for a short ASCII subject. The failed
+// final search leaves lastIndex at zero. Only the last hit is observable.
+fn collectAscii(vm: *VM, this: V, subject: V, bits: [2]u64, slots: *native.Slots) ?std.ArrayList(usize) {
+    const input = subject.bytes();
+    if (input.len > slots.len / 3 or input.len != subject.ptr(String).length) return null;
+    var spans: std.ArrayList(usize) = .initBuffer(slots);
+    for (input, 0..) |c, i| {
+        if ((bits[c >> 6] >> @truncate(c)) & 1 != 0) spans.appendSliceAssumeCapacity(&.{ i, i, i + 1 });
+    }
+    if (spans.items.len != 0) saveMatch(vm, this, subject, spans.items[spans.items.len - 2 ..]);
+    vm.stats.regexp_fast_exec += 1 + spans.items.len / 3;
+    return spans;
+}
+
 // The built-in protocol never exposes the match arrays to a replacement
 // function. Retain offsets and UTF-16 indices instead. Gather every match
 // first, because a callback can observe lastIndex and the legacy captures,
 // recompile the regexp or even replace exec before the next callback.
 fn replaceDirect(vm: *VM, this: V, subject: V, replacement: V, callback: bool, repl: Name) Error!?V {
-    if (vm.options.fuel != 0 or vm.options.interrupt != null or
+    if (vm.metered() or vm.options.parent_interrupt != null or
         vm.options.max_call_depth -| vm.call_depth <= 1 or !vm.nativeRoom(2) or
         !standardExec(vm, this)) return null;
     const obj = Object.from(this);
-    const last = obj.props.valuePtr("lastIndex", true) orelse return null;
-    if (!last.isNumber()) return null;
+    const last = numericIndex(obj) orelse return null;
     const program = obj.data.regexp.program;
     const flags = program.flags;
     const groups = program.groups.len;
@@ -655,13 +1300,21 @@ fn replaceDirect(vm: *VM, this: V, subject: V, replacement: V, callback: bool, r
     if (flags.global) last.* = V.zero;
     const s = subject.bytes();
     const stride = groups * 2 + 1;
-    const a = vm.temp();
     var spans: std.ArrayList(usize) = .empty;
     var slots: native.Slots = undefined;
-    while (true) {
+    const hits = if (byteMask(vm, subject.ptr(String), program, true)) |mask| blk: {
+        if (try ByteReplacement.run(vm, this, subject, mask, replacement, callback, repl)) |done| return done;
+        break :blk collectAscii(vm, this, subject, mask, &slots);
+    } else null;
+    if (hits) |small| {
+        spans = small;
+    } else while (true) {
         vm.stats.regexp_fast_exec += 1;
-        const hit = try rawExec(vm, this, subject, &slots) orelse break;
-        const span = try spans.addManyAsSlice(a, stride);
+        const hit = (matchAt(vm, this, subject, &slots, try ops.length(vm, last.*), last) catch |err| switch (err) {
+            error.PatternLimit => return vm.rangeError("Regular expression backtracking limit exceeded"),
+            else => |e| return e,
+        }) orelse break;
+        const span = try spans.addManyAsSlice(vm.temp(), stride);
         span[0] = hit.index;
         @memcpy(span[1..], hit.offsets[0 .. groups * 2]);
         if (!flags.global) break;
@@ -677,6 +1330,7 @@ fn replaceDirect(vm: *VM, this: V, subject: V, replacement: V, callback: bool, r
         if (spans.items[2] == s.len) return try vm.heap.stringSpan(subject, s[0..spans.items[1]]);
     }
 
+    const a = vm.temp();
     const substitute = !callback and has(repl, '$');
     var cursor: usize = 0;
     var out: text.Bytes = .empty;
@@ -697,7 +1351,8 @@ fn replaceDirect(vm: *VM, this: V, subject: V, replacement: V, callback: bool, r
         const sub = if (callback) blk: {
             args[groups] = V.int(index);
             args[groups + 1] = subject;
-            break :blk try vm.string(try vm.call(replacement, V.undef, args[0 .. groups + 2]));
+            const result = try @import("execution.zig").nativeCallback(vm, replacement, args[0 .. groups + 2]);
+            break :blk if (result.isString()) result.bytes() else try vm.string(result);
         } else repl;
         if (start < cursor) continue;
         try out.appendSlice(a, s[cursor..start]);

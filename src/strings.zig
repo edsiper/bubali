@@ -65,8 +65,27 @@ fn clamp(n: f64, size: usize) usize {
 }
 
 const String = @import("value.zig").String;
+/// The caller has already converted the index. In the common case the
+/// integer cast also performs the required truncation toward zero.
+pub fn characterCode(vm: *VM, str: *const String, position: f64, comptime point: bool) V {
+    const missing = if (point) V.undef else V.nan;
+    if (position <= -1 or position >= @as(f64, @floatFromInt(str.length)) or str.length == 0) return missing;
+    // NaN and negative fractions above -1 both address unit zero.
+    const at: usize = if (position > 0) @intFromFloat(position) else 0;
+    if (str.length == str.data.len) return V.int(str.data[at]);
+    if (vm.characters.read(str, at, point)) |unit| return V.int(unit);
+    var i = str.offset(at);
+    if (i == str.data.len) return missing;
+    return V.int(if (point) text.codePoint(str.data, &i) else text.read(str.data, &i));
+}
+
 pub fn char(vm: *VM, name: Name, s: Name, position: V, meta: ?*const String) Error!V {
-    var n = ops.integer(try vm.number(position));
+    const index = try vm.number(position);
+    if (meta) |str| {
+        if (eq(name, "charCodeAt")) return characterCode(vm, str, index, false);
+        if (eq(name, "codePointAt")) return characterCode(vm, str, index, true);
+    }
+    var n = ops.integer(index);
     if (eq(name, "at") and n < 0) n += @floatFromInt(if (meta) |m| m.length else text.len(s));
     if (n < 0 or n >= @as(f64, @floatFromInt(s.len))) {
         if (eq(name, "charAt")) return vm.str("");
@@ -75,8 +94,7 @@ pub fn char(vm: *VM, name: Name, s: Name, position: V, meta: ?*const String) Err
     const at: usize = @intFromFloat(n);
     if (meta) |str| {
         if (at < str.length and str.length != s.len) {
-            if (vm.characters.read(str, at, eq(name, "codePointAt"))) |unit| {
-                if (eq(name, "charCodeAt") or eq(name, "codePointAt")) return V.int(unit);
+            if (vm.characters.read(str, at, false)) |unit| {
                 var buf: [4]u8 = undefined;
                 const size = std.unicode.wtf8Encode(unit, &buf) catch unreachable;
                 return vm.str(buf[0..size]);
@@ -136,8 +154,8 @@ pub inline fn findAt(name: Name, s: Name, needle: Name, index: usize, meta: ?*co
     const last = eq(name, "lastIndexOf");
     const ends = eq(name, "endsWith");
     const offset = if (index == 0) 0 else if (meta) |m| m.offset(index) else text.offset(s, index);
-    if (ends) return V.boolean(std.mem.endsWith(u8, s[0..offset], needle));
-    if (eq(name, "startsWith")) return V.boolean(std.mem.startsWith(u8, s[offset..], needle));
+    if (ends) return V.boolean(text.endsWith(s[0..offset], needle));
+    if (eq(name, "startsWith")) return V.boolean(text.startsWith(s[offset..], needle));
     const found = if (needle.len == 0) offset else if (last)
         std.mem.findLast(u8, s[0..@min(s.len, offset + needle.len)], needle)
     else
@@ -217,7 +235,7 @@ fn split(vm: *VM, subject: V, value: V, limit_arg: V) Error!V {
         try array.append(&vm.heap, subject);
     } else if (sep.len == 0) {
         var i: usize = 0;
-        while (i < s.len and array.length < limit) {
+        while (i < s.len and array.indexedLength() < limit) {
             const start = i;
             _ = text.read(s, &i);
             try vm.work(16);
@@ -226,7 +244,7 @@ fn split(vm: *VM, subject: V, value: V, limit_arg: V) Error!V {
     } else {
         var finder = Finder{ .needle = sep };
         var start: usize = 0;
-        while (array.length < limit) {
+        while (array.indexedLength() < limit) {
             const end = try finder.next(vm, s, start);
             try array.append(&vm.heap, try vm.heap.stringSpan(subject, s[start .. end orelse s.len]));
             start = (end orelse break) + sep.len;
@@ -287,15 +305,51 @@ pub fn substitute(vm: *VM, out: *text.Bytes, s: Name, start: usize, end: usize, 
     }
 }
 
-fn replace(vm: *VM, subject: V, value: V, replacement: V, all: bool) Error!V {
+// A one-byte needle cannot match inside a multibyte code unit. Size
+// the result once and copy the gaps directly into the new string.
+const CharSwap = struct {
+    data: Name,
+    needle: u8,
+    repl: Name,
+
+    pub fn fill(swap: CharSwap, out: []u8) void {
+        var used: usize = 0;
+        var from: usize = 0;
+        while (std.mem.findScalarPos(u8, swap.data, from, swap.needle)) |at| {
+            const size = at - from;
+            @memcpy(out[used..][0..size], swap.data[from..at]);
+            used += size;
+            @memcpy(out[used..][0..swap.repl.len], swap.repl);
+            used += swap.repl.len;
+            from = at + 1;
+        }
+        @memcpy(out[used..], swap.data[from..]);
+    }
+};
+
+fn replace(vm: *VM, subject: V, value: V, replacement: V, all: bool, parent: ?V) Error!V {
     const s = subject.bytes();
-    const needle = try vm.string(value);
+    // A user's toString can produce the only reference to the search
+    // text. Keep the actual string passed to the callback across matches.
+    const search_value = if (parent != null) try ops.stringValue(vm, value) else V.undef;
+    const needle = if (parent != null) search_value.bytes() else try vm.string(value);
     const callback = ops.callable(replacement);
     const repl = if (callback) "" else try vm.string(replacement);
     var out: text.Bytes = .empty;
     var cursor: usize = 0;
     var search_pos: usize = 0;
     var finder = Finder{ .needle = needle };
+    if (all and !callback and needle.len == 1 and needle[0] < 128 and !vm.metered() and
+        vm.options.parent_interrupt == null and std.mem.findScalar(u8, repl, '$') == null)
+    {
+        const count = std.mem.countScalar(u8, s, needle[0]);
+        if (count == 0) return subject;
+        const size = (s.len - count) +| count *| repl.len;
+        if (size <= max_size) {
+            const units = subject.ptr(String).length - count + count * text.len(repl);
+            return vm.heap.fillString(size, units, CharSwap{ .data = s, .needle = needle[0], .repl = repl });
+        }
+    }
     while (search_pos <= s.len) {
         const start = if (needle.len == 0) search_pos else try finder.next(vm, s, search_pos) orelse break;
         const end = start + needle.len;
@@ -307,7 +361,12 @@ fn replace(vm: *VM, subject: V, value: V, replacement: V, all: bool) Error!V {
         if (callback) {
             // The position is counted from the start for each match.
             if (vm.metered()) try vm.work(start / 8);
-            const result = try vm.call(replacement, V.undef, &.{ try vm.str(needle), V.int(text.len(s[0..start])), subject });
+            const match = if (parent != null) search_value else try vm.str(needle);
+            const inputs = [_]V{ match, V.int(text.len(s[0..start])), subject };
+            const result = if (parent) |callee|
+                try vm.callRooted(callee, replacement, V.undef, &inputs, subject)
+            else
+                try vm.call(replacement, V.undef, &inputs);
             try out.appendSlice(vm.temp(), try vm.string(result));
         } else try substitute(vm, &out, s, start, end, needle, repl, &.{}, V.undef);
         cursor = end;
@@ -321,7 +380,9 @@ fn replace(vm: *VM, subject: V, value: V, replacement: V, all: bool) Error!V {
     return vm.str(out.items);
 }
 
-fn symbolOp(vm: *VM, name: Name, this: V, first: V, second: V) Error!V {
+fn symbolOp(vm: *VM, callee: V, name: Name, this: V, args: []const V) Error!V {
+    const first = arg(args, 0);
+    const second = arg(args, 1);
     const all = eq(name, "matchAll") or eq(name, "replaceAll");
     const sym: rt.Symbol = if (eq(name, "split")) .split else if (eq(name, "match")) .match else if (eq(name, "matchAll")) .matchAll else if (eq(name, "search")) .search else .replace;
     if (first.isObject()) {
@@ -334,7 +395,10 @@ fn symbolOp(vm: *VM, name: Name, this: V, first: V, second: V) Error!V {
     }
     const subject = if (this.isString()) this else try vm.str(try vm.string(this));
     if (sym == .split) return split(vm, subject, first, second);
-    if (sym == .replace) return replace(vm, subject, first, second, all);
+    if (sym == .replace) {
+        const parent = if (vm.canRootCall(callee, this, args, second)) callee else null;
+        return replace(vm, subject, first, second, all, parent);
+    }
     const re = try b.regexp(vm, if (first.is(V.undef)) "" else try vm.string(first), if (all) "g" else "");
     return vm.call(try vm.get(re, vm.sym(sym).bytes()), re, &.{subject});
 }
@@ -363,7 +427,7 @@ const AsciiCase = struct {
     }
 };
 
-pub fn invoke(vm: *VM, name: Name, this: V, args: []const V) Error!V {
+pub fn invoke(vm: *VM, callee: V, name: Name, this: V, args: []const V) Error!V {
     if (this.nullish()) {
         if (!vm.options.dialect.d8) return vm.typeError("String method called on null or undefined");
         if (eq(name, "toString") or eq(name, "valueOf")) return @import("diagnostics.zig").primitive(vm, "String", name);
@@ -374,7 +438,7 @@ pub fn invoke(vm: *VM, name: Name, this: V, args: []const V) Error!V {
     const first = arg(args, 0);
     const second = arg(args, 1);
     if (eq(name, "split") or eq(name, "match") or eq(name, "matchAll") or eq(name, "search") or eq(name, "replace") or eq(name, "replaceAll"))
-        return symbolOp(vm, name, this, first, second);
+        return symbolOp(vm, callee, name, this, args);
     const s = try vm.string(this);
     if (eq(name, "[Symbol.iterator]")) return iterator.create(vm, if (this.isString()) this else try vm.str(s), .string);
     if (eq(name, "at") or eq(name, "charAt") or eq(name, "charCodeAt") or eq(name, "codePointAt")) return char(vm, name, s, first, if (this.isString()) this.ptr(String) else null);
@@ -393,7 +457,7 @@ pub fn invoke(vm: *VM, name: Name, this: V, args: []const V) Error!V {
     if (eq(name, "toUpperCase") or eq(name, "toLowerCase")) {
         const upper = eq(name, "toUpperCase");
         if (this.isString() and this.ptr(String).length == s.len) {
-            return vm.heap.fillString(s.len, true, AsciiCase{ .src = s, .upper = upper });
+            return vm.heap.fillString(s.len, s.len, AsciiCase{ .src = s, .upper = upper });
         }
         return vm.str(try unicode.changeCase(vm.temp(), s, upper));
     }

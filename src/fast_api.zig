@@ -178,9 +178,9 @@ fn sequence(vm: *VM, op: Method, args: []const V, fast: bool) Error!V {
         if (src.isNumber()) return V.nan;
         if (!src.isObject() or Object.from(src).data != .array) return vm.fail(.err, "This method expects an array as a first argument.");
         const array = Object.from(src);
-        if (array.length > 1024) return vm.fail(.err, "Invalid length of array, must be between 0 and 1024.");
-        for (0..array.length) |i| {
-            const value = if (fast) array.items.items[i] else try vm.getIndex(src, i);
+        if (array.indexedLength() > 1024) return vm.fail(.err, "Invalid length of array, must be between 0 and 1024.");
+        for (0..array.indexedLength()) |i| {
+            const value = if (fast) array.itemSlice()[i] else try vm.getIndex(src, i);
             if (value.is(V.undef)) {
                 sum = text.nan;
             } else if (value.isNumber()) {
@@ -353,8 +353,8 @@ fn matches(op: Method, args: []const V, allow_undefined: bool) bool {
             if (op == .add_all_overload and typed.isTyped(src)) return Object.from(src).data.view.kind == .uint32;
             if (!src.isObject() or Object.from(src).data != .array) return false;
             const array = Object.from(src);
-            if (array.length > 1024 or array.items.items.len < array.length) return false;
-            for (array.items.items[0..array.length]) |v| if (!v.isNumber()) return false;
+            if (array.indexedLength() > 1024 or array.itemSlice().len < array.indexedLength()) return false;
+            for (array.itemSlice()[0..array.indexedLength()]) |v| if (!v.isNumber()) return false;
         },
         else => {},
     }

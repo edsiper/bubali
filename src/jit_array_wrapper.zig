@@ -139,7 +139,7 @@ fn specialize(comptime push: bool, comptime field: bool) jit.CallSite.StubFn {
             f.pc = site.pc;
             f.needs_poll = true;
             const callee = V{ .bits = actual };
-            if (!callee.isObject() or Object.from(callee).realm != vm.realm or Object.from(callee).function_code != code)
+            if (!callee.isObject() or Object.from(callee).realm != vm.realm or Object.from(callee).functionCode() != code)
                 return execution.deoptStub(ptr, site.pc);
             const input = if (plan.object == receiver) V{ .bits = this } else args[plan.object];
             const arr = array(push, field, vm, plan, code, input) orelse return execution.deoptStub(ptr, site.pc);

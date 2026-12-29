@@ -15,13 +15,13 @@ pub fn initializer(vm: *VM, value: V) Error!V {
     if (obj.data != .function) return V.undef;
     const closure = obj.data.function;
     const code = closure.code;
-    if ((code.kind != .constructor and code.kind != .derived) or code.field_range[1] == 0) return V.undef;
-    if (!closure.lexical_target.is(V.undef)) return closure.lexical_target;
+    if ((code.kind != .constructor and code.kind != .derived) or code.tables().field_range[1] == 0) return V.undef;
+    if (!closure.context.lexical_target.is(V.undef)) return closure.context.lexical_target;
     const previous = vm.enterRealm(obj.realm orelse vm.realm);
     defer _ = vm.enterRealm(previous);
     const result = try @import("builtins.zig").native(vm, .instance_initializer, code.name, 0, value);
     obj.remember();
-    closure.lexical_target = result;
+    closure.context.lexical_target = result;
     return result;
 }
 
@@ -42,12 +42,12 @@ pub fn read(vm: *VM, fn_value: V, op: bc.ShellIntrinsic) Error!V {
             info.source;
         return vm.utf8String(src);
     }
-    const text = if (code.constructor_source.len > 0) code.constructor_source else code.source;
-    const begin = if (init) code.field_range[0] else info.offsetOf(text) + code.params_offset;
+    const text = if (code.tables().constructor_source.len > 0) code.tables().constructor_source else code.source;
+    const begin = if (init) code.tables().field_range[0] else info.offsetOf(text) + code.params_offset;
     if (op == .FunctionGetScriptSourcePosition) {
         return V.int((try info.location(program.arena.allocator(), begin)).offset);
     }
     if (code.default_ctor and !init) return vm.str("");
-    if (init) return vm.utf8String(info.source[begin..code.field_range[1]]);
+    if (init) return vm.utf8String(info.source[begin..code.tables().field_range[1]]);
     return vm.utf8String(text[code.params_offset..]);
 }

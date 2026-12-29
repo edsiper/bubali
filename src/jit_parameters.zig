@@ -9,7 +9,6 @@ const Plan = @This();
 
 count: Index,
 first: Index,
-temporary: Index,
 end: Index,
 
 pub fn analyze(code: *const bc.Code, joins: []const bool) ?Plan {
@@ -36,40 +35,39 @@ pub fn analyze(code: *const bc.Code, joins: []const bool) ?Plan {
     if (pc + 2 * n >= ins.len) return null;
     const first = pc;
     const tmp = if (n != 0) ins[first].a else n + 3;
-    if (tmp < n + 3 or tmp > code.regs or tmp + n > code.regs) return null;
+    if (tmp < n + 3 or (n != 0 and tmp >= code.regs)) return null;
     var i: Index = 0;
     while (i < n) : (i += 1) {
         const arg = ins[pc];
         const init = ins[pc + 1];
-        if (arg.op != .argument or arg.a != tmp + i or arg.b != i or
+        if (arg.op != .argument or arg.a != tmp or arg.b != i or
             init.op != .init_local or init.a != 3 + i or init.b != arg.a) return null;
         pc += 2;
     }
-    // The following var slots are still undefined in a fresh activation.
+    // Every load targets the same scratch slot. Its last use is the
+    // matching init_local, so the native copy skips it entirely. Even
+    // a following var at that slot is still undefined in a fresh frame.
     while (pc < ins.len) : (pc += 1) {
         const decl = ins[pc];
-        if (decl.op != .declare_local or decl.b != 1 or decl.a < tmp + n or code.isBoxed(decl.a)) break;
+        if (decl.op != .declare_local or decl.b != 1 or decl.a < tmp or code.isBoxed(decl.a)) break;
     }
     if (pc == 0 or pc >= ins.len or std.mem.findScalar(bool, joins[0..pc], true) != null) return null;
-    return .{ .count = n, .first = first, .temporary = tmp, .end = pc };
+    return .{ .count = n, .first = first, .end = pc };
 }
 
 pub fn emit(plan: Plan, as: anytype) !void {
     if (plan.count == 0) return;
-    const missing = try as.copyParameters(plan.count, plan.temporary);
+    const missing = try as.copyParameters(plan.count);
     if (plan.count == 1) {
         as.resolveCall(missing);
     } else try as.cold.add(as, &.{missing}, .argument, plan.first, .{ .builtin = partial });
 }
 
-// With fewer actual arguments copy only the supplied prefix. Preserve
-// the temporary registers too, just like argument + init_local.
-fn partial(ptr: *anyopaque, first: Index) callconv(.c) bc.Status {
+// With fewer actual arguments only the supplied prefix needs copying.
+fn partial(ptr: *anyopaque, _: Index) callconv(.c) bc.Status {
     const frame: *@import("vm.zig").Frame = @ptrCast(@alignCast(ptr));
     const args = frame.args;
     std.debug.assert(args.len < frame.code.length);
-    const tmp = frame.code.insts[first].a;
     @memcpy(frame.registers[3..][0..args.len], args);
-    @memcpy(frame.registers[tmp..][0..args.len], args);
     return .done;
 }

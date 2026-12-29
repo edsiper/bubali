@@ -68,29 +68,29 @@ fn dense(dest: []V, src: []const V) void {
 
 fn fresh(vm: *VM, size: usize) rt.Error!*Object {
     const out = Object.from(try vm.arrayWithCapacity(&.{}, size));
-    out.items.items.len = size;
-    out.length = @intCast(size);
+    out.itemList().items.len = size;
+    out.data.array.length = @intCast(size);
     return out;
 }
 
 // Replace one interval. The unmaterialized suffix after items.len is all
 // holes. Moving the front of a sparse array never has to allocate them.
 fn replace(vm: *VM, a: *Object, start: usize, count: usize, insert: []const V) rt.Error!void {
-    const old = a.items.items.len;
+    const old = a.itemSlice().len;
     const end = @min(old, start + count);
     const used = start + insert.len + (old - end);
     try a.writableElements(&vm.heap, used);
-    const data = a.items.allocatedSlice();
+    const data = a.itemList().allocatedSlice();
     @memmove(data[start + insert.len .. used], data[end..old]);
     @memcpy(data[start..][0..insert.len], insert);
     if (vm.options.dialect.native_syntax) for (insert) |v| a.observeElement(v);
-    a.items.items.len = used;
-    a.length = @intCast(a.length - count + insert.len);
+    a.itemList().items.len = used;
+    a.data.array.length = @intCast(a.indexedLength() - count + insert.len);
 }
 
 fn splice(vm: *VM, a: *Object, args: []const V, by_copy: bool) rt.Error!?V {
     if (!by_copy and !vm.protectors.array_species) return null;
-    const len = a.items.items.len;
+    const len = a.itemSlice().len;
     const start = copy.index(arg(args, 0), len, 0) orelse return null;
     const count = if (args.len == 0) 0 else if (args.len == 1) len - start else blk: {
         if (args[1].is(V.undef)) break :blk @as(usize, 0);
@@ -100,10 +100,10 @@ fn splice(vm: *VM, a: *Object, args: []const V, by_copy: bool) rt.Error!?V {
     };
     const insert = args[@min(2, args.len)..];
     if (insert.len > std.math.maxInt(u32) - (len - count)) return null;
-    const data = a.items.items;
+    const data = a.itemSlice();
     if (by_copy) {
         const out = try fresh(vm, len - count + insert.len);
-        const result = out.items.items;
+        const result = out.itemSlice();
         dense(result[0..start], data[0..start]);
         @memcpy(result[start..][0..insert.len], insert);
         dense(result[start + insert.len ..], data[start + count ..]);
@@ -140,31 +140,31 @@ fn overlap(a: []const V, b: []const V) bool {
 pub fn apply(vm: *VM, kind: Kind, value: V, args: []const V) rt.Error!?V {
     if (!vm.canSkipBuiltin()) return null;
     const a = copy.direct(vm, value) orelse return null;
-    const len: usize = a.length;
+    const len: usize = a.indexedLength();
     const by_copy = kind == .array_with or kind == .array_toReversed or kind == .array_toSpliced;
-    if (!by_copy and (!a.extensible or !a.array_flags.length_writable or a.array_flags.sealed or a.array_flags.frozen)) return null;
+    if (!by_copy and (!a.flags.extensible or !a.array_flags.length_writable or a.array_flags.sealed or a.array_flags.frozen)) return null;
 
     // Arguments normally come from the register stack. The embedding
     // can also supply the receiver's own element storage as an argument list.
-    if (!by_copy and args.len != 0 and a.items.items.len != 0 and
-        overlap(args, a.items.items)) return null;
+    if (!by_copy and args.len != 0 and a.itemSlice().len != 0 and
+        overlap(args, a.itemSlice())) return null;
     if (kind == .array_shift) {
         if (len == 0) return V.undef;
-        const first = if (a.items.items.len == 0) V.undef else item(a.items.items[0]);
+        const first = if (a.itemSlice().len == 0) V.undef else item(a.itemSlice()[0]);
         try replace(vm, a, 0, 1, &.{});
         return first;
     }
     if (kind == .array_unshift) {
         if (args.len > std.math.maxInt(u32) - len) return null;
         if (args.len != 0) try replace(vm, a, 0, 0, args);
-        return V.int(a.length);
+        return V.int(a.indexedLength());
     }
-    if (a.items.items.len != len) return null;
+    if (a.itemSlice().len != len) return null;
     switch (kind) {
         .array_splice, .array_toSpliced => return splice(vm, a, args, by_copy),
         .array_toReversed => {
             const out = try fresh(vm, len);
-            for (a.items.items, 0..) |v, i| out.items.items[len - 1 - i] = item(v);
+            for (a.itemSlice(), 0..) |v, i| out.itemSlice()[len - 1 - i] = item(v);
             if (vm.options.dialect.native_syntax and len != 0) out.array_flags.profile = if (a.array_flags.had_holes) .object else a.elementProfile();
             return out.valueOf();
         },
@@ -175,17 +175,17 @@ pub fn apply(vm: *VM, kind: Kind, value: V, args: []const V) rt.Error!?V {
             if (i < 0) i += n;
             if (i < 0 or i >= n) return null;
             const out = try fresh(vm, len);
-            dense(out.items.items, a.items.items);
-            out.items.items[@intFromFloat(i)] = arg(args, 1);
+            dense(out.itemSlice(), a.itemSlice());
+            out.itemSlice()[@intFromFloat(i)] = arg(args, 1);
             if (vm.options.dialect.native_syntax) {
                 if (!a.array_flags.had_holes) out.array_flags.profile = a.elementProfile();
-                out.observeLiteral(out.items.items);
+                out.observeLiteral(out.itemSlice());
             }
             return out.valueOf();
         },
         .array_reverse => {
             try a.writableElements(&vm.heap, len);
-            std.mem.reverse(V, a.items.items);
+            std.mem.reverse(V, a.itemSlice());
         },
         .array_fill, .array_copyWithin => {
             const start = copy.index(arg(args, 1), len, 0) orelse return null;
@@ -193,14 +193,14 @@ pub fn apply(vm: *VM, kind: Kind, value: V, args: []const V) rt.Error!?V {
             if (kind == .array_fill) {
                 if (end <= start) return value;
                 try a.writableElements(&vm.heap, len);
-                @memset(a.items.items[start..end], arg(args, 0));
+                @memset(a.itemSlice()[start..end], arg(args, 0));
                 if (vm.options.dialect.native_syntax) a.observeElement(arg(args, 0));
             } else {
                 const target = copy.index(arg(args, 0), len, 0) orelse return null;
                 const n = @min(end -| start, len - target);
                 if (n == 0) return value;
                 try a.writableElements(&vm.heap, len);
-                const data = a.items.items;
+                const data = a.itemSlice();
                 @memmove(data[target..][0..n], data[start..][0..n]);
             }
         },

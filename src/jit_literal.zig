@@ -13,20 +13,45 @@ pub fn inputCount(ins: bc.Inst) bc.Index {
 }
 
 pub inline fn array(vm: *rt.Engine, code: *bc.Code, ins: bc.Inst, inputs: []const V) rt.Error!V {
+    if (ins.slot == .literal_store) {
+        const field = &ins.payload.literal_store.array_field;
+        // The only consumer of this temporary is the enclosing object.
+        // An actual array always produces an object, even for a holey
+        // or empty input. Keep V.empty reserved for native side exits.
+        if (field.code != null and !field.accessed) return V.undef;
+    }
     // Borrow only the owning program's constant slice. Dynamic inputs
     // may point into a temporary spill area and must always be copied.
     const values = if (ins.c == 0) &.{} else if (ins.e != 0) inputs else code.constants[ins.b..][0..ins.c];
-    const v = try vm.heap.plain(vm.proto(.array), .array);
-    const obj = Object.from(v);
-    try obj.initElements(&vm.heap, values, ins.d, if (ins.e != 0) null else code.owner);
-    if (obj.elements == .constants and ins.feedback == .number) obj.elements = .numeric_constants;
-    if (vm.options.dialect.native_syntax) obj.observeLiteral(values);
+    const v = try vm.heap.literalArray(vm.proto(.array), values, ins.d, if (ins.e != 0) null else code.owner, ins.feedback == .number);
+    if (vm.options.dialect.native_syntax) Object.from(v).observeLiteral(values);
     return v;
 }
 
 pub inline fn object(vm: *rt.Engine, code: *bc.Code, ins: bc.Inst, inputs: []const V) rt.Error!V {
-    if (ins.c == 0) return vm.heap.plain(vm.proto(.object), .ordinary);
-    return vm.heap.createRecord(vm.proto(.object), &code.literals[ins.d], inputs, .literal, 0);
+    if (ins.c == 0) return vm.heap.plainRecord(vm.proto(.object));
+    const site = &code.tables().literals[ins.d];
+    if (ins.slot == .literal_store) {
+        const store = ins.payload.literal_store;
+        const field = &store.array_field;
+        // A later initializer can re-enter this site or read an earlier
+        // result. The saved operand tells us what this invocation did.
+        if (inputs[field.index].is(V.undef)) {
+            std.debug.assert(field.code == code and inputs.len == field.layout.names.len);
+            return vm.heap.deferredRecord(vm.proto(.object), store, inputs);
+        }
+        const result = try vm.heap.createRecord(vm.proto(.object), site, inputs, .literal, 0);
+        // Use the first ordinary allocation to establish the layout.
+        // Limited heaps must charge the array at its original instruction.
+        if (field.code == null and code.owner != null and vm.heap.budget == null) {
+            if (site.layout) |layout| if (@import("shapes.zig").inlineSlots(layout.id)) {
+                field.layout = layout;
+                field.code = code;
+            };
+        }
+        return result;
+    }
+    return vm.heap.createRecord(vm.proto(.object), site, inputs, .literal, 0);
 }
 
 /// Materialization has already published the empty target. Check all
@@ -54,7 +79,7 @@ pub const Plan = struct {
     pc: bc.Index,
     inputs: recovery.Inputs,
 
-    pub fn create(plan: *const Plan, f: *rt.Frame, spills: [*]const V) rt.Error!V {
+    pub inline fn create(plan: *const Plan, f: *rt.Frame, spills: [*]const V) rt.Error!V {
         const ins = plan.code.insts[plan.pc];
         var scratch: [recovery.max_frame]V = undefined;
         const items = plan.inputs.read(f, spills, scratch[0..inputCount(ins)]);
@@ -80,6 +105,34 @@ pub const Plan = struct {
         return result.bits;
     }
 };
+
+test "failed deferred array allocation can be retried without losing the record" {
+    var fail = std.testing.FailingAllocator.init(std.testing.allocator, .{});
+    var vm = try rt.Engine.init(fail.allocator(), .{});
+    defer vm.deinit();
+    const other = try vm.createRealm();
+    const first = vm.enterRealm(other);
+    const value = try vm.eval("function make(){return {list:[0,1,2,3,4], n:7}} make();make()", "retry.js");
+    _ = vm.enterRealm(first);
+    const obj = Object.from(value);
+    try std.testing.expect(obj.deferredArray());
+    try std.testing.expectEqual(@as(usize, 2), obj.inlineSlots().len);
+
+    // Make the next allocation grow the tracking array.
+    while (vm.heap.live < vm.heap.members.len) _ = try vm.heap.plainRecord(V.nil);
+    fail.fail_index = fail.alloc_index;
+    fail.resize_fail_index = fail.resize_index;
+    try std.testing.expectError(error.OutOfMemory, vm.get(value, "list"));
+    try std.testing.expect(obj.deferredArray() and vm.realm == first);
+    try std.testing.expect(obj.props.get("list").?.value.is(V.empty));
+    fail.fail_index = std.math.maxInt(usize);
+    fail.resize_fail_index = std.math.maxInt(usize);
+    try vm.collect();
+    const list = try vm.get(value, "list");
+    try std.testing.expect(Object.from(list).realm == other and vm.realm == first);
+    try std.testing.expect((try vm.get(value, "list")).is(list));
+    try std.testing.expect((try vm.get(value, "n")).is(V.int(7)));
+}
 
 test "SSA literal commit separates pending safepoints from terminal allocation failures" {
     var fail = std.testing.FailingAllocator.init(std.testing.allocator, .{});
@@ -158,4 +211,33 @@ test "SSA record feedback observes widening and later generic inputs despite par
     const last = try vm.heap.createRecord(proto, &site, &values, .constructor, 2);
     try std.testing.expect(!last.is(other));
     try std.testing.expectEqualSlices(V, &values, Object.from(last).props.storage.slots[0..3]);
+}
+
+test "batch records can replace the first column across pool pages at every supported batch width" {
+    var vm = try rt.Engine.init(std.testing.allocator, .{});
+    defer vm.deinit();
+    const proto = vm.proto(.object);
+    const names = [_][]const u8{ "x", "y", "z", "w" };
+    const stride = 537;
+    const count = stride - 3;
+    var columns: [stride * names.len]V = undefined;
+    for (1..names.len + 1) |width| {
+        var site = bc.Literal{ .names = names[0..width], .sparse_indices = false };
+        for (&columns, 0..) |*p, i| p.* = V.int(i);
+        _ = try vm.heap.createRecord(proto, &site, columns[0..width], .literal, 0);
+        const before = vm.heap.live;
+        const output = columns[0..count];
+        try vm.heap.literalBatch(proto, &site, &columns, stride, output);
+        try std.testing.expectEqual(before + count, vm.heap.live);
+        for (output, 0..) |value, i| {
+            const obj = Object.from(value);
+            try std.testing.expectEqual(&obj.header, vm.heap.members[before + i]);
+            try std.testing.expectEqual(@intFromPtr(&obj.data.ordinary), @intFromPtr(obj.props.storage.slots));
+            try std.testing.expectEqual(width, obj.props.count());
+            try std.testing.expectEqual(site.layout.?.inline_capacity, obj.inlineSlots().len);
+            for (site.names, 0..) |key, k| try std.testing.expect(obj.props.get(key).?.value.is(V.int(k * stride + i)));
+        }
+        try std.testing.expect(columns[count].is(V.int(count)));
+        try vm.collect();
+    }
 }

@@ -131,7 +131,7 @@ fn resolve(c: ImportContext, s: *Instance, v: V) Error!V {
             const table = m.tables[i];
             const other = obj.?.data.wasm_table;
             if (table.limits.wide != other.limits.wide) return c.address(other.limits.wide);
-            if (!matches(m, table.ty, other.owner, other.ty, true) or !table.limits.accepts(other.limits, obj.?.items.items.len)) return c.mismatch();
+            if (!matches(m, table.ty, other.owner, other.ty, true) or !table.limits.accepts(other.limits, obj.?.itemSlice().len)) return c.mismatch();
         },
         .global => {
             const kind = m.globals[i].kind;
@@ -165,7 +165,7 @@ fn apply(vm: *VM, s: *Instance) Error!void {
             s.elements[i] = &.{};
         } else if (e.mode == .active) {
             const offset = try run.constant(vm, s, e.offset);
-            const items = s.table(e.table).items.items;
+            const items = s.table(e.table).itemSlice();
             const refs = s.elements[i];
             if (!memory.fits(items.len, offset, refs.len)) return vm.fail(.wasm_runtime_error, if (s.m.version == .v8) "element segment out of bounds" else "out of bounds table access");
             @memcpy(items[@intCast(offset)..][0..refs.len], refs);
@@ -247,7 +247,7 @@ pub fn initialize(vm: *VM, inst: V) Error!V {
         const key = try text.fromUtf8(vm.temp(), it.name);
         try o.put(vm.a, key, .{ .value = s.objects(it.kind)[it.index], .configurable = false, .writable = false });
     }
-    o.extensible = false;
+    o.flags.extensible = false;
     vm.heap.external_since_gc +|= s.arena.queryCapacity();
     try apply(vm, s);
     return s.self;

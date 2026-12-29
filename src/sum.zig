@@ -153,11 +153,11 @@ fn direct(vm: *rt.Engine, it: *mem.Iterator) ?V {
         vm.stats.view_sums += 1;
         return result;
     }
-    const items = source.items.items;
+    const items = source.itemSlice();
     var sum = Accumulator{};
     switch (it.kind) {
         .values => {
-            if (source.data != .array or source.array_flags.sparse_indices or items.len != source.length) return null;
+            if (source.data != .array or source.array_flags.sparse_indices or items.len != source.indexedLength()) return null;
             for (items[@min(it.index, items.len)..]) |v| {
                 if (!v.isNumber()) return null;
                 sum.add(v);

@@ -335,7 +335,7 @@ pub fn run(ptr: *anyopaque, p: *const Program) callconv(.c) bc.Status {
     const start: u64 = natural(regs[p.index]) orelse return .deopt;
     const bound: u32 = switch (p.bound) {
         .literal => |n| n,
-        .length => array.length,
+        .length => array.indexedLength(),
         .local => |reg| natural(regs[reg]) orelse return .deopt,
     };
     const end = @as(u64, bound) + @intFromBool(p.inclusive);
@@ -345,7 +345,7 @@ pub fn run(ptr: *anyopaque, p: *const Program) callconv(.c) bc.Status {
         if (bound == 0 or !std.math.isPowerOfTwo(bound)) return .deopt;
         mask = bound - 1;
     }
-    const keys = array.items.items[0..@min(array.items.items.len, array.length)];
+    const keys = array.itemSlice()[0..@min(array.itemSlice().len, array.indexedLength())];
     const initial = if (p.accumulator != none) regs[p.accumulator] else V.zero;
     if (!initial.isNumber()) return .deopt;
     var total = initial.asNum();
@@ -356,7 +356,7 @@ pub fn run(ptr: *anyopaque, p: *const Program) callconv(.c) bc.Status {
     switch (p.method) {
         inline else => |method| {
             const table = obj.collection();
-            const items = obj.items.items;
+            const items = obj.itemSlice();
             while (i < end) : (i += p.step) {
                 const index = (i * p.scale + p.offset) & mask;
                 if (index >= keys.len or keys[index].is(V.empty)) break;

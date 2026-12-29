@@ -13,6 +13,9 @@ capacity: u32 = 0,
 size: u32 = 0,
 origin: i32 = 0,
 observed: u32 = std.math.maxInt(u32),
+// A native forEach cursor can span several collections, including a
+// nested forEach or clear on this same table.
+visiting: bool = false,
 
 pub const empty: Table = .{};
 
@@ -24,7 +27,10 @@ pub fn pin(t: *Table, epoch: u64) void {
     t.observed = @truncate(epoch);
 }
 pub fn canMove(t: *const Table, epoch: u64) bool {
-    return t.observed != @as(u32, @truncate(epoch));
+    // Tracing pins the next epoch before sweep commits it. A failed
+    // mark can leave either epoch on a live iterator's table.
+    const current: u32 = @truncate(epoch);
+    return !t.visiting and t.observed != current and t.observed != current +% 1;
 }
 pub fn positional(t: *const Table, items: []const V) bool {
     return t.slots == null and t.size == items.len / 2;
@@ -36,20 +42,11 @@ pub fn deinit(t: *Table, a: std.mem.Allocator) void {
 
 pub fn clear(t: *Table, a: std.mem.Allocator) void {
     t.deinit(a);
-    t.* = .{ .observed = t.observed };
+    t.* = .{ .observed = t.observed, .visiting = t.visiting };
 }
 
 fn hash(key: V) u32 {
-    if (key.isString()) {
-        const s = key.ptr(@import("value.zig").String);
-        if (s.header.revision != 0) return s.header.revision;
-        const h: u32 = @truncate(std.hash.Wyhash.hash(0, s.data));
-        // Heap strings and substring views are immutable. Program and
-        // static literals can live in read-only storage, so leave them
-        // alone. A zero hash simply misses on the next lookup.
-        if (s.header.kind == .string or s.header.kind == .substring) s.header.revision = h;
-        return h;
-    }
+    if (key.isString()) return key.ptr(@import("value.zig").String).hash();
     if (key.tag() == .bigint) {
         const big = key.ptr(mem.BigInt).value.toConst();
         return @truncate(std.hash.Wyhash.hash(@intFromBool(big.positive), std.mem.sliceAsBytes(big.limbs)));
@@ -134,14 +131,15 @@ fn originOf(key: V) i32 {
 }
 
 pub fn put(t: *Table, heap: *mem.Heap, obj: *mem.Object, key: V, value: V) !void {
-    const items = obj.items.items;
+    obj.remember();
+    const items = obj.itemSlice();
     const end = items.len / 2;
     if (t.slots == null) {
         if (end == 0) t.origin = originOf(key);
         if (key.is(V.int(@as(i64, t.origin) + @as(i64, @intCast(end))))) {
             if (end >= std.math.maxInt(u32)) return error.OutOfMemory;
             try obj.ensureItems(heap, items.len + 2);
-            obj.items.appendSliceAssumeCapacity(&.{ key, value });
+            obj.itemList().appendSliceAssumeCapacity(&.{ key, value });
             t.size += 1;
             return;
         }
@@ -165,7 +163,7 @@ pub fn put(t: *Table, heap: *mem.Heap, obj: *mem.Object, key: V, value: V) !void
         slot = t.lookup(items, key, h);
     }
     try obj.ensureItems(heap, items.len + 2);
-    obj.items.appendSliceAssumeCapacity(&.{ key, value });
+    obj.itemList().appendSliceAssumeCapacity(&.{ key, value });
     t.slots.?[slot] = .{ .entry = @intCast(end + 1), .hash = h };
     t.size += 1;
 }
@@ -177,8 +175,8 @@ pub fn put(t: *Table, heap: *mem.Heap, obj: *mem.Object, key: V, value: V) !void
 pub fn putBatch(t: *Table, heap: *mem.Heap, obj: *mem.Object, keys: []const V, values: ?[]const V) !void {
     const normalize = @import("collections.zig").normalized;
     std.debug.assert(values == null or values.?.len == keys.len);
-    std.debug.assert(obj.items.capacity >= obj.items.items.len + 2 * keys.len);
-    if (obj.items.items.len >= 128 and obj.items.items.len / 4 >= t.size) try t.compact(heap, obj);
+    std.debug.assert(obj.itemList().capacity >= obj.itemSlice().len + 2 * keys.len);
+    if (obj.itemSlice().len >= 128 and obj.itemSlice().len / 4 >= t.size) try t.compact(heap, obj);
     var i: usize = 0;
     while (i < keys.len and t.slots == null) : (i += 1) {
         const k = normalize(keys[i]);
@@ -186,20 +184,20 @@ pub fn putBatch(t: *Table, heap: *mem.Heap, obj: *mem.Object, keys: []const V, v
         try t.put(heap, obj, k, if (values) |items| items[i] else k);
     }
     if (i == keys.len) return;
-    try t.reserve(heap, obj.items.items, @as(usize, t.size) + keys.len - i);
+    try t.reserve(heap, obj.itemSlice(), @as(usize, t.size) + keys.len - i);
     const slots = t.slots.?;
     while (i < keys.len) : (i += 1) {
         const k = normalize(keys[i]);
         std.debug.assert(!k.is(V.empty));
         const h = hash(k);
-        const slot = &slots[t.lookup(obj.items.items, k, h)];
+        const slot = &slots[t.lookup(obj.itemSlice(), k, h)];
         const value = if (values) |items| items[i] else k;
         if (slot.entry != 0) {
-            obj.items.items[@as(usize, slot.entry) * 2 - 1] = value;
+            obj.itemSlice()[@as(usize, slot.entry) * 2 - 1] = value;
             continue;
         }
-        slot.* = .{ .entry = @intCast(obj.items.items.len / 2 + 1), .hash = h };
-        obj.items.appendSliceAssumeCapacity(&.{ k, value });
+        slot.* = .{ .entry = @intCast(obj.itemSlice().len / 2 + 1), .hash = h };
+        obj.itemList().appendSliceAssumeCapacity(&.{ k, value });
         t.size += 1;
     }
 }
@@ -235,10 +233,10 @@ pub fn compact(t: *Table, heap: *mem.Heap, obj: *mem.Object) !void {
     if (!t.canMove(heap.collections)) return;
     if (t.size == 0) {
         t.clear(heap.payloadAllocator());
-        obj.items.clearRetainingCapacity();
+        obj.itemList().clearRetainingCapacity();
         return;
     }
-    const items = obj.items.items;
+    const items = obj.itemSlice();
     // Allocate before moving any entry. Closing gaps can destroy the
     // positional relationship even for a previously unindexed table.
     if (t.slots == null) try t.reserve(heap, items, t.size);
@@ -255,7 +253,7 @@ pub fn compact(t: *Table, heap: *mem.Heap, obj: *mem.Object) !void {
         dest += 2;
     }
     std.debug.assert(@as(usize, t.size) * 2 == dest);
-    obj.items.shrinkRetainingCapacity(dest);
+    obj.itemList().shrinkRetainingCapacity(dest);
     if (contiguous) {
         t.deinit(heap.payloadAllocator());
         t.slots = null;

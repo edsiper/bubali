@@ -23,11 +23,8 @@ pub fn global(vm: *VM, code: *const bc.Code, pc: bc.Index, target: bc.Index) ?V 
         const ins = code.insts[i];
         switch (ins.op) {
             .read_global => {
-                if (ins.a != target or ins.b >= code.globals.len) return null;
-                const slot = code.globals[ins.b];
-                if (slot.realm != @intFromPtr(vm.realm) or slot.epoch != vm.realm.global_epoch or slot.address == 0) return null;
-                const v: *const V = @ptrFromInt(slot.address);
-                return v.*;
+                if (ins.a != target) return null;
+                return @import("jit_leaf.zig").global(vm, code, ins.b);
             },
             .get => if (ins.e == 0 or ins.a == target) return null,
             .constant, .read_local, .read_up, .index_key => if (ins.a == target) return null,
@@ -77,7 +74,7 @@ pub fn observe(vm: *VM, code: *const bc.Code, pc: bc.Index, a: std.mem.Allocator
     const value = global(vm, code, pc, base) orelse return null;
     if (!value.isObject()) return null;
     const obj = mem.Object.from(value);
-    if (obj.direct_kind != ins.indexed or obj.direct_kind == .dense) return null;
+    if (obj.directKind() != ins.indexed or obj.directKind() == .dense) return null;
     const view = obj.data.view;
     return attach(vm, obj, view, view.direct_len, a, dependencies);
 }

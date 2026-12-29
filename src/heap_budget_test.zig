@@ -19,7 +19,7 @@ test "heap budget is optional and includes realm installation" {
     try testing.expect(start > 0 and start < limit);
     const value = try vm.arrayWithCapacity(&.{}, 1000);
     try vm.retain(value);
-    const bytes = @sizeOf(mem.Object) + 1000 * @sizeOf(V);
+    const bytes = mem.Object.from(value).allocationSize() + 1000 * @sizeOf(V);
     try testing.expectEqual(start + bytes, vm.liveHeapBytes().?);
     try vm.requestCollection(true);
     try testing.expectEqual(start + bytes, vm.liveHeapBytes().?);

@@ -116,11 +116,11 @@ pub fn constructor(vm: *VM, name: Name, target: V, iterable: V) Error!V {
 
 /// A live iterator or reentrant callback can hold a physical entry index.
 /// Iterator creation and GC tracing pin the table for the current epoch.
-/// Native callbacks defer collection until they return, so the same pin
-/// covers forEach and the set operations while calling user functions.
+/// Set operations hold the GC block. A forEach cursor uses a scoped
+/// pin so that it can allow collection during any number of callbacks.
 fn put(vm: *VM, obj: *Object, key: V, value: V) Error!void {
     const table = obj.collection();
-    if (obj.items.items.len >= 128 and obj.items.items.len / 4 >= table.count()) try table.compact(&vm.heap, obj);
+    if (obj.itemSlice().len >= 128 and obj.itemSlice().len / 4 >= table.count()) try table.compact(&vm.heap, obj);
     try table.put(&vm.heap, obj, key, value);
 }
 
@@ -130,7 +130,7 @@ pub fn insert(vm: *VM, obj: *Object, key: V, value: V) Error!void {
 }
 
 fn remove(obj: *Object, key: V) bool {
-    return obj.collection().remove(obj.items.items, key);
+    return obj.collection().remove(obj.itemSlice(), key);
 }
 
 pub fn normalized(v: V) V {
@@ -148,7 +148,7 @@ fn groupBy(vm: *VM, items: V, callback: V) Error!V {
         if (step.done) return result;
         errdefer iterator.closeAbrupt(vm, it);
         const key = normalized(try vm.call(callback, V.undef, &.{ step.value, V.int(count) }));
-        const group = if (obj.collection().get(obj.items.items, key)) |i| obj.items.items[i + 1] else blk: {
+        const group = if (obj.collection().get(obj.itemSlice(), key)) |i| obj.itemSlice()[i + 1] else blk: {
             const entry = try vm.array(&.{});
             try put(vm, obj, key, entry);
             break :blk entry;
@@ -160,8 +160,8 @@ fn groupBy(vm: *VM, items: V, callback: V) Error!V {
 fn copy(vm: *VM, obj: *Object) Error!V {
     const result = try create(vm, .set);
     var i: usize = 0;
-    while (i < obj.items.items.len) : (i += 2) {
-        const key = obj.items.items[i];
+    while (i < obj.itemSlice().len) : (i += 2) {
+        const key = obj.itemSlice()[i];
         if (!key.is(V.empty)) try put(vm, Object.from(result), key, key);
     }
     return result;
@@ -194,8 +194,8 @@ fn setMethod(vm: *VM, obj: *Object, method: Name, other: V) Error!V {
         const source = if (difference) Object.from(result) else obj;
         source.collection().pin(vm.heap.collections);
         var i: usize = 0;
-        while (i < source.items.items.len) : (i += 2) {
-            const key = source.items.items[i];
+        while (i < source.itemSlice().len) : (i += 2) {
+            const key = source.itemSlice()[i];
             if (key.is(V.empty)) continue;
             const found = ops.truthy(try vm.call(has, other, &.{key}));
             if ((subset and !found) or (disjoint and found)) return V.no;
@@ -208,7 +208,7 @@ fn setMethod(vm: *VM, obj: *Object, method: Name, other: V) Error!V {
             const step = try iterator.next(vm, iter);
             if (step.done) break;
             const key = normalized(step.value);
-            const found = obj.collection().get(obj.items.items, key) != null;
+            const found = obj.collection().get(obj.itemSlice(), key) != null;
             if ((superset and !found) or (disjoint and found)) {
                 try iterator.close(vm, iter);
                 return V.no;
@@ -226,7 +226,7 @@ fn setMethod(vm: *VM, obj: *Object, method: Name, other: V) Error!V {
 /// Intrinsic calls with no conversion hooks or callbacks. This is reached
 /// only after checking the actual native function and its realm.
 pub fn positionalMethod(vm: *VM, obj: *Object, name: Name, kind: rt.Proto) bool {
-    return nativeMethod(vm, obj, name, kind) and obj.collection().positional(obj.items.items);
+    return nativeMethod(vm, obj, name, kind) and obj.collection().positional(obj.itemSlice());
 }
 
 pub fn nativeMethod(vm: *VM, obj: *Object, name: Name, kind: rt.Proto) bool {
@@ -252,9 +252,9 @@ pub fn direct(vm: *VM, n: *const mem.Native, this: V, args: []const V) Error!?V 
     const key = normalized(arg(args, 0));
     if (eq(name, "get") or eq(name, "has")) {
         try vm.tick();
-        const index = obj.collection().get(obj.items.items, key);
+        const index = obj.collection().get(obj.itemSlice(), key);
         if (eq(name, "has")) return V.boolean(index != null);
-        return if (index) |i| obj.items.items[i + 1] else V.undef;
+        return if (index) |i| obj.itemSlice()[i + 1] else V.undef;
     }
     if (eq(name, "set") or eq(name, "add")) {
         try vm.tick();
@@ -266,6 +266,44 @@ pub fn direct(vm: *VM, n: *const mem.Native, this: V, args: []const V) Error!?V 
         return V.boolean(remove(obj, key));
     }
     return null;
+}
+
+fn callbackParent(vm: *VM, this: V, args: []const V, callback: V) ?V {
+    const f = vm.frame orelse return null;
+    const native = f.callback orelse return null;
+    if (native.native.family != .collection or native.construct or native.console != null or
+        !native.receiver.is(this) or !vm.canRootCall(native.callee, this, args, callback)) return null;
+    return native.callee;
+}
+
+fn forEach(vm: *VM, this: V, args: []const V, callback: V, receiver: V) Error!V {
+    if (!ops.callable(callback)) return vm.typeError("Expected callback");
+    const obj = Object.from(this);
+    const table = obj.collection();
+    const nested = table.visiting;
+    table.visiting = true;
+    defer table.visiting = nested;
+    // The callback can remove both key and value and grow the vector.
+    // Root a copy of the current pair and reacquire the slice each time.
+    const parent = callbackParent(vm, this, args, callback);
+    var inputs = [_]V{ V.undef, V.undef, this };
+    var scope = rt.CallbackScope{ .roots = .{
+        .values = &.{ parent orelse V.undef, callback, receiver },
+        .args = &inputs,
+    } };
+    if (parent != null) scope.enter(vm);
+    defer if (parent != null) scope.leave(vm);
+    var i: usize = 0;
+    while (i < obj.itemSlice().len) : (i += 2) {
+        const items = obj.itemSlice();
+        if (items[i].is(V.empty)) continue;
+        inputs[0] = items[i + 1];
+        inputs[1] = items[i];
+        if (parent != null) {
+            _ = try @import("execution.zig").invokeCallback(vm, callback, receiver, &inputs);
+        } else _ = try vm.call(callback, receiver, &inputs);
+    }
+    return V.undef;
 }
 
 pub fn invoke(vm: *VM, n: mem.Native, this: V, args: []const V) Error!V {
@@ -296,8 +334,8 @@ pub fn invoke(vm: *VM, n: mem.Native, this: V, args: []const V) Error!V {
     const weak = kind == .weak_map or kind == .weak_set;
     const key = normalized(first);
     if (eq(name, "get size")) return V.int(table.count());
-    if (eq(name, "get")) return if (table.get(obj.items.items, key)) |i| obj.items.items[i + 1] else V.undef;
-    if (eq(name, "has")) return V.boolean(table.get(obj.items.items, key) != null);
+    if (eq(name, "get")) return if (table.get(obj.itemSlice(), key)) |i| obj.itemSlice()[i + 1] else V.undef;
+    if (eq(name, "has")) return V.boolean(table.get(obj.itemSlice(), key) != null);
     if (eq(name, "delete")) return V.boolean(remove(obj, key));
     if (eq(name, "set") or eq(name, "add")) {
         if (weak and !weakKey(vm, key)) return vm.typeError("Invalid weak collection key");
@@ -308,26 +346,20 @@ pub fn invoke(vm: *VM, n: mem.Native, this: V, args: []const V) Error!V {
         const computed = eq(name, "getOrInsertComputed");
         if (computed and !ops.callable(second)) return vm.typeError("Expected a callback");
         if (weak and !weakKey(vm, key)) return vm.typeError("Invalid weak collection key");
-        if (table.get(obj.items.items, key)) |i| return obj.items.items[i + 1];
-        const value = if (computed) try vm.call(second, V.undef, &.{key}) else second;
+        if (table.get(obj.itemSlice(), key)) |i| return obj.itemSlice()[i + 1];
+        const value = if (!computed) second else if (callbackParent(vm, this, args, second)) |callee|
+            try vm.callRooted(callee, second, V.undef, &.{key}, this)
+        else
+            try vm.call(second, V.undef, &.{key});
         try put(vm, obj, key, value);
         return value;
     }
     if (eq(name, "clear")) {
         table.clear(vm.heap.payloadAllocator());
-        if (table.canMove(vm.heap.collections)) obj.items.clearRetainingCapacity() else @memset(obj.items.items, V.empty);
+        if (table.canMove(vm.heap.collections)) obj.itemList().clearRetainingCapacity() else @memset(obj.itemSlice(), V.empty);
         return V.undef;
     }
-    if (eq(name, "forEach")) {
-        if (!ops.callable(first)) return vm.typeError("Expected callback");
-        table.pin(vm.heap.collections);
-        var i: usize = 0;
-        while (i < obj.items.items.len) : (i += 2) {
-            const k = obj.items.items[i];
-            if (!k.is(V.empty)) _ = try vm.call(first, second, &.{ obj.items.items[i + 1], k, this });
-        }
-        return V.undef;
-    }
+    if (eq(name, "forEach")) return forEach(vm, this, args, first, second);
     if (eq(name, "entries")) return iterator.create(vm, this, if (map) .map_entries else .set_entries);
     if (eq(name, "keys")) return iterator.create(vm, this, .map_keys);
     if (eq(name, "values")) return iterator.create(vm, this, if (map) .map_values else .set_values);

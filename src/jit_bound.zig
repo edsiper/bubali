@@ -100,7 +100,7 @@ pub fn run(ptr: *anyopaque, pc: Index) callconv(.c) bc.Status {
     if (invoke.e == 1) {
         const consumer = f.registers[invoke.b];
         const target = invoke.callTarget() orelse return leave(f, pc);
-        if (!consumer.isObject() or Object.from(consumer).function_code != target or
+        if (!consumer.isObject() or Object.from(consumer).functionCode() != target or
             Object.from(consumer).realm != vm.realm or target.tiering.request != .normal) return leave(f, pc);
     }
     const method = f.registers[bind.b];

@@ -413,7 +413,7 @@ test "SSA loop feedback is per invocation, saturates and clears with the call ta
         \\for(let i=0;i<40;i++)work(3);
         \\work
     , "small.js");
-    const code = @import("heap.zig").Object.from(closure).function_code.?;
+    const code = @import("heap.zig").Object.from(closure).functionCode().?;
     try std.testing.expectEqual(3, code.peak_backedges);
     _ = try vm.eval("work(300);work(1)", "large.js");
     try std.testing.expectEqual(255, code.peak_backedges);
@@ -2554,7 +2554,7 @@ test "SSA caller owns the series leaf after a different script clears the callee
         \\for(let i=0;i<90;i++)series(50,i);
         \\series
     , "series-target.js");
-    const target = Object.from(callee).function_code.?;
+    const target = Object.from(callee).functionCode().?;
     try std.testing.expect(target.optimized.?.series.len > 0);
     const caller = try vm.eval(
         \\let reduce=series, count=0;
@@ -2562,7 +2562,7 @@ test "SSA caller owns the series leaf after a different script clears the callee
         \\for(let i=0;i<320;i++)use(50,i);
         \\use
     , "series-caller.js");
-    const code = Object.from(caller).function_code.?;
+    const code = Object.from(caller).functionCode().?;
     try std.testing.expect(code.owner != target.owner);
     const local = code.optimized.?.inline_data.?.series.items;
     try std.testing.expectEqual(1, local.len);

@@ -283,7 +283,12 @@ fn constructor(vm: *VM, callee: V, name: Name, args: []const V, target: V) Error
             if (args.len == 0) break :blk V.zero;
             const number = try ops.numeric(vm, first);
             break :blk if (number.tag() == .bigint) V.num(bigint.get(number).toFloat(f64, .nearest_even)[0]) else number;
-        } else try vm.str(if (args.len == 0) "" else if (called and first.tag() == .symbol) try ops.symbolString(vm, first) else try vm.string(first));
+        } else if (args.len == 0)
+            try vm.str("")
+        else if (called and first.tag() == .symbol)
+            try vm.str(try ops.symbolString(vm, first))
+        else
+            try ops.stringValue(vm, first);
         return if (called) value else objects.box(vm, value);
     }
     if (std.mem.endsWith(u8, name, "Error")) {
@@ -314,7 +319,7 @@ fn constructor(vm: *VM, callee: V, name: Name, args: []const V, target: V) Error
 
 pub fn queueMicrotask(vm: *VM, callback: V) Error!V {
     if (!ops.callable(callback)) return vm.typeError("Callback must be callable");
-    try vm.jobs.append(vm.heap.payloadAllocator(), .{ .context = vm.continuation_data, .callback = callback, .argument = V.undef, .empty_args = true });
+    try vm.jobs.pushBack(vm.heap.payloadAllocator(), .{ .context = vm.continuation_data, .callback = callback, .argument = V.undef, .empty_args = true });
     return V.undef;
 }
 
@@ -327,13 +332,54 @@ fn global(vm: *VM, name: Name, args: []const V) Error!V {
     return @import("uri.zig").invoke(vm, name, v);
 }
 
-pub fn arrayLike(vm: *VM, value: V) Error![]const V {
-    const len = try ops.length(vm, try vm.get(value, "length"));
-    if (len > 16 * 1024 * 1024) return vm.rangeError("Too many arguments");
-    const list = try vm.temp().alloc(V, len);
-    for (list, 0..) |*item, i| item.* = try vm.getIndex(value, i);
-    return list;
-}
+/// CreateListFromArrayLike takes a snapshot before the call. Even a
+/// packed array can be truncated or reallocated by the callee. Reserve
+/// space below its registers when possible and release it on every exit.
+pub const ArgumentList = struct {
+    values: []const V = &.{},
+    base: ?usize = null,
+
+    pub fn init(vm: *VM, value: V) Error!ArgumentList {
+        const direct = @import("array_copy.zig").direct(vm, value);
+        const len = if (direct) |array| array.indexedLength() else try ops.length(vm, try vm.get(value, "length"));
+        if (len > 16 * 1024 * 1024) return vm.rangeError("Too many arguments");
+        if (len == 0) return .{};
+        if (direct) |array| {
+            const base = vm.register_top;
+            const stacked = len <= vm.register_stack.len - base;
+            const list = if (stacked) vm.register_stack[base..][0..len] else try vm.temp().alloc(V, len);
+            const n = @min(array.itemSlice().len, len);
+            copy(list[0..n], array.itemSlice()[0..n]);
+            @memset(list[n..], V.undef);
+            if (stacked) vm.register_top += len;
+            return .{ .values = list, .base = if (stacked) base else null };
+        }
+        const list = try vm.temp().alloc(V, len);
+        for (list, 0..) |*item, i| item.* = try vm.getIndex(value, i);
+        return .{ .values = list };
+    }
+
+    pub fn deinit(list: ArgumentList, vm: *VM) void {
+        if (list.base) |base| {
+            std.debug.assert(vm.register_top == base + list.values.len);
+            vm.register_top = base;
+        }
+    }
+
+    // The direct array check excluded indexed descriptors and inherited
+    // elements. Holes therefore contribute explicit undefined arguments.
+    fn copy(dst: []V, src: []const V) void {
+        const n = 4;
+        const Bits = @Vector(n, u64);
+        var i: usize = 0;
+        while (i + n <= src.len) : (i += n) {
+            const bits = @as(*align(@alignOf(V)) const Bits, @ptrCast(src[i..].ptr)).*;
+            const out: *align(@alignOf(V)) Bits = @ptrCast(dst[i..].ptr);
+            out.* = @select(u64, bits == @as(Bits, @splat(V.empty.bits)), @as(Bits, @splat(V.undef.bits)), bits);
+        }
+        for (dst[i..], src[i..]) |*out, v| out.* = if (v.is(V.empty)) V.undef else v;
+    }
+};
 
 pub fn notCallable(vm: *VM, name: Name, receiver: V) Error!V {
     if (!vm.options.dialect.d8) return vm.typeError("Expected a function");
@@ -352,15 +398,26 @@ pub fn notCallable(vm: *VM, name: Name, receiver: V) Error!V {
     }));
 }
 
-fn function(vm: *VM, name: Name, this: V, args: []const V) Error!V {
+fn function(vm: *VM, callee: V, name: Name, this: V, args: []const V) Error!V {
     if (name.len == 0) return V.undef;
     // Forwarding calls are by far the most frequent.
     if (ops.callable(this)) {
-        if (eq(name, "call")) return vm.call(this, arg(args, 0), args[@min(1, args.len)..]);
+        if (eq(name, "call")) {
+            const receiver = arg(args, 0);
+            const inputs = args[@min(1, args.len)..];
+            if (vm.canRootCall(callee, this, args, this))
+                return vm.callRooted(callee, this, receiver, inputs, V.undef);
+            return vm.call(this, receiver, inputs);
+        }
         if (eq(name, "apply")) {
+            const receiver = arg(args, 0);
             const list = arg(args, 1);
             if (!list.nullish() and !list.isObject()) return vm.typeError("Expected an array-like object");
-            return vm.call(this, arg(args, 0), if (list.nullish()) &.{} else try arrayLike(vm, list));
+            const inputs: ArgumentList = if (list.nullish()) .{} else try ArgumentList.init(vm, list);
+            defer inputs.deinit(vm);
+            if (vm.canRootCall(callee, this, args, this))
+                return vm.callRooted(callee, this, receiver, inputs.values, V.undef);
+            return vm.call(this, receiver, inputs.values);
         }
     }
     if (eq(name, "ThrowTypeError")) return vm.typeError("Restricted function property");
@@ -384,19 +441,32 @@ fn function(vm: *VM, name: Name, this: V, args: []const V) Error!V {
         };
         return vm.str(try std.fmt.allocPrint(vm.temp(), "function {s}() {{ [native code] }}", .{id}));
     }
+    return bind(vm, this, args);
+}
+
+/// The caller has verified that the target is callable. The native path
+/// keeps its collection block across observable descriptor queries.
+pub fn bind(vm: *VM, this: V, args: []const V) Error!V {
     const receiver = arg(args, 0);
     const rest = args[@min(1, args.len)..];
-    const bound = try vm.heap.object(try objects.getPrototype(vm, this), .{ .bound = .{ .target = this, .receiver = receiver } });
-    try Object.from(bound).items.appendSlice(vm.heap.payloadAllocator(), rest);
-    var length: f64 = 0;
-    if (try objects.own(vm, this, "length") != null) {
-        const len = try vm.get(this, "length");
-        if (len.isNumber()) length = @max(0, ops.integer(len.asNum()) - @as(f64, @floatFromInt(rest.len)));
+    const bound = try vm.heap.boundFunction(try objects.getPrototype(vm, this), this, receiver);
+    // Bound arguments never grow. Avoid reserving append capacity.
+    if (rest.len > 0) {
+        const list = Object.from(bound).itemList();
+        try list.ensureTotalCapacityPrecise(vm.heap.payloadAllocator(), rest.len);
+        list.appendSliceAssumeCapacity(rest);
     }
+    // Preserve GetPrototypeOf, HasOwnProperty, Get(length), Get(name)
+    // order for proxies and recheck storage after any accessor runs.
+    const len = if (Object.from(this).props.callable()) |record|
+        record.fields[0]
+    else if (try objects.own(vm, this, "length") != null)
+        try vm.get(this, "length")
+    else
+        V.undef;
+    const length = if (len.isNumber()) @max(0, ops.integer(len.asNum()) - @as(f64, @floatFromInt(rest.len))) else 0;
     const label = try objects.callableName(vm, this, true);
-    const fields = Object.from(bound).initRecord(vm.a, &.{ "length", "name" }) catch |err| return vm.allocationError(err);
-    fields[0] = .{ .value = V.num(length), .writable = false, .enumerable = false };
-    fields[1] = label;
+    Object.from(bound).initBoundProperties(label, length);
     return bound;
 }
 
@@ -537,7 +607,7 @@ pub fn invoke(vm: *VM, n: mem.Native, callee: V, this: V, args: []const V, targe
             }
             break :blk result;
         },
-        .function => function(vm, name, this, args),
+        .function => function(vm, callee, name, this, args),
         .object => objectMethod(vm, name, this, args),
         .array => arrays.invoke(vm, name, this, args),
         .array_static => arrays.static(vm, name, this, args),
@@ -565,14 +635,14 @@ pub fn invoke(vm: *VM, n: mem.Native, callee: V, this: V, args: []const V, targe
         .promise_static => promises.static(vm, name, callee, this, args),
         .promise => promises.method(vm, name, this, args),
         .async_resume => if (eq(name, "returnFulfilled")) execution.resumeReturn(vm, n.data, arg(args, 0)) else execution.resumeAsync(vm, n.data, arg(args, 0), eq(name, "reject")),
-        .object_static, .reflect => objectLib.invoke(vm, name, this, args, n.family == .reflect),
+        .object_static, .reflect => objectLib.invoke(vm, callee, name, this, args, n.family == .reflect),
         .proxy_static => objectLib.proxyStatic(vm, n, args),
         .number => numbers.method(vm, name, this, args),
         .number_static => numbers.static(vm, name, args),
         .bigint_static => numbers.narrow(vm, name, args),
         .math => numbers.mathMethod(vm, name, args),
         .string_static => @import("strings.zig").static(vm, name, args),
-        .string => @import("strings.zig").invoke(vm, name, this, args),
+        .string => @import("strings.zig").invoke(vm, callee, name, this, args),
         .boolean, .symbol, .symbol_static, .bigint => @import("primitives.zig").invoke(vm, n, this, args),
     };
 }

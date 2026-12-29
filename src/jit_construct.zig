@@ -115,7 +115,7 @@ const Forward = struct {
         if (!value.isObject()) return false;
         const method = Object.from(value);
         if (method.header.revision != f.method_revision or f.code.tiering.request != .normal) return false;
-        std.debug.assert(method.function_code == f.code);
+        std.debug.assert(method.functionCode() == f.code);
         if (f.builtin_revision != 0 and vm.protectors.function_apply) return true;
         const apply = f.apply.current(Object.from(method.proto)) orelse return false;
         return apply.isObject() and f.builtin_revision != 0 and Object.from(apply).header.revision == f.builtin_revision;
@@ -129,7 +129,7 @@ fn initializer(vm: *rt.Engine, proto: V, name: mem.Name, cache: ?*Forward) ?*bc.
     const value = if (cache) |f| f.method.read(vm, parent, name) orelse return null else (parent.props.valuePtr(name, false) orelse return null).*;
     if (!value.isObject()) return null;
     const method = Object.from(value);
-    const code = method.function_code orelse return null;
+    const code = method.functionCode() orelse return null;
     code.prepare(vm) catch return null;
     if (code.tiering.request != .normal) return null;
     if (cache == null or cache.?.method_revision == 0 or cache.?.method_revision != method.header.revision) {
@@ -191,13 +191,20 @@ pub fn nestedInitializer(code: *const bc.Code) ?bc.Index {
     return pc;
 }
 
-/// A call from an ordinary constructor can inline after allocating
-/// its actual receiver. Tail transfers in the constructor itself would
-/// require a separate return continuation, so leave those to direct entry.
+/// Inline an ordinary constructor after allocating its actual receiver.
+/// Tail transfers in the constructor itself would require a separate
+/// return continuation, so leave those to direct entry.
 pub fn resumable(call: bc.Inst) bool {
     if (!@import("jit_global.zig").direct(call) or call.tail or call.evalScope() != null) return false;
     const body = call.callTarget().?;
-    if (!body.activated or body.has_tail_calls or body.heat < 16 or body.call_sites == 0) return false;
+    if (!body.activated or body.has_tail_calls or body.heat < 16) return false;
+    // Even without a nested call, a short initializer can add optional
+    // fields after earlier stores. Resume the cold arm with the same
+    // receiver and continue from the first untrained operation.
+    if (body.insts.len <= 128 and body.peak_backedges == 0) for (body.insts) |op| {
+        if (op.op == .if_true or op.op == .if_false) return true;
+    };
+    if (body.call_sites == 0) return false;
     for (body.insts) |op| {
         if (op.op == .call and (op.callTarget() != null or op.builtinCall().intrinsic == .function_call)) return true;
     }
@@ -210,7 +217,7 @@ pub fn resumable(call: bc.Inst) bool {
 pub fn composed(call: bc.Inst, method: ?*bc.Code) bool {
     const body = method orelse call.callTarget() orelse return false;
     if (nestedInitializer(body) != null) return true;
-    if (body.insts.len > loop.max_inline_body) return false;
+    if (body.insts.len > loop.max_constructor_body) return false;
     for (body.insts) |ins| {
         if (ins.op != .object and ins.op != .array) continue;
         var child = loop.ChildLiteral{};
@@ -224,7 +231,7 @@ pub fn composed(call: bc.Inst, method: ?*bc.Code) bool {
 /// method, its current apply property and receiver are checked again at
 /// commit. A new closure may share code but have a different prototype.
 pub fn observe(vm: *rt.Engine, owner: ?*bc.Program, site: *bc.Inst, ctor: *Object) bool {
-    if (ctor.realm != vm.realm or ctor.items.items.len != 0) return false;
+    if (ctor.realm != vm.realm or ctor.itemSlice().len != 0) return false;
     const wrapper = site.callTarget() orelse return false;
     const name = member(wrapper) orelse return false;
     const proto = ctor.props.valuePtr("prototype", false) orelse return false;
@@ -348,8 +355,11 @@ pub const Program = struct {
     inline fn validateInline(p: *Program, vm: *rt.Engine, ctor: *Object) ?V {
         std.debug.assert(ctor.realm == vm.realm);
         std.debug.assert(p.forwarded == null or vm.options.max_call_depth -| vm.call_depth >= 3);
-        if (ctor.items.items.len != 0) return null;
-        return p.cached(vm, ctor) orelse p.refresh(vm, ctor);
+        if (ctor.itemSlice().len != 0) return null;
+        return p.cached(vm, ctor) orelse blk: {
+            @branchHint(.unlikely);
+            break :blk p.refresh(vm, ctor);
+        };
     }
 
     noinline fn refresh(p: *Program, vm: *rt.Engine, ctor: *Object) ?V {
@@ -384,11 +394,17 @@ pub const Program = struct {
         // A multi-field ordinary instance with a custom prototype already
         // shares offsets with sibling classes. It never joins a family.
         if (count <= 1 or proto.is(vm.proto(.object)))
-            @import("jit_field.zig").constructed(vm, ctor.function_code.?, instance);
+            @import("jit_field.zig").constructed(vm, ctor.functionCode().?, instance);
         f.needs_poll = true;
+        p.recordHit(vm);
+        return instance;
+    }
+
+    // Count successful constructor specializations independently of
+    // whether the receiver's fields were forwarded or stored on the heap.
+    inline fn recordHit(p: *const Program, vm: *rt.Engine) void {
         vm.stats.constructor_hits += 1;
         if (p.forwarded != null) vm.stats.forwarded_constructors += 1;
-        return instance;
     }
 };
 
@@ -406,9 +422,11 @@ pub const Inline = struct {
     program: Destination,
     callee: Source,
     fields: @import("jit_resume.zig").Inputs,
-    // A dominating instance supplies its live prototype. Never keep a
-    // heap pointer from a previous execution in the compiled plan.
-    prior_instance: ?Source = null,
+    // A dominating constructor supplies an instance or, for a virtual
+    // receiver, the live prototype itself. Both belong to this invocation.
+    prior_result: ?Source = null,
+    prior_is_prototype: bool = false,
+    expected_revision: u32 = 0,
     literal: ?*const Literal = null,
     // Inner first. Projection never contributes a suspended JS frame:
     // every failure resumes at the outermost evaluated constructor.
@@ -433,11 +451,113 @@ pub const Inline = struct {
             return p.program.createFields(f, ctor, proto, &.{child});
         }
     };
-    pub const Literal = struct { plan: @import("jit_literal.zig").Plan, fields: u8 };
+    pub const Literal = struct { plan: @import("jit_literal.zig").Plan, fields: loop.FieldMask };
 
     inline fn prototype(site: *Inline, f: *rt.Frame, ctor: *Object, spills: [*]const V) ?V {
-        if (site.prior_instance) |prior| return Object.from(prior.read(f, spills)).proto;
+        if (site.prior_result) |prior| {
+            const value = prior.read(f, spills);
+            return if (site.prior_is_prototype) value else Object.from(value).proto;
+        }
         return site.program.instance.validateInline(f.vm, ctor);
+    }
+
+    /// A site owns no JS references. A completed pair is weak until
+    /// checked out and expires at the next collection, even a minor one.
+    /// The caller keeps the current pair on the native stack. Only the
+    /// successful epilogue writes it back to spare, so a side exit can
+    /// hand either identity to JavaScript without affecting a later call.
+    pub const PrivateArray = struct {
+        site: *Inline,
+        spare: V = V.empty,
+        collection: u64 = 0,
+
+        pub fn acquire(f: *rt.Frame, pair: *PrivateArray, spills: [*]const V) callconv(.c) u64 {
+            const vm = f.vm;
+            const site = pair.site;
+            if (vm.needsSafepoint() or vm.realm.profiler.recording != null) return V.empty.bits;
+            if (!site.callee.read(f, spills).is(vm.realm.array_ctor)) return V.empty.bits;
+            const outer = &site.parents[0];
+            const ctor = Object.from(outer.callee.read(f, spills));
+            const proto = outer.program.validateInline(vm, ctor) orelse return V.empty.bits;
+            const spare = pair.spare;
+            pair.spare = V.empty;
+            if (pair.collection == vm.heap.collections and spare.isObject()) {
+                const obj = Object.from(spare);
+                if (obj.proto.is(proto) and obj.realm == vm.realm and obj.props.layout != null and shapes.inlineSlots(obj.shape)) {
+                    std.debug.assert(obj.props.count() == 1);
+                    const array = Object.from(obj.props.storage.slots[0]);
+                    std.debug.assert(array.data == .array and !array.header.old);
+                    if (array.elementStorage() == .embedded and array.proto.is(vm.proto(.array))) {
+                        // Tracing and indexed access stop at the logical
+                        // end. Future pushes overwrite each slot before use.
+                        array.data.array.length = 0;
+                        array.itemList().items.len = 0;
+                        outer.program.recordHit(vm);
+                        vm.stats.ssa_reused_arrays += 1;
+                        return spare.bits;
+                    }
+                }
+            }
+            pair.collection = vm.heap.collections;
+            const empty = comptime arrays.Input.init(&.{}).?;
+            const item = @call(.always_inline, arrays.Input.allocate, .{ empty, f, true }) catch |err| {
+                f.failure = err;
+                return V.empty.bits;
+            };
+            const result = outer.program.createFields(f, ctor, proto, &.{item}) catch |err| {
+                f.failure = err;
+                return V.empty.bits;
+            };
+            return result.bits;
+        }
+    };
+
+    /// Recheck the complete initialization and every prototype that
+    /// authorized the omitted additions. A new setter must see a real
+    /// receiver, so a miss resumes before the original construction.
+    pub const CheckDiscard = struct {
+        site: *Inline,
+        links: [2]u32,
+
+        pub fn validate(f: *rt.Frame, guard: *CheckDiscard, spills: [*]const V) callconv(.c) u64 {
+            if (f.vm.needsSafepoint()) return V.empty.bits;
+            const site = guard.site;
+            const ctor = Object.from(site.callee.read(f, spills));
+            var proto = site.program.instance.validateInline(f.vm, ctor) orelse return V.empty.bits;
+            if (site.parents.len != 0) {
+                const parent = &site.parents[0];
+                const outer = Object.from(parent.callee.read(f, spills));
+                proto = parent.program.validateInline(f.vm, outer) orelse return V.empty.bits;
+            }
+            inline for (guard.links) |rev| {
+                if (!proto.isObject()) return V.empty.bits;
+                const obj = Object.from(proto);
+                if (obj.header.revision != rev) return V.empty.bits;
+                proto = obj.proto;
+            }
+            if (!proto.is(V.nil)) return V.empty.bits;
+            site.program.instance.recordHit(f.vm);
+            if (site.parents.len != 0) site.parents[0].program.recordHit(f.vm);
+            return V.undef.bits;
+        }
+    };
+
+    /// The verified fields have already been forwarded to their consumers.
+    /// Check every permission that could fail before creating the receiver.
+    /// A live prototype revision can also authorize an inherited data read.
+    pub fn validate(f: *rt.Frame, site: *Inline, spills: [*]const V) callconv(.c) u64 {
+        const bits = check(f, site, spills);
+        if (bits != V.empty.bits) site.program.instance.recordHit(f.vm);
+        return bits;
+    }
+
+    pub fn check(f: *rt.Frame, site: *Inline, spills: [*]const V) callconv(.c) u64 {
+        if (f.vm.needsSafepoint()) return V.empty.bits;
+        const ctor = Object.from(site.callee.read(f, spills));
+        const proto = site.prototype(f, ctor, spills) orelse return V.empty.bits;
+        if (site.expected_revision != 0 and Object.from(proto).header.revision != site.expected_revision)
+            return V.empty.bits;
+        return proto.bits;
     }
 
     /// The outer guard already proved the actual function's code and
@@ -445,10 +565,10 @@ pub const Inline = struct {
     pub fn begin(f: *rt.Frame, site: *Inline, spills: [*]const V) callconv(.c) u64 {
         if (f.vm.needsSafepoint()) return V.empty.bits;
         const ctor = Object.from(site.callee.read(f, spills));
-        if (ctor.items.items.len != 0) return V.empty.bits;
+        if (ctor.itemSlice().len != 0) return V.empty.bits;
         const property = site.program.instance.prototype.read(f.vm, ctor, "prototype") orelse return V.empty.bits;
         const proto = if (property.isObject()) property else f.vm.proto(.object);
-        const receiver = f.vm.heap.plain(proto, .ordinary) catch |err| {
+        const receiver = f.vm.heap.plainRecord(proto) catch |err| {
             f.failure = err;
             return V.empty.bits;
         };
@@ -546,7 +666,7 @@ pub const Inline = struct {
                     // more than one field. Never patch caller registers.
                     const nested = try literal.plan.create(f, spills);
                     for (values, 0..) |v, i| {
-                        scratch[i] = if (literal.fields & (@as(u8, 1) << @intCast(i)) != 0) nested else v;
+                        scratch[i] = if (literal.fields & (@as(loop.FieldMask, 1) << @intCast(i)) != 0) nested else v;
                     }
                     break :blk try p.create(f, ctor, proto, &scratch);
                 }
@@ -554,6 +674,10 @@ pub const Inline = struct {
             },
             .array => |a| blk: {
                 if (!target.is(f.vm.realm.array_ctor) or f.vm.realm.profiler.recording != null) return null;
+                if (a.count == 0) {
+                    const empty = comptime arrays.Input.init(&.{}).?;
+                    break :blk try @call(.always_inline, arrays.Input.allocate, .{ empty, f, true });
+                }
                 const input = arrays.Input.init(values) orelse return null;
                 if (a.small and input.size > arrays.capacity) return null;
                 break :blk try input.allocate(f, a.small);

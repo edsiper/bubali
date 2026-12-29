@@ -59,10 +59,9 @@ pub const Input = struct {
         const vm = f.vm;
         const result = try vm.heap.plain(vm.proto(.array), .array);
         const obj = Object.from(result);
-        obj.data.array = .{ .local = undefined };
-        obj.items = .initBuffer(&obj.data.array.local);
-        obj.elements = .embedded;
-        obj.length = input.size;
+        obj.itemList().* = .initBuffer(obj.localSlots());
+        obj.data.array.elements = .embedded;
+        obj.data.array.length = input.size;
         obj.array_flags.had_holes = input.holes;
         if (vm.options.dialect.native_syntax) {
             obj.observeLiteral(input.values);
@@ -71,9 +70,9 @@ pub const Input = struct {
         if (small and input.values.len == 0) {
             // Each hole still needs the prototype check on access.
             std.debug.assert(input.size <= capacity);
-            obj.items.items.len = input.size;
-            @memset(obj.items.items, V.empty);
-        } else obj.items.appendSliceAssumeCapacity(input.values);
+            obj.itemList().items.len = input.size;
+            @memset(obj.itemSlice(), V.empty);
+        } else obj.itemList().appendSliceAssumeCapacity(input.values);
         f.needs_poll = true;
         vm.stats.array_allocations += 1;
         return result;

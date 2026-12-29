@@ -156,7 +156,7 @@ fn readSource(vm: *rt.Engine, helper: *Object, pc: u8) ?V {
     const load = if (ins.op == .get) code.insts[pc - 2] else ins;
     const value = switch (load.op) {
         .constant => code.constants[load.b],
-        .read_up => func.captures[load.b].ptr(@import("value.zig").Cell).value,
+        .read_up => func.context.captures[load.b].ptr(@import("value.zig").Cell).value,
         .read_global => blk: {
             if (load.b >= code.globals.len) return null;
             const slot = code.globals[load.b];
@@ -181,7 +181,7 @@ fn invoke(f: *rt.Frame, site: bc.Inst) ?V {
     const value = f.registers[site.b];
     if (!value.isObject()) return null;
     const helper = Object.from(value);
-    if (helper.realm != vm.realm or helper.function_code != site.callTarget()) return null;
+    if (helper.realm != vm.realm or helper.functionCode() != site.callTarget()) return null;
     const target = readSource(vm, helper, plan.target) orelse return null;
     const n = math.native(vm, target) orelse return null;
     if (!eq(n.name, @tagName(plan.op))) return null;
@@ -241,7 +241,7 @@ test "math projection records fit in feedback and distinguish the live apply and
             \\function call(x,y){return forward(x,y)+spread(x,y)}
             \\call(2,3);call
         , "forward-protocol.js");
-        const code = Object.from(closure).function_code.?;
+        const code = Object.from(closure).functionCode().?;
         var seen: u8 = 0;
         for (code.insts) |site| if (candidate(site)) |p| {
             const proof = p.protocol() orelse return error.MissingProof;
@@ -267,7 +267,7 @@ test "math projection rejects a shadowed apply even if it returns the native" {
         \\function call(x,y){return forward(x,y)}
         \\call(2,3);call
     , "forward-own.js");
-    const code = Object.from(closure).function_code.?;
+    const code = Object.from(closure).functionCode().?;
     for (code.insts) |site| if (candidate(site)) |p| {
         try std.testing.expect(p.protocol() == null);
         return;

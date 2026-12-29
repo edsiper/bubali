@@ -7,6 +7,7 @@ const bc = @import("bytecode.zig");
 const shapes = @import("shapes.zig");
 const paths = @import("access_path.zig");
 const live = @import("jit_inline_live.zig");
+const LocalFacts = @import("jit_locals.zig");
 const recovery = @import("jit_resume.zig");
 const construction = @import("jit_construct.zig");
 const arrays = @import("jit_new_array.zig");
@@ -25,7 +26,7 @@ const max_nodes = 832;
 const loop_nodes = 1280;
 const loop_work = 3328;
 const loop_alternates = 28;
-const max_values = 768;
+pub const max_values = 768;
 const max_slots = 256;
 const max_work = 800;
 const max_depth = 6;
@@ -201,6 +202,9 @@ pub const Edge = struct {
     // An explicit unconditional predecessor can write the parallel
     // copies before its jump. Zero retains the usual merge block.
     copy_at: Id = 0,
+    // A fused bit test can leave its converted input in the integer
+    // result register on both successors. Only lowering fills this in.
+    word_input: Id = undef,
 };
 
 // Writes on any incoming path since the common dominator. Properties
@@ -226,22 +230,31 @@ const Effects = struct {
         return w.affectsIndex(key);
     }
 
-    // Joins only retain a summary. A complete loop also has every
-    // nested store and transition in its linear range. Use the bitset as
-    // a negative filter, then resolve collisions without guessing about
-    // receiver identity. Index and length effects remain conservative.
-    fn affectsLoop(w: Effects, body: []const Step, key: []const u8) bool {
-        if (w.affectsIndex(key)) return true;
-        if (w.keys == 0 or w.keys & keyBit(key) == 0) return false;
+    // A complete loop includes the stores in every nested branch.
+    // Resolve key hash collisions and keep an exact receiver only if
+    // every matching write is a direct store to the same SSA value.
+    const Writer = union(enum) { absent, receiver: Id, unknown };
+
+    fn writerFor(w: Effects, body: []const Step, key: []const u8) Writer {
+        if (w.affectsIndex(key)) return .unknown;
+        if (w.keys == 0 or w.keys & keyBit(key) == 0) return .absent;
+        var receiver: Id = undef;
         for (body) |s| switch (s.op) {
-            .put_keyed => return true,
-            .store_global => |slot| if (std.mem.eql(u8, slot.name, key)) return true,
-            .store => |p| if (std.mem.eql(u8, p.key, key)) return true,
-            .descriptor_store => |t| if (std.mem.eql(u8, t.key.bytes(), key)) return true,
-            .transition => |t| if (std.mem.eql(u8, t.key.bytes(), key)) return true,
+            .put_keyed => return .unknown,
+            .store_global => |slot| if (std.mem.eql(u8, slot.name, key)) return .unknown,
+            .store => |p| if (std.mem.eql(u8, p.key, key)) {
+                if (receiver != undef and receiver != s.x) return .unknown;
+                receiver = s.x;
+            },
+            .descriptor_store => |t| if (std.mem.eql(u8, t.key.bytes(), key)) return .unknown,
+            .transition => |t| if (t.key.is(V.empty) or std.mem.eql(u8, t.key.bytes(), key)) return .unknown,
             else => {},
         };
-        return false;
+        return if (receiver == undef) .absent else .{ .receiver = receiver };
+    }
+
+    fn affectsLoop(w: Effects, body: []const Step, key: []const u8) bool {
+        return w.writerFor(body, key) != .absent;
     }
 
     /// A layout change on an object allocated inside this loop cannot
@@ -306,7 +319,7 @@ const Effects = struct {
             },
             .store_capture => w.captures = true,
             .transition => |t| {
-                w.keys |= keyBit(t.key.bytes());
+                w.keys |= if (t.key.is(V.empty)) std.math.maxInt(u64) else keyBit(t.key.bytes());
                 w.layout = true;
             },
             .put_element => w.elements = true,
@@ -353,6 +366,7 @@ pub const Loop = struct {
     incoming: Id = 0,
     label: u32 = 0,
     closed: bool = false,
+    advance_backing: bool = false,
     // A named store with transition feedback can change the shape of
     // a pre-existing receiver on a previous trip. Treat that as a
     // layout barrier until we have the complete loop effect summary.
@@ -374,7 +388,7 @@ pub const Loop = struct {
         // Keep short loops available when a handful of trips cannot
         // amortize a separate call.
         if (f.code.optimized) |image| {
-            if (image.register_loops != 0 and (f.code.baseline == null or f.code.peak_backedges >= 8)) return error.Unsupported;
+            if (image.register_loops != 0 and (!f.code.hasFeedback() or f.code.peak_backedges >= 8)) return error.Unsupported;
         }
         const insts = f.code.insts;
         const head = insts[tail].a;
@@ -430,15 +444,30 @@ pub const Alternate = struct {
 
 pub const Allocation = struct {
     program: construction.Destination,
+    // When present, validate the constructor without creating a receiver.
+    // Nonzero guards a data slot on the immediate prototype as well.
+    prototype_guard: ?u32 = null,
+    // Reserved by loop scheduling. An escaping object still needs its
+    // allocation in the body. Only a virtual check may move here.
+    check_at: Id = none,
+    discard: ?*@import("jit_discard.zig").Discard = null,
+    prior_is_prototype: bool = false,
     fields: []const Id,
     parents: std.ArrayList(Parent) = .empty,
     literal: ?*const Literal = null,
-    const Literal = struct { code: *bc.Code, pc: Index, inputs: []const Id, fields: u8 };
+    const Literal = struct { code: *bc.Code, pc: Index, inputs: []const Id, fields: numeric.FieldMask };
 
     const Parent = struct { program: construction.Program, callee: Id, fields: []const Id, child_index: u8 };
 
-    /// Construction still publishes a distinct heap object. Its verified
-    /// own data slots contain exactly these SSA values until a possible
+    pub fn prechecked(alloc: *const Allocation) bool {
+        return alloc.check_at != none and alloc.prototype_guard != null;
+    }
+
+    pub fn reusePrototype(alloc: *const Allocation) bool {
+        return alloc.prior_is_prototype and alloc.prototype_guard == 0;
+    }
+
+    /// The constructor's verified own slots contain these values until a possible
     /// alias writes them. In a composed allocation the result is the
     /// outermost parent, whose child is private to the allocation helper.
     fn initialField(alloc: *const Allocation, key: []const u8) ?Id {
@@ -450,7 +479,7 @@ pub const Allocation = struct {
             if (!std.mem.eql(u8, key, p.names[i])) continue;
             // The child is published by the commit helper. Obtain that
             // object from the live field, never its placeholder input.
-            if (alloc.literal) |lit| if (lit.fields & (@as(u8, 1) << @intCast(i)) != 0) return null;
+            if (alloc.literal) |lit| if (lit.fields & (@as(numeric.FieldMask, 1) << @intCast(i)) != 0) return null;
             return alloc.fields[i];
         }
         return null;
@@ -476,6 +505,8 @@ const KeyAccess = struct {
     absence: ?*const recovery.Retry.Absence = null,
     check_object: bool,
     dictionary: bool,
+    // A subsequent computed addition uses this key. Keep a cache miss local.
+    refill: bool = false,
     check_barrier: bool = false,
 };
 
@@ -504,6 +535,8 @@ pub const Step = struct {
         wide: *const WideRead,
         store: *const Field,
         descriptor_store: struct { key: V, hint: u32 },
+        // V.empty denotes a computed addition. Its key is the live SSA
+        // operand z and may alias every named access.
         transition: struct { cache: *const paths.Cache, key: V, check: @import("jit_transition.zig").Check, own: ?*const Field },
         property: *const Property,
         prototype,
@@ -518,6 +551,7 @@ pub const Step = struct {
         global: struct { cache: *bc.GlobalCache, name: []const u8, expected: ?u64 = null },
         captured: Index,
         bound_argument: Index,
+        argument_index: u8,
         store_capture: Index,
         store_global: recovery.GlobalWrite,
         lexical: enum { receiver, target },
@@ -526,13 +560,16 @@ pub const Step = struct {
         join_read: @import("jit_join_read.zig").Program,
         word_test: bc.Op,
         numeric_call: usize,
+        dense_sum: *const @import("jit_dense_sum.zig"),
         reduction: *const @import("jit_series.zig").Reduction,
         memo: struct { code: *const bc.Code, depth: u8 },
         membership,
         builtin_op: bc.Intrinsic,
+        replace_literal: @import("regexp.zig").LiteralReplace,
         array_method: ArrayMethod,
         select,
         number_select,
+        literal_select: V,
         number_truth,
         construct: *Allocation,
         new_literal: []const Id,
@@ -545,6 +582,7 @@ pub const Step = struct {
         math_invocation,
         protector: @import("protectors.zig").Guard,
         verified_call,
+        verified_constructor: bool,
         elided,
         header: *Loop,
         back: *Loop,
@@ -582,7 +620,11 @@ pub const Step = struct {
     // A guard and its covered reads share one pinned array backing.
     // Scheduling selects the pair. Lowering assigns its stack offset.
     backing: ?u16 = null,
+    at_cursor: bool = false,
     mask_exponent: u16 = 0,
+    // Lowering has the low word of x in the integer result register.
+    // The regular source remains available for recovery.
+    word_input: bool = false,
     insertion: ?*Alternate = null,
     branch: ?*Edge = null,
     alternate: ?*Alternate = null,
@@ -594,8 +636,41 @@ pub const Step = struct {
     invert: bool = false,
     live_regs: u16 = 0,
 
+    // These values are read by a helper in addition to x, y and z.
+    pub fn keepInputs(s: *const Step, last: []Id, end: Id) void {
+        if (s.op == .array_method) {
+            for (s.op.array_method.arguments) |arg| last[arg] = end;
+        }
+        if (s.op == .new_literal) {
+            for (s.op.new_literal) |field| last[field] = end;
+        }
+        if (s.op == .construct) {
+            for (s.op.construct.fields) |field| last[field] = end;
+            if (s.op.construct.literal) |lit| for (lit.inputs) |id| {
+                last[id] = end;
+            };
+            for (s.op.construct.parents.items) |parent| {
+                last[parent.callee] = end;
+                for (parent.fields) |field| last[field] = end;
+            }
+        }
+    }
+
+    pub fn directEnumeration(s: *const Step) bool {
+        return s.op == .enumeration and s.op.enumeration == .next and s.y != undef;
+    }
+
     pub fn enumeratedRead(s: *const Step) bool {
         return s.op == .keyed and s.z != undef;
+    }
+
+    // These steps can miss before publishing an effect. Call markers
+    // only count inlined operations and carry no live JS frame.
+    fn replayable(s: *const Step) bool {
+        return switch (s.op) {
+            .target, .object, .number, .string, .field, .global, .captured, .lexical, .arithmetic, .select, .number_truth, .verified_call, .tail_transfer, .forwarded_call, .projected_return, .elided, .compare, .identity, .reference, .builtin, .math, .test_value => true,
+            else => false,
+        };
     }
 
     fn changesLayout(s: *const Step) bool {
@@ -644,6 +719,9 @@ pub const Graph = struct {
     a: Allocator,
     owner: *bc.Program,
     pc: Index,
+    // A chain of calls commits only the last result. Earlier results must
+    // stay private and be dead by this continuation.
+    next_pc: Index = bc.none,
     // Feedback and retries are keyed to the JS body even when the first
     // entry guard checks an outer Function.prototype.call.
     root: *bc.Code,
@@ -692,16 +770,20 @@ pub const Graph = struct {
     entry_slots: ?struct { id: Id, first: *const Field } = null,
 
     pub fn analyze(a: Allocator, caller: *const bc.Code, pc: Index, site: bc.Inst, vm: *const @import("vm.zig").Engine) error{OutOfMemory}!?Graph {
-        return analyzeSite(a, caller, pc, site, null, vm);
+        return analyzeWithLocals(a, caller, pc, site, vm, .{});
+    }
+
+    pub fn analyzeWithLocals(a: Allocator, caller: *const bc.Code, pc: Index, site: bc.Inst, vm: *const @import("vm.zig").Engine, locals: LocalFacts) error{OutOfMemory}!?Graph {
+        return analyzeSite(a, caller, pc, site, null, vm, locals);
     }
 
     pub fn analyzeForward(a: Allocator, caller: *const bc.Code, pc: Index, target: *bc.Code, vm: *const @import("vm.zig").Engine) error{OutOfMemory}!?Graph {
         const call = caller.insts[pc];
         const site = forwardSite(call, target) orelse return null;
-        return analyzeSite(a, caller, pc, site, call, vm);
+        return analyzeSite(a, caller, pc, site, call, vm, .{});
     }
 
-    fn analyzeSite(a: Allocator, caller: *const bc.Code, pc: Index, site: bc.Inst, forwarded: ?bc.Inst, vm: *const @import("vm.zig").Engine) error{OutOfMemory}!?Graph {
+    fn analyzeSite(a: Allocator, caller: *const bc.Code, pc: Index, site: bc.Inst, forwarded: ?bc.Inst, vm: *const @import("vm.zig").Engine, locals: LocalFacts) error{OutOfMemory}!?Graph {
         if (site.op != .call and site.op != .construct) return null;
         if (site.d == bc.none or site.e > recovery.max_regs or (site.op == .construct and site.e == recovery.max_regs)) return null;
         const root = site.callTarget() orelse return null;
@@ -758,9 +840,27 @@ pub const Graph = struct {
             },
             error.OutOfMemory => return error.OutOfMemory,
         };
+        if (forwarded == null) if (g.nextCall(caller, site, locals)) |consumer| {
+            g.followCalls(caller, consumer, locals) catch |err| switch (err) {
+                // The attempt can change field definitions and guards.
+                // Rebuild the first call in the original bounded buffers.
+                error.Unsupported => {
+                    g = seed;
+                    g.build(site, null) catch |again| switch (again) {
+                        error.Unsupported => return null,
+                        error.OutOfMemory => return error.OutOfMemory,
+                    };
+                },
+                error.OutOfMemory => return error.OutOfMemory,
+            };
+        };
         const original = g.steps.items;
         if (g.loops != 0) try g.schedule(vm.realm);
-        try g.combineFieldChoices(original);
+        if (g.next_pc == bc.none) {
+            try g.combineFieldChoices(original);
+            try g.elideConstructors();
+            try @import("jit_discard.zig").run(&g);
+        }
         g.allocate();
         if (g.slots > max_slots) return null;
         if (g.loops != 0) g.pinReceivers(original);
@@ -799,7 +899,7 @@ pub const Graph = struct {
                 if (next.op == .property and next.op.property == method.property and next.x == s.result)
                     scores[s.result] = 1;
             },
-            .put_element, .test_value => {},
+            .literal_select, .argument_index, .put_element, .test_value => {},
             .target, .alternate, .object, .same_receiver, .number, .string, .property, .prototype, .dense_guard, .global, .captured, .arithmetic, .word_test, .select, .number_select, .number_truth, .verified_call, .forwarded_call, .tail_transfer, .protector, .elided, .back, .copy, .edge, .join, .compare, .identity, .reference, .builtin, .receiver_test, .tail_invoke, .exit => {},
             else => return,
         };
@@ -902,6 +1002,7 @@ pub const Graph = struct {
         head: Id = none,
         base: Id = none,
         alias: Id = undef,
+        distinct: Id = undef,
         prototype: Id = undef,
         proof: bool = false,
         capture: bool = false,
@@ -1148,6 +1249,18 @@ pub const Graph = struct {
         g.guards_removed += 1;
     }
 
+    // A closure can itself come from a hoisted load. An earlier guard
+    // for that exact value moves to the same preheader, before its uses.
+    // A guard left on one arm of the loop cannot authorize a cell read.
+    fn entryTarget(g: *const Graph, loop: *const Loop, prev: Id, callee: Id, move: []const Move, checks: []const Id) ?*bc.Code {
+        const source = g.scheduledSource(callee);
+        const earlier = checks[source];
+        if (earlier != none and move[earlier].head == loop.start) return g.steps.items[earlier].op.target;
+        if (source >= loop.incoming) return null;
+        const proof = g.calleeProof(prev, source) orelse return null;
+        return if (proof.op == .target) proof.op.target else null;
+    }
+
     /// Schedule binding and property loads and their checks in the
     /// outermost safe preheader. No successful operation can run JS.
     /// Check all stores in the loop, including nested calls and paths
@@ -1196,6 +1309,7 @@ pub const Graph = struct {
             var field_count: usize = 0;
             var arrays_checked: [registers / 2]Id = undefined;
             var array_count: usize = 0;
+            var numeric_checks = std.StaticBitSet(max_values).empty;
             scan: for (body, i + 1..) |part, j| {
                 if (move[j].head != none) continue;
                 switch (part.op) {
@@ -1203,10 +1317,11 @@ pub const Graph = struct {
                         // Reading the cell dereferences the actual closure.
                         // Its code guard must dominate loop entry, even if
                         // the original read was on a conditional arm.
-                        if (g.widen_numbers or writes.captures or part.x >= loop.incoming or live_bindings >= registers / 2) continue;
-                        const checked = g.calleeProof(s.prev, part.x) orelse continue;
+                        if (g.widen_numbers or writes.captures or live_bindings >= registers / 2) continue;
+                        if (part.x >= loop.incoming and origins[part.x] != loop.start) continue;
+                        const checked = g.entryTarget(loop, s.prev, part.x, move, &target_checks) orelse continue;
                         const state = part.before orelse continue;
-                        if (checked.op != .target or checked.op.target != state.code) continue;
+                        if (checked != state.code) continue;
                         origins[part.result] = loop.start;
                         live_bindings += 1;
                     },
@@ -1261,8 +1376,19 @@ pub const Graph = struct {
                         // available and whose shape and value stay fixed.
                         if (g.widen_numbers or !stable_entry or p.inherited != null or p.alternatives.len != 0) continue;
                         if (part.x >= loop.incoming and origins[part.x] != loop.start) continue;
-                        if (writes.affectsLoop(body, p.key)) continue;
                         const base = g.scheduledSource(part.x);
+                        // Compare the live objects before the first iteration.
+                        // Different SSA values alone do not rule out aliases.
+                        const writer = switch (writes.writerFor(body, p.key)) {
+                            .absent => undef,
+                            .unknown => continue,
+                            .receiver => |id| blk: {
+                                if (id >= loop.incoming and origins[id] != loop.start) continue;
+                                const other = g.scheduledSource(id);
+                                if (other == base) continue;
+                                break :blk other;
+                            },
+                        };
                         for (fields[0..field_count]) |k| {
                             const first = steps[k];
                             if (move[k].base != base or !std.mem.eql(u8, first.op.field.key, p.key)) continue;
@@ -1273,12 +1399,19 @@ pub const Graph = struct {
                             origins[part.result] = loop.start;
                             continue :scan;
                         }
-                        if (g.entryRead(s.prev, &part)) |id| {
-                            try g.reuseEntry(&move[j], loop, &part, id);
-                            origins[part.result] = loop.start;
-                            continue;
+                        if (writer == undef) {
+                            if (g.entryRead(s.prev, &part)) |id| {
+                                try g.reuseEntry(&move[j], loop, &part, id);
+                                origins[part.result] = loop.start;
+                                continue;
+                            }
                         }
                         if (field_count == fields.len) continue;
+                        if (writer != undef) {
+                            if (steps.len + proofs + 1 >= g.steps.capacity) continue;
+                            move[j].distinct = writer;
+                            proofs += 1;
+                        }
                         move[j].base = base;
                         fields[field_count] = @intCast(j);
                         field_count += 1;
@@ -1307,7 +1440,7 @@ pub const Graph = struct {
                         // The length and element can come from different
                         // inlined functions, even on opposite sides of
                         // the loop header. Match the exact array ID.
-                        const bound = if (minimum == 0 and part.insertion == null) g.inductionBound(loop, &part) else null;
+                        const bound = if (minimum == 0 and part.insertion == null) g.inductionBound(loop, .{ .access = &part }) else null;
                         if (bound != null and !bound.?.inclusive and try g.coverLength(loop, move, fields[0..field_count], part.x, bound.?.id)) {
                             g.proveDense(&steps[j], true);
                             continue;
@@ -1364,8 +1497,8 @@ pub const Graph = struct {
                         const site = state.code.insts[state.pc];
                         // For a forwarded constructor the auxiliary target
                         // describes its initializer. Moving the exact code
-                        // guard leaves the prototype and live initializer
-                        // checks on each allocation.
+                        // guard still leaves the prototype and initializer
+                        // checks on each allocation that materializes.
                         if (site.op == .construct) {
                             if (!stable_entry or site.callTarget() != part.op.target) continue;
                         } else if (site.op != .call or site.extra_targets != 0) continue;
@@ -1390,7 +1523,47 @@ pub const Graph = struct {
                         };
                         target_checks[source] = @intCast(j);
                     },
-                    .number => if (origins[part.x] != loop.start) continue,
+                    .construct => |alloc| {
+                        // Reserve a check only after proving the constructor
+                        // target on every path into this loop. A write to a
+                        // prototype or a forwarding method cancels the proof.
+                        if (g.tier_controls or !stable_entry or part.alternate != null or part.y != undef or
+                            part.result == g.result or part.result == g.construction_receiver or alloc.program != .instance or
+                            alloc.parents.items.len != 0 or alloc.literal != null or
+                            proofs + steps.len + 1 >= g.steps.capacity) continue;
+                        const state = part.before orelse continue;
+                        const site = state.code.insts[state.pc];
+                        if (site.op != .construct) continue;
+                        const checked = g.entryTarget(loop, s.prev, part.x, move, &target_checks) orelse continue;
+                        if (checked != site.callTarget()) continue;
+                        if (writes.affects("prototype")) continue;
+                        if (alloc.program.instance.forwarded) |*method| {
+                            if (writes.affects("apply") or writes.affects(method.key)) continue;
+                        }
+                        move[j].head = loop.start;
+                        proofs += 1;
+                        continue;
+                    },
+                    .number => {
+                        if (origins[part.x] != loop.start) continue;
+                        numeric_checks.set(part.x);
+                    },
+                    .arithmetic => |op| {
+                        // Operands must be ready and numeric at entry.
+                        // A type check inside a conditional arm cannot
+                        // justify speculative arithmetic before the loop.
+                        if (g.widen_numbers or part.branch != null or part.alternate != null) continue;
+                        switch (op) {
+                            .add, .sub, .mul, .div => {},
+                            else => continue,
+                        }
+                        for ([_]Id{ part.x, part.y }) |id| {
+                            if (g.numericLiteral(id)) continue;
+                            if (id >= loop.incoming and origins[id] != loop.start) continue :scan;
+                            if (g.kinds.items[id] != .number and !numeric_checks.isSet(id)) continue :scan;
+                        }
+                        origins[part.result] = loop.start;
+                    },
                     else => continue,
                 }
                 move[j].head = loop.start;
@@ -1401,17 +1574,22 @@ pub const Graph = struct {
         for (g.aliases.items) |alias| {
             if (immediates.isSet(alias.id)) immediates.set(alias.source);
         }
-        const scheduled = try g.a.alloc(Step, steps.len + proofs - g.carried - g.aliases.items.len);
+        // In addition to promoted loop loads, a factory can leave
+        // several dead stores. Count every omitted step exactly once.
+        const scheduled = try g.a.alloc(Step, steps.len + proofs - g.aliases.items.len);
         var dest: usize = 0;
         var omitted: usize = 0;
         for (steps, 0..) |s, i| {
-            if (s.op == .elided) continue;
+            if (s.op == .elided) {
+                omitted += 1;
+                continue;
+            }
             if (s.op == .number and g.numericLiteral(s.x)) {
                 omitted += 1;
                 g.guards_removed += 1;
                 continue;
             }
-            if (move[i].head != none and move[i].dense == null) {
+            if (move[i].head != none and move[i].dense == null and s.op != .construct) {
                 if (move[i].proof) {
                     scheduled[dest] = s;
                     scheduled[dest].result = undef; // Check only. The slot is already loaded.
@@ -1438,6 +1616,16 @@ pub const Graph = struct {
                 }
                 for (steps[i + 1 .. loop.end], i + 1..) |part, j| {
                     if (move[j].head != i) continue;
+                    if (part.op == .construct) {
+                        part.op.construct.check_at = @intCast(dest);
+                        scheduled[dest] = .{ .op = .elided, .before = loop.entry };
+                        dest += 1;
+                        continue;
+                    }
+                    if (move[j].distinct != undef) {
+                        scheduled[dest] = .{ .op = .same_receiver, .invert = true, .x = move[j].base, .y = move[j].distinct, .before = loop.entry };
+                        dest += 1;
+                    }
                     if (move[j].dense) |minimum| {
                         scheduled[dest] = .{ .op = .{ .dense_guard = minimum }, .x = move[j].base, .before = loop.entry };
                         dest += 1;
@@ -1478,18 +1666,7 @@ pub const Graph = struct {
                         // ones. Match SSA identities after aliasing. A
                         // narrower layout set still needs its own test.
                         const input = move[j].base;
-                        for (scheduled[start..dest]) |prior| {
-                            if (prior.op != .field or g.scheduledSource(prior.x) != input) continue;
-                            if (field.check_object) {
-                                field.check_object = false;
-                                g.guards_removed += 1;
-                            }
-                            if (field.shapes.covers(prior.op.field.shapes)) {
-                                field.check_shape = false;
-                                g.guards_removed += 1;
-                                break;
-                            }
-                        }
+                        g.reuseFieldChecks(field, input, scheduled[start..dest]);
                         field.check_backing = move[j].check_backing;
                         scheduled[dest].op = .{ .field = field };
                     }
@@ -1515,7 +1692,7 @@ pub const Graph = struct {
                 }
                 const checks = scheduled[start..dest];
                 const body = steps[i + 1 .. loop.end];
-                try g.refineBarriers(s.prev, checks, body);
+                try g.refineStores(s.prev, checks, body);
                 if (!loop.effects.resize) g.refineBounds(loop, checks, body);
             }
             scheduled[dest] = s;
@@ -1529,7 +1706,7 @@ pub const Graph = struct {
     // Scheduling can specialize a global index or loop limit. Strengthen
     // the check on its exact array only after the expected values and
     // aliases are installed. Keep the hole test at the actual access.
-    fn refineBounds(g: *Graph, loop: *const Loop, checks: []Step, body: []Step) void {
+    fn refineBounds(g: *Graph, loop: *Loop, checks: []Step, body: []Step) void {
         std.debug.assert(!loop.effects.resize);
         var candidate: ?*Step = null;
         var best: usize = 1;
@@ -1552,13 +1729,13 @@ pub const Graph = struct {
                 best = reads;
             }
         }
-        // Charge the saved register to a long scan with repeated
-        // reads. The preheader dominates each use and the loop cannot
+        // Prefer a long scan with repeated reads. The preheader
+        // dominates each use and the loop cannot
         // replace or shrink this buffer. An in-place insertion into
         // spare capacity can grow it, so the old length is only a
         // lower bound. A newly reached slot uses ordinary recovery.
         if (g.pins_backing or loop.entry.code.peak_backedges < 16) return;
-        const guard = candidate orelse return;
+        const guard = candidate orelse return g.selectScan(loop, checks, body);
         g.pins_backing = true;
         guard.backing = 0;
         for (body) |*s| {
@@ -1571,11 +1748,48 @@ pub const Graph = struct {
         }
     }
 
+    // Start a cursor on a checked backing store only for a zero-based
+    // walk with unit steps. The check must dominate the backedge even on
+    // paths that skip the load. Keep the JS index for uses and recovery.
+    fn selectScan(g: *Graph, loop: *Loop, checks: []Step, body: []Step) void {
+        for (body) |s| if (s.op == .header or s.op == .back) return;
+        for (loop.phi) |carry| {
+            if (g.sources.items[carry.input].fixedIndex() != 0) continue;
+            const index = carry.result;
+            const bound = g.inductionBound(loop, .{ .backedge = index }) orelse continue;
+            if (bound.inclusive) continue;
+            const length = for (checks) |*s| {
+                if (s.result == bound.id and s.op == .field and s.alternate == null) break s;
+            } else continue;
+            const p = length.op.field;
+            if (!p.check_backing or p.entry.shape != shapes.array or
+                p.alternatives.len != 0 or p.inherited != null) continue;
+            const base = g.scheduledSource(length.x);
+            var used = false;
+            for (body) |*s| {
+                if (s.op != .element or s.y != index or !s.checked or !s.array_proven or
+                    s.op.element.check_object or s.insertion != null or g.scheduledSource(s.x) != base) continue;
+                s.backing = 0;
+                s.at_cursor = true;
+                used = true;
+            }
+            if (!used) continue;
+            g.pins_backing = true;
+            loop.advance_backing = true;
+            length.backing = 0;
+            for (body) |*s| {
+                if (s.op == .compare and s.op.compare == .lt and s.x == index and s.y == length.result)
+                    s.backing = 0;
+            }
+            return;
+        }
+    }
+
     // A single integral recurrence proves the lower bound. Only a
     // dominating comparison with a finite upper bound can remove both
     // the numeric conversion check and the backing length check.
     fn inductionLimit(g: *const Graph, loop: *const Loop, access: *const Step) ?u32 {
-        const bound = g.inductionBound(loop, access) orelse return null;
+        const bound = g.inductionBound(loop, .{ .access = access }) orelse return null;
         const limit = g.sources.items[bound.id].fixedIndex() orelse return null;
         return if (bound.inclusive) limit else std.math.sub(u32, limit, 1) catch null;
     }
@@ -1615,8 +1829,13 @@ pub const Graph = struct {
         return .{ .id = if (cmp.x == id) cmp.y else cmp.x, .inclusive = inclusive == outcome };
     }
 
-    fn inductionBound(g: *const Graph, loop: *const Loop, access: *const Step) ?Bound {
-        const index = access.y;
+    const BoundUse = union(enum) { access: *const Step, backedge: Id };
+
+    fn inductionBound(g: *const Graph, loop: *const Loop, use: BoundUse) ?Bound {
+        const index = switch (use) {
+            .access => |access| access.y,
+            .backedge => |id| id,
+        };
         const carry = for (loop.phi) |p| {
             if (p.result == index or p.next == index) break p;
         } else return null;
@@ -1630,6 +1849,7 @@ pub const Graph = struct {
         const delta = if (update.x == carry.result) update.y else if (!down and update.y == carry.result) update.x else return null;
         const stride = g.sources.items[delta].fixedIndex() orelse return null;
         const updated = carry.next == index;
+        if (use == .backedge and (down or updated or stride != 1)) return null;
         if (down) {
             if (stride == 0) return null;
         } else {
@@ -1641,7 +1861,10 @@ pub const Graph = struct {
             const first: f64 = if (updated) -@as(f64, @floatFromInt(stride)) else 0;
             if (!(x >= first and x < std.math.maxInt(u32) and @trunc(x) == x)) return null;
         }
-        var at = access.prev;
+        var at = switch (use) {
+            .access => |access| access.prev,
+            .backedge => steps[loop.end].prev,
+        };
         while (at != none and at > loop.start) : (at = steps[at].prev) {
             const step = &steps[at];
             if (step.prev == none) continue;
@@ -1668,11 +1891,32 @@ pub const Graph = struct {
         return null;
     }
 
+    // Only a plain field load with a stable layout may move before
+    // the loop. It proves the same receiver's tag and a set of possible
+    // shapes, even if the value in a different slot changes each trip.
+    fn reuseFieldChecks(g: *Graph, field: *Field, input: Id, checks: []const Step) void {
+        for (checks) |prior| {
+            if (prior.op != .field or g.scheduledSource(prior.x) != input) continue;
+            if (field.check_object) {
+                field.check_object = false;
+                g.guards_removed += 1;
+            }
+            if (!field.check_shape) break;
+            if (field.shapes.covers(prior.op.field.shapes)) {
+                field.check_shape = false;
+                g.guards_removed += 1;
+                break;
+            }
+        }
+    }
+
+    // Reuse layout and GC proofs independently. Checking the receiver
+    // cannot stand in for a barrier on the next reference it receives.
     // A preheader can prove that a prior tagged write took its reference
     // path. Either its owner was already dirty or that write enrolled it.
     // Only a dominating store to the exact same owner suffices. There
     // is no intervening collection, even on a successful backedge.
-    fn refineBarriers(g: *Graph, entry: Id, checks: []const Step, body: []Step) !void {
+    fn refineStores(g: *Graph, entry: Id, checks: []const Step, body: []Step) !void {
         if (checks.len == 0 or g.writes == 0) return;
         var objects = std.StaticBitSet(max_values).empty;
         for (checks) |s| switch (s.op) {
@@ -1689,13 +1933,22 @@ pub const Graph = struct {
             if (s.op == .store and s.op.store.barrier == .maybe and objects.isSet(s.y)) enrolled.set(s.x);
         }
         for (body) |*s| {
-            if (s.op != .store or s.op.store.barrier == .none) continue;
-            if (!enrolled.isSet(s.x) and !g.numericLiteral(s.y)) continue;
-            const field = try g.a.create(Field);
-            field.* = s.op.store.*;
-            field.barrier = .none;
-            s.op.store = field;
-            g.guards_removed += 1;
+            if (s.op != .store) continue;
+            const original = s.op.store;
+            var field = original.*;
+            if ((field.check_object or field.check_shape) and field.inherited == null and field.alternatives.len == 0) {
+                const input = g.scheduledSource(s.x);
+                if (objects.isSet(input)) g.reuseFieldChecks(&field, input, checks);
+            }
+            if (field.barrier != .none and (enrolled.isSet(s.x) or g.numericLiteral(s.y))) {
+                field.barrier = .none;
+                g.guards_removed += 1;
+            }
+            if (field.check_object == original.check_object and field.check_shape == original.check_shape and
+                field.barrier == original.barrier) continue;
+            const refined = try g.a.create(Field);
+            refined.* = field;
+            s.op.store = refined;
         }
     }
 
@@ -1871,10 +2124,14 @@ pub const Graph = struct {
     fn fuseNumberSelects(g: *Graph, last: []Id) void {
         const steps = g.steps.items;
         for (steps[0 .. steps.len - 1], 0..) |*s, i| {
-            if (s.op != .number_truth or last[s.result] != i + 2) continue;
+            if ((s.op != .number_truth and s.op != .identity) or last[s.result] != i + 2 or s.branch != null) continue;
             const use = &steps[i + 1];
             if (use.op != .select or use.x != s.result or use.y == s.result or use.z == s.result) continue;
-            use.op = .number_select;
+            if (s.op == .identity) {
+                const key = g.sources.items[s.y];
+                if (key != .literal or !key.literal.isNumber()) continue;
+                use.op = .{ .literal_select = key.literal };
+            } else use.op = .number_select;
             use.x = s.x;
             if (s.invert) std.mem.swap(Id, &use.y, &use.z);
             last[s.x] = @max(last[s.x], @as(Id, @intCast(i + 2)));
@@ -1904,7 +2161,130 @@ pub const Graph = struct {
         }
     }
 
-    fn keepRecipe(last: []Id, saved: ?*const recovery.State, end: Id) void {
+    // Reject anything that can publish an identity. After field forwarding
+    // the only remaining uses may be prototype checks and bailout recipes.
+    // The same scan accounts for helpers, merged paths and loop aliases.
+    fn elideConstructors(g: *Graph) !void {
+        if (g.tier_controls) return;
+        const steps = g.steps.items;
+        for (steps) |s| {
+            if (s.op == .construct and s.result != g.result and s.result != g.construction_receiver) break;
+        } else return;
+        var concrete: [max_values]Id = @splat(0);
+        var last: [max_values]Id = @splat(0);
+        concrete[g.result] = 1;
+        concrete[g.construction_receiver] = 1;
+        concrete[undef] = 1;
+        for (g.aliases.items) |alias| {
+            concrete[alias.source] = 1;
+            concrete[alias.id] = 1;
+        }
+        for (steps, 0..) |*s, i| {
+            const end: Id = @intCast(i + 1);
+            // A chain restarts from its unchanged input registers.
+            if (g.next_pc == bc.none) keepRecipe(&last, s.before, end);
+            if (s.op == .property) last[s.x] = end else concrete[s.x] = 1;
+            // A previous constructor's prototype is only a shortcut.
+            if (s.op != .construct) concrete[s.y] = 1;
+            concrete[s.z] = 1;
+            s.keepInputs(&concrete, 1);
+            switch (s.op) {
+                .join => |join| {
+                    var edge: ?*Edge = join.edges;
+                    while (edge) |e| : (edge = e.next) {
+                        for (e.slots, join.results) |id, result| if (result != undef) {
+                            concrete[id] = 1;
+                        };
+                    }
+                },
+                .header, .back => |loop| for (loop.phi) |phi| {
+                    concrete[phi.input] = 1;
+                    concrete[phi.next] = 1;
+                },
+                else => {},
+            }
+        }
+        // Work backwards so we can cross a later constructor only
+        // after proving it needs no allocation. Replacing a snapshot
+        // may extend the lifetime of an earlier virtual receiver.
+        var elided = std.StaticBitSet(max_values).empty;
+        var i = steps.len;
+        while (i != 0) {
+            i -= 1;
+            const s = &steps[i];
+            if (s.op != .construct) continue;
+            const alloc = s.op.construct;
+            if (concrete[s.result] != 0 or s.before == null or s.alternate != null or
+                alloc.program != .instance or alloc.literal != null or alloc.parents.items.len != 0) continue;
+            const end = @max(i + 1, last[s.result]);
+            const uses = steps[i + 1 .. end];
+            alloc.prototype_guard = g.canReplay(s, uses) orelse continue;
+            keepRecipe(&last, s.before, @intCast(end));
+            elided.set(s.result);
+            alloc.fields = &.{};
+            for (uses) |*use| {
+                if (use.before != null) use.before = s.before;
+                if (use.op == .property and use.x == s.result) {
+                    const p = try g.a.create(Property);
+                    p.* = use.op.property.*;
+                    p.validated = true;
+                    use.op = .{ .property = p };
+                }
+            }
+        }
+        // priorInstance proved the same checks on a dominating new.
+        // A virtual predecessor leaves its prototype in the result slot.
+        for (steps) |*s| if (s.op == .construct) {
+            const alloc = s.op.construct;
+            alloc.prior_is_prototype = elided.isSet(s.y);
+            if (alloc.check_at != none) {
+                // A zero-trip miss resumes at loop entry. Keep dynamic
+                // counters at the original call and any additional
+                // inherited-slot guard inside the loop.
+                const check = &steps[alloc.check_at];
+                if (alloc.prototype_guard == 0) {
+                    check.* = .{ .op = s.op, .x = s.x, .result = s.result, .before = check.before };
+                    s.* = .{ .op = .{ .verified_constructor = alloc.program.instance.forwarded != null }, .prev = s.prev };
+                    g.hoisted += 1;
+                } else {
+                    check.before = null;
+                    alloc.check_at = none;
+                }
+            }
+        };
+    }
+
+    // A failed guard can replay the original new with its already evaluated
+    // operands until the first effect or control split. A real allocation
+    // can be the final use because it can fail only before publication.
+    // A virtual one only checks its constructor and prototype.
+    fn canReplay(g: *const Graph, s: *const Step, uses: []const Step) ?u32 {
+        var revision: u32 = 0;
+        for (uses, 0..) |*use, i| {
+            if (use.alternate != null) return null;
+            switch (use.op) {
+                .construct => |alloc| if (i + 1 != uses.len and alloc.prototype_guard == null) return null,
+                .property => |p| {
+                    if (use.x != s.result) continue;
+                    // The verifier proves exactly which own fields would
+                    // be created. A live prototype revision then guards
+                    // an inherited slot without a receiver shape check.
+                    if (use.result == undef or use.y != undef or use.before == null or
+                        (p.validated and g.next_pc == bc.none) or p.shape_dispatch or p.alternatives.len != 0 or
+                        p.path.layout == null or p.path.next != null or p.path.address == 0 or
+                        p.path.depth != 1 or p.path.links[0] == 0 or
+                        s.op.construct.initialField(p.key) != null) return null;
+                    if (g.method) |m| if (m.property == p) return null;
+                    if (revision != 0 and revision != p.path.links[0]) return null;
+                    revision = p.path.links[0];
+                },
+                else => if (!use.replayable()) return null,
+            }
+        }
+        return revision;
+    }
+
+    pub fn keepRecipe(last: []Id, saved: ?*const recovery.State, end: Id) void {
         var state = saved;
         while (state) |frame| : (state = frame.parent) {
             for (frame.slots) |binding| last[binding.id] = @max(last[binding.id], end);
@@ -2039,8 +2419,10 @@ pub const Graph = struct {
             const end: Id = @intCast(i + 1);
             if (s.result != undef) defined[s.result] = end;
             switch (s.op) {
-                .construct, .new_literal, .enumeration, .copy_record, .descriptor_store, .memo, .reduction, .concat, .join_read, .resize, .membership, .builtin_op, .array_method, .metadata, .numeric_call, .transition => {
-                    if (s.op != .resize or s.op.resize != .pop_pushed) {
+                .construct, .new_literal, .enumeration, .copy_record, .descriptor_store, .memo, .dense_sum, .reduction, .concat, .join_read, .resize, .membership, .builtin_op, .replace_literal, .array_method, .metadata, .numeric_call, .transition => {
+                    if ((s.op != .resize or s.op.resize != .pop_pushed) and !s.directEnumeration() and
+                        !(s.op == .construct and s.op.construct.reusePrototype()))
+                    {
                         helpers[calls] = end;
                         calls += 1;
                     }
@@ -2058,22 +2440,7 @@ pub const Graph = struct {
             last[s.x] = end;
             last[s.y] = end;
             last[s.z] = end;
-            if (s.op == .array_method) {
-                for (s.op.array_method.arguments) |arg| last[arg] = end;
-            }
-            if (s.op == .new_literal) {
-                for (s.op.new_literal) |field| last[field] = end;
-            }
-            if (s.op == .construct) {
-                for (s.op.construct.fields) |field| last[field] = end;
-                if (s.op.construct.literal) |lit| for (lit.inputs) |id| {
-                    last[id] = end;
-                };
-                for (s.op.construct.parents.items) |parent| {
-                    last[parent.callee] = end;
-                    for (parent.fields) |field| last[field] = end;
-                }
-            }
+            s.keepInputs(&last, end);
             keepRecipe(&last, s.before, end);
             if (s.op == .edge) s.op.edge.jump_end = end;
             if (s.op == .header) {
@@ -2140,11 +2507,11 @@ pub const Graph = struct {
             // only temporaries needed beyond it, including exit recipes
             // and invariants that remain live across the backedge.
             switch (s.op) {
-                .type_is, .typeof, .strict, .checked_eq, .numeric_call, .test_value, .memo, .reduction, .construct, .new_literal, .enumeration, .copy_record, .descriptor_store, .concat, .join_read, .resize, .put_element, .transition, .membership, .builtin_op, .array_method, .metadata, .wide => {
+                .type_is, .typeof, .strict, .checked_eq, .numeric_call, .test_value, .memo, .dense_sum, .reduction, .construct, .new_literal, .enumeration, .copy_record, .descriptor_store, .concat, .join_read, .resize, .put_element, .transition, .membership, .builtin_op, .replace_literal, .array_method, .metadata, .wide, .keyed => {
                     // Fallible calls read their operands and reconstruct
                     // the current instruction from the same spill area.
                     const stop = switch (s.op) {
-                        .memo, .reduction, .construct, .new_literal, .enumeration, .copy_record, .descriptor_store, .concat, .join_read, .resize, .put_element, .transition, .membership, .builtin_op, .array_method, .metadata, .wide, .checked_eq => now,
+                        .memo, .dense_sum, .reduction, .construct, .new_literal, .enumeration, .copy_record, .descriptor_store, .concat, .join_read, .resize, .put_element, .transition, .membership, .builtin_op, .replace_literal, .array_method, .metadata, .wide, .checked_eq, .keyed => now,
                         else => now + 1,
                     };
                     for (free[0..registers], 0..) |end, slot| if (end >= stop) {
@@ -2296,7 +2663,7 @@ pub const Graph = struct {
                 if (!g.eligible(g.root)) return error.Unsupported;
                 const returned = try g.enter(site, callee, undef, args[0..site.e], null, 1, false);
                 const receiver = g.construction_receiver;
-                if (g.calls <= 1 or receiver == undef) return error.Unsupported;
+                if (receiver == undef) return error.Unsupported;
                 // Use a known object return as-is and substitute the
                 // receiver for known primitive results, including undefined.
                 g.result = switch (g.known(returned)) {
@@ -2390,6 +2757,134 @@ pub const Graph = struct {
                 }
                 return error.Unsupported;
             }
+        }
+    }
+
+    // Some factories create a record with placeholders, then set every
+    // field in order. Finish the allocation at the last write, before
+    // building the caller. Later reads can then use the final values.
+    fn finishResult(g: *Graph, result: Id) Error!void {
+        const steps = g.steps.items;
+        if (g.tier_controls or result == g.construction_receiver or steps.len == 0 or
+            g.cursor != steps.len - 1) return;
+        const end = steps.len - 1;
+        if (steps[end].op != .store or steps[end].x != result) return;
+        var i = end;
+        while (i > 0) {
+            i -= 1;
+            const step = steps[i];
+            if (step.result == result) break;
+            if (step.op != .store and step.op != .field and step.op != .number and
+                step.op != .arithmetic and step.op != .elided) return;
+        }
+        const initial = steps[i];
+        if (initial.op != .construct or initial.result != result or initial.alternate != null or initial.before == null) return;
+        const alloc = initial.op.construct;
+        if (alloc.program != .instance or alloc.parents.items.len != 0 or alloc.literal != null) return;
+        const p = &alloc.program.instance;
+        if (p.count < 2 or p.count > shapes.inline_count or p.count != alloc.fields.len) return;
+        var fields: [shapes.inline_count]Id = undefined;
+        var n: usize = 0;
+        for (steps[i + 1 ..]) |use| {
+            if (use.branch != null or use.alternate != null or use.y == result or use.z == result) return;
+            switch (use.op) {
+                .field, .number, .arithmetic, .elided => if (use.x == result) return,
+                .store => |field| {
+                    if (use.x != result or n == p.count or g.kinds.items[use.y] != .number or
+                        !std.mem.eql(u8, field.key, p.names[n])) return;
+                    fields[n] = use.y;
+                    n += 1;
+                },
+                else => return,
+            }
+        }
+        if (n != p.count) return;
+        alloc.fields = try g.a.dupe(Id, fields[0..n]);
+        p.numbers = (@as(u8, 1) << @intCast(n)) - 1;
+        // The constructor still checks the real prototype and field
+        // permissions. Any earlier guard miss must run the original new
+        // before a getter or a coercion can observe the receiver.
+        for (steps[i..end]) |*step| {
+            if (step.op == .construct or step.op == .store) {
+                step.* = .{ .op = .elided, .prev = step.prev };
+            } else if (step.before != null) step.before = initial.before;
+        }
+        const prev = steps[end].prev;
+        steps[end] = initial;
+        steps[end].prev = prev;
+    }
+
+    fn finalConstructor(g: *const Graph) ?usize {
+        const steps = g.steps.items;
+        if (steps.len == 0) return null;
+        const last = steps[steps.len - 1];
+        return if (last.op == .construct and last.result == g.result) steps.len - 1 else null;
+    }
+
+    const Consumer = @import("jit_consumer.zig");
+
+    fn nextCall(g: *const Graph, caller: *const bc.Code, site: bc.Inst, locals: LocalFacts) ?Consumer {
+        if (site.op != .call or site.tail or site.evalScope() != null or g.tier_controls or g.reflect_arguments or g.partial_site != null or
+            g.loops != 0 or g.steps.items.len == 0 or caller.owner != g.owner or caller.insts[g.pc].extra_targets != 0 or
+            caller.regs > recovery.max_frame or caller.insts.len > max_work) return null;
+        if (g.finalConstructor() == null) return null;
+        return Consumer.after(caller, g.pc, 0, locals);
+    }
+
+    fn chainInput(g: *Graph, consumer: Consumer, reg: Index) Error!Id {
+        if (reg == bc.none) return undef;
+        if (consumer.forwarded & live.bit(reg) != 0) return g.result;
+        if (consumer.load) |arg| if (arg.dest == reg) return g.initialInput(arg.source);
+        return g.initialInput(reg);
+    }
+
+    // Inline at most two consecutive consumers into the same graph. A
+    // method load on a fresh receiver must be justified by the constructor's
+    // live prototype revision. The ordinary field forwarding pass then
+    // supplies the arguments without publishing an intermediate object.
+    fn followCalls(g: *Graph, caller: *const bc.Code, first: Consumer, locals: LocalFacts) Error!void {
+        const original = g.finalConstructor() orelse return error.Unsupported;
+        var consumer = first;
+        var prior = original;
+        for (0..2) |i| {
+            const call = caller.insts[consumer.pc];
+            if (!g.eligible(call.callTarget().?)) return error.Unsupported;
+            const callee = if (consumer.method) |read| blk: {
+                const key = caller.constants[read.e - 1];
+                if (!key.isString()) return error.Unsupported;
+                const cache = read.cache() orelse return error.Unsupported;
+                const path = try g.property(g.result, key, cache, false);
+                break :blk try g.define(.{ .op = .{ .property = path }, .x = g.result, .before = g.steps.items[prior].before }, .unknown);
+            } else try g.initialInput(call.b);
+            const receiver = try g.chainInput(consumer, call.c);
+            var args: [recovery.max_regs]Id = undefined;
+            for (args[0..call.e], call.d..) |*arg, reg| arg.* = try g.chainInput(consumer, @intCast(reg));
+            g.result = try g.enter(call, callee, receiver, args[0..call.e], null, 1, false);
+            g.next_pc = consumer.pc + 1;
+            prior = g.finalConstructor() orelse break;
+            if (i == 1) break;
+            consumer = Consumer.after(caller, consumer.pc, consumer.written, locals) orelse break;
+        }
+        // The final call writes the only externally visible register.
+        const facts = try live.analyze(g.a, caller, false);
+        const result = caller.insts[consumer.pc].a;
+        if (consumer.written & ~live.bit(result) & facts.slots.get(g.next_pc) != 0) return error.Unsupported;
+
+        // Every failing guard reruns the first call. Exclude effects,
+        // callbacks, loops, and all allocations except the final result.
+        for (g.steps.items) |s| {
+            if (s.alternate != null) return error.Unsupported;
+            switch (s.op) {
+                .property, .construct, .edge, .join, .exit => {},
+                else => if (!s.replayable()) return error.Unsupported,
+            }
+        }
+        try g.elideConstructors();
+        if (g.steps.items[original].op.construct.prototype_guard == null) return error.Unsupported;
+        for (g.steps.items, 0..) |*s, i| {
+            if (s.op == .construct and s.op.construct.prototype_guard == null) {
+                if (i + 1 != g.steps.items.len or s.result != g.result or s.before == null) return error.Unsupported;
+            } else s.before = null;
         }
     }
 
@@ -2660,8 +3155,9 @@ pub const Graph = struct {
                 .descriptor_store => |t| if (std.mem.eql(u8, t.key.bytes(), key)) {
                     return if (s.x == base) s.y else null;
                 },
-                .transition => |t| if (std.mem.eql(u8, t.key.bytes(), key)) {
-                    return if (s.x == base) s.y else null;
+                .transition => |t| {
+                    if (t.key.is(V.empty)) return null;
+                    if (std.mem.eql(u8, t.key.bytes(), key)) return if (s.x == base) s.y else null;
                 },
                 .store => |p| if (std.mem.eql(u8, p.key, key)) {
                     return if (s.x == base) s.y else null;
@@ -2671,8 +3167,10 @@ pub const Graph = struct {
                     const state = s.before.?;
                     const site = state.code.insts[state.pc];
                     if (site.op == .array) return if (std.mem.eql(u8, key, "length")) s.z else null;
+                    // A deferred field's operand can be a placeholder.
+                    if (site.slot == .literal_store) return null;
                     if (inputs.len != 0) {
-                        for (state.code.literals[site.d].names, inputs) |name, value_id| {
+                        for (state.code.tables().literals[site.d].names, inputs) |name, value_id| {
                             if (std.mem.eql(u8, key, name)) return value_id;
                         }
                     }
@@ -2725,7 +3223,7 @@ pub const Graph = struct {
                 },
                 .store => |p| if (std.mem.eql(u8, name, p.key)) return null,
                 .descriptor_store => |t| if (std.mem.eql(u8, name, t.key.bytes())) return null,
-                .transition => |t| if (std.mem.eql(u8, name, t.key.bytes())) return null,
+                .transition => |t| if (t.key.is(V.empty) or std.mem.eql(u8, name, t.key.bytes())) return null,
                 .global => |binding| {
                     if (!std.mem.eql(u8, name, binding.name)) continue;
                     g.guards_removed += 1;
@@ -2921,12 +3419,13 @@ pub const Graph = struct {
     /// An active loop must have blocked preheader layout proofs, or
     /// the receiver must be fresh on the current trip. Enforce this
     /// through nested bodies and enclosing loops alike.
-    fn transition(g: *Graph, site: *const bc.PropertyCache, base: Id, key: V, input: Id, before: *const recovery.State, own: ?*const Field) Error!void {
+    fn transition(g: *Graph, site: *const bc.PropertyCache, base: Id, key: V, index: Id, input: Id, before: *const recovery.State, own: ?*const Field) Error!void {
         const cache = site.paths orelse return error.Unsupported;
         const transition_plan = @import("jit_transition.zig");
+        std.debug.assert(key.is(V.empty) == (index != undef));
         if (!transition_plan.Plan.accepts(cache, key)) return error.Unsupported;
         var check: transition_plan.Check = .full;
-        var stable = cache.count == 1 and g.sources.items[base] == .spill;
+        var stable = !key.is(V.empty) and cache.count == 1 and g.sources.items[base] == .spill;
         var at = g.cursor;
         while (at != none) : (at = g.steps.items[at].prev) {
             const s = g.steps.items[at];
@@ -2952,6 +3451,7 @@ pub const Graph = struct {
             .op = .{ .transition = .{ .cache = cache, .key = key, .check = check, .own = own } },
             .x = base,
             .y = input,
+            .z = index,
             .before = before,
         });
         g.writes += 1;
@@ -3095,7 +3595,7 @@ pub const Graph = struct {
                 g.fields += 1;
                 return;
             }
-            if (write) return g.transition(site, base, key, f.slots[ins.c], before orelse return error.Unsupported, null);
+            if (write) return g.transition(site, base, key, undef, f.slots[ins.c], before orelse return error.Unsupported, null);
             const p: ?*const Property = if (site.paths == null and site.prototype.revision == 0) null else g.property(base, key, site, check_object) catch |err| switch (err) {
                 error.Unsupported => null,
                 else => return err,
@@ -3156,7 +3656,7 @@ pub const Graph = struct {
             else
                 null;
             if (set.n == 0) {
-                if (write) return g.transition(site, base, key, f.slots[ins.c], before orelse return error.Unsupported, null);
+                if (write) return g.transition(site, base, key, undef, f.slots[ins.c], before orelse return error.Unsupported, null);
                 const property_arm = inherited orelse {
                     // Feedback from another caller can describe an
                     // arm whose field requires an excluded layout.
@@ -3196,7 +3696,7 @@ pub const Graph = struct {
                 // transition still has to validate the live prototype
                 // chain and extensibility before creating the property.
                 if (check and ins.hasTransition() and before != null) {
-                    if (g.transition(site, base, key, f.slots[ins.c], before.?, field)) |_| {
+                    if (g.transition(site, base, key, undef, f.slots[ins.c], before.?, field)) |_| {
                         return;
                     } else |err| switch (err) {
                         error.Unsupported => {},
@@ -3387,6 +3887,21 @@ pub const Graph = struct {
         return id;
     }
 
+    // Feedback alone cannot prove the iterator has a compact key array.
+    // A successful start in the same graph proves that representation and
+    // captures the exact holder, even for a null prototype. A loop-carried
+    // or merged cursor with no such definition uses the checked helper.
+    fn enumHolder(g: *const Graph, cursor: Id) Id {
+        var at = g.cursor;
+        for (0..128) |_| {
+            if (at == none) break;
+            const s = &g.steps.items[at];
+            if (s.result == cursor) return if (s.op == .enumeration and s.op.enumeration == .start) s.x else undef;
+            at = s.prev;
+        }
+        return undef;
+    }
+
     // A successful compact enumeration yields keys in slot order. Require
     // the actual iterator and the non-done arm for this exact SSA key.
     // A different receiver, a join, a further step or a layout change
@@ -3494,6 +4009,26 @@ pub const Graph = struct {
             return;
         }
         const cache = use.cache() orelse return error.Unsupported;
+        if (write and index != undef and use.hasTransition() and cache.array_access == .mixed and !cache.runtime_key and !g.tier_controls) {
+            // Keep a read and a corresponding addition in the same region.
+            // The earlier read may be on a different branch. This is a
+            // profitability hint only. Both operations guard the live key.
+            var at = g.steps.items.len;
+            while (at != 0) {
+                at -= 1;
+                const step = &g.steps.items[at];
+                if (step.op != .keyed or step.y != index or step.enumeratedRead()) continue;
+                if (step.before) |state| {
+                    if (state.code == f.code and !step.op.keyed.dictionary and step.op.keyed.absence == null) break;
+                }
+            } else return error.Unsupported;
+            const input = if (use.c == ins.a) index else f.slots[use.c];
+            try g.transition(cache, base, V.empty, index, input, try f.save(g.a), null);
+            g.steps.items[at].op.keyed.refill = true;
+            f.slots[ins.a] = index;
+            f.pc += 1;
+            return;
+        }
         if (cache.runtime_key and (!write or cache.array_access != .dense)) {
             // Only an exact heap string can hit a key table. On a miss
             // resume before ToPropertyKey with the original operands.
@@ -3504,20 +4039,23 @@ pub const Graph = struct {
             f.pc += 1;
             return;
         }
+        const prior = g.priorShapes(base);
+        const array_proven = prior.n == 1 and prior.ids[0] == shapes.array;
         if (cache.array_access != .dense) {
-            // Optimizing a producer loop can leave a trailing fixed read
-            // without indexed feedback. An inlined array copy already
-            // proves the receiver kind. Keep the normal dynamic backing
-            // length and hole checks, including after a splice or shift.
+            // A hot loop may tier up before the trailing fixed read
+            // ever runs. Use a dominating shape check or an inlined
+            // copy to prove the array type. Keep bounds and hole checks.
             if (write or cache.array_access != .unseen or g.sources.items[index].fixedIndex() == null)
                 return error.Unsupported;
-            var producer = g.cursor;
-            while (producer != none) : (producer = g.steps.items[producer].prev) {
-                const step = &g.steps.items[producer];
-                if (step.result != base) continue;
-                if (step.op != .array_method or g.kinds.items[base] != .object) return error.Unsupported;
-                break;
-            } else return error.Unsupported;
+            if (!array_proven) {
+                var producer = g.cursor;
+                while (producer != none) : (producer = g.steps.items[producer].prev) {
+                    const step = &g.steps.items[producer];
+                    if (step.result != base) continue;
+                    if (step.op != .array_method or g.kinds.items[base] != .object) return error.Unsupported;
+                    break;
+                } else return error.Unsupported;
+            }
         }
         // A store through a possible alias kills the value but preserves
         // the bounds proof. A resize, including one on a different edge or
@@ -3572,8 +4110,6 @@ pub const Graph = struct {
         }
         try g.number(f, index);
         const check_object = g.known(base) != .object;
-        const prior = g.priorShapes(base);
-        const array_proven = prior.n == 1 and prior.ids[0] == shapes.array;
         if (!checked and array_proven) g.guards_removed += 1;
         const dense = Dense{
             .check_object = check_object,
@@ -3873,6 +4409,22 @@ pub const Graph = struct {
 
     const Branch = enum { both, taken, fallthrough };
 
+    fn nullTest(g: *Graph, id: Id, kind: Test, invert: bool) Error!Id {
+        std.debug.assert(kind != .truthy);
+        // Only the loose comparison can match an undetectable object.
+        // Keep the normal check for unknown values and internal sentinels.
+        const excluded = switch (g.known(id)) {
+            .number, .boolean, .string => true,
+            .object => kind != .loosely_null,
+            .unknown, .empty => false,
+        };
+        if (excluded) {
+            g.expressions_removed += 1;
+            return g.literal(V.boolean(invert));
+        }
+        return g.define(.{ .op = .{ .test_value = kind }, .x = id, .invert = invert }, .boolean);
+    }
+
     fn branch(g: *Graph, f: *Frame, ins: bc.Inst, list: *?*Edge) Error!Branch {
         const kind: Test = switch (ins.op) {
             .if_true, .if_false => .truthy,
@@ -3881,7 +4433,7 @@ pub const Graph = struct {
             else => unreachable,
         };
         const condition = f.slots[ins.a];
-        const pred = if (kind == .truthy) try g.truth(condition, false) else try g.define(.{ .op = .{ .test_value = kind }, .x = condition }, .boolean);
+        const pred = if (kind == .truthy) try g.truth(condition, false) else try g.nullTest(condition, kind, false);
         if (kind == .truthy and ins.c == 1) {
             if (ins.d != 0 and ins.e <= f.code.regs) @memset(f.slots[ins.e..f.code.regs], undef) else f.slots[ins.a] = undef;
         }
@@ -3911,7 +4463,7 @@ pub const Graph = struct {
                     const strict = ins.op == .strict_eq or ins.op == .strict_ne;
                     const kind: Test = if (!strict) .loosely_null else if (src.literal.is(V.nil)) .nil else .undef;
                     const invert = ins.op == .ne or ins.op == .strict_ne;
-                    f.slots[ins.a] = try g.define(.{ .op = .{ .test_value = kind }, .x = other, .invert = invert }, .boolean);
+                    f.slots[ins.a] = try g.nullTest(other, kind, invert);
                     return;
                 }
             },
@@ -3945,6 +4497,16 @@ pub const Graph = struct {
         if (@import("jit_equality.zig").strict(ins.op)) {
             const first = g.known(x);
             const second = g.known(y);
+            // Strict equality never converts operands. Only numbers
+            // (NaN) can compare unequal to themselves.
+            if (first != .unknown and first != .empty and second != .unknown and second != .empty and
+                (first != second or (x == y and first != .number)))
+            {
+                const equal = first == second;
+                f.slots[ins.a] = try g.literal(V.boolean(if (ins.op == .strict_eq) equal else !equal));
+                g.expressions_removed += 1;
+                return;
+            }
             if (first == .object or second == .object or first == .boolean or second == .boolean) {
                 // An object or boolean can only be strictly equal to the
                 // same tagged value, regardless of the other operand.
@@ -4090,9 +4652,9 @@ pub const Graph = struct {
                 alloc.program.instance.numbers |= @as(u8, 1) << @intCast(i);
         }
         if (child.pc != bc.none) {
-            var slots: u8 = 0;
+            var slots: numeric.FieldMask = 0;
             for (plan.fields[0..plan.num_fields], 0..) |field, i| {
-                if (field.current == child.result) slots |= @as(u8, 1) << @intCast(i);
+                if (field.current == child.result) slots |= @as(numeric.FieldMask, 1) << @intCast(i);
             }
             if (slots == 0) return error.Unsupported;
             const inputs = try g.a.alloc(Id, child.count);
@@ -4322,6 +4884,10 @@ pub const Graph = struct {
         while (at != none) : (at = g.steps.items[at].prev) {
             const step = g.steps.items[at];
             switch (step.op) {
+                // The same proof that permits reading a slot by cursor
+                // also proves ownership. builtinOperation still guards
+                // the evaluated method and any Function.prototype.call.
+                .enumeration => return if (g.enumerationCursor(receiver, key) != null) true else null,
                 .keyed => |access| if (step.x == receiver and step.y == key) {
                     return access.absence == null;
                 },
@@ -4335,7 +4901,7 @@ pub const Graph = struct {
                     if (step.op == .store) return null;
                 },
                 .join => |j| if (j.effects.layout or j.effects.keys != 0 or j.effects.resize or j.effects.descriptors or j.effects.elements) return null,
-                .elided, .object, .reference, .string, .number, .property, .primitive, .captured, .lexical, .global, .target, .builtin, .verified_call, .test_value, .compare, .identity, .edge => {},
+                .elided, .object, .reference, .string, .number, .property, .primitive, .captured, .lexical, .global, .target, .builtin, .verified_call, .test_value, .compare, .identity, .edge, .type_is, .typeof => {},
                 else => return null,
             }
         }
@@ -4349,13 +4915,20 @@ pub const Graph = struct {
         const info = ins.builtinCall();
         const kind = info.intrinsic;
         if (info.revision == 0 or info.via_call) return error.Unsupported;
-        const frames: u8 = if (kind == .sum_precise or kind == .own_call or kind == .regexp_test or kind == .typed_slice) 2 else 1;
+        const frames: u8 = switch (kind) {
+            .string_replace => 4,
+            .sum_precise, .own_call, .regexp_test, .typed_slice => 2,
+            else => 1,
+        };
+        if (depth + frames > max_logical_depth) return error.Unsupported;
         const before = try f.save(g.a);
         try g.guardCallee(.{ .op = .{ .builtin = info.revision }, .x = f.slots[ins.b], .before = before });
         g.depth = @max(g.depth, depth + frames);
         g.calls += frames;
         const recv = if (ins.c != bc.none) f.slots[ins.c] else undef;
         var first = if (ins.e >= 1) f.slots[ins.d] else undef;
+        if ((kind == .number_call and g.known(first) == .number) or
+            (kind == .boolean_call and g.known(first) == .boolean)) return first;
         if ((kind == .own_method and ins.e >= 1) or ((kind == .has_own or kind == .own_call) and ins.e >= 2)) {
             const method = kind == .own_method;
             const base = if (method) recv else first;
@@ -4387,13 +4960,14 @@ pub const Graph = struct {
             .op = .{ .builtin_op = kind },
             .x = recv,
             .y = first,
-            .z = if (ins.e >= 2) f.slots[ins.d + 1] else undef,
+            // lastIndexOf distinguishes a missing offset from undefined.
+            .z = if (ins.e >= 2) f.slots[ins.d + 1] else if (kind == .array_last_index_of) try g.literal(V.empty) else undef,
             .before = before,
         }, switch (kind) {
-            .sum_precise, .charCodeAt, .indexOf, .lastIndexOf => .number,
+            .number_call, .sum_precise, .charCodeAt, .indexOf, .lastIndexOf, .array_index_of, .array_last_index_of => .number,
             .codePointAt, .map_get, .regexp_exec => .unknown,
             .object_keys, .typed_slice, .map_set, .set_add => .object,
-            .slice, .substring, .substr, .trim, .trimStart, .trimEnd => .string,
+            .string_call, .string_replace, .slice, .substring, .substr, .trim, .trimStart, .trimEnd => .string,
             else => .boolean,
         });
     }
@@ -4663,6 +5237,83 @@ pub const Graph = struct {
         return result_id[0];
     }
 
+    fn absentArgument(g: *Graph, f: *Frame) Error!void {
+        if (!g.protectors.no_elements) return error.Unsupported;
+        try g.append(.{ .op = .{ .protector = .no_elements }, .before = try f.checkpoint(g.a) });
+    }
+
+    // Successful reads leave the list virtual. A miss must resume before
+    // the key conversion or inherited getter that could expose the object.
+    fn argumentRead(g: *Graph, f: *Frame, ins: bc.Inst, args: []const Id) Error!Id {
+        if (f.slots[ins.b] != undef) return error.Unsupported;
+        if (ins.e != 0) {
+            if (!ins.argumentsLength(f.code)) return error.Unsupported;
+            return g.literal(V.int(args.len));
+        }
+        const id = f.slots[ins.c];
+        if (id == none) return error.Unsupported;
+        const key = g.sources.items[id];
+        if (key == .literal) {
+            if (key.literal.isString() and std.mem.eql(u8, key.literal.bytes(), "length"))
+                return g.literal(V.int(args.len));
+            const index = key.fixedIndex() orelse return error.Unsupported;
+            if (index < args.len) return args[index];
+            try g.absentArgument(f);
+            return undef;
+        }
+        // Bound code growth for a data-dependent read. A proven index
+        // range can save the index guard and discard impossible choices.
+        if (args.len == 0 or args.len > 8) return error.Unsupported;
+        const proof = g.indexProof(id);
+        var first: usize = 0;
+        var end = args.len;
+        var selected: Id = undef;
+        if (proof.limit != null and proof.limit.? < std.math.maxInt(u32)) {
+            first = proof.offset;
+            if (proof.limit.? >= args.len) {
+                try g.absentArgument(f);
+                if (first >= args.len) return undef;
+            } else {
+                end = proof.limit.? + 1;
+                selected = args[first];
+                first += 1;
+            }
+        } else {
+            try g.append(.{ .op = .{ .argument_index = @intCast(args.len) }, .x = id, .before = try f.checkpoint(g.a) });
+            selected = args[0];
+            first = 1;
+        }
+        for (args[first..end], first..) |arg, i| {
+            const test_key = try g.literal(V.int(i));
+            const pred = try g.define(.{ .op = .{ .compare = .eq }, .x = id, .y = test_key }, .boolean);
+            selected = try g.select(pred, arg, selected);
+        }
+        return selected;
+    }
+
+    // A bounded, pure arguments reduction has no array or object to
+    // guard. Check every argument before its first use and preserve the
+    // original addition order. Even a late miss can retry the whole call.
+    fn argumentSum(g: *Graph, plan: @import("jit_dense_sum.zig"), args: []const Id, parent: ?*const recovery.State) Error!Id {
+        if (plan.start != .literal or plan.factor != .literal) return error.Unsupported;
+        var sum = try g.literal(plan.start.literal);
+        const scale = if (plan.offset) |offset| V.num(plan.factor.literal.asNum() + offset.asNum()) else plan.factor.literal;
+        for (args) |arg| {
+            if (g.known(arg) != .number) {
+                if (g.sources.items[arg] == .literal or g.known(arg) != .unknown) return error.Unsupported;
+                try g.append(.{ .op = .number, .x = arg, .before = parent });
+            }
+            const item = if (!plan.square and scale.is(V.int(1))) arg else try g.define(.{
+                .op = .{ .arithmetic = .mul },
+                .x = arg,
+                .y = if (plan.square) arg else try g.literal(scale),
+            }, .number);
+            sum = try g.define(.{ .op = .{ .arithmetic = .add }, .x = sum, .y = item }, .number);
+        }
+        g.loads_removed += @intCast(args.len);
+        return sum;
+    }
+
     fn enter(g: *Graph, site: bc.Inst, callee: Id, self: Id, args: []const Id, parent: ?*const recovery.State, depth: u8, via_call: bool) Error!Id {
         const code = site.callTarget() orelse return error.Unsupported;
         if (site.extra_targets != 0 or depth > max_logical_depth) return error.Unsupported;
@@ -4695,6 +5346,31 @@ pub const Graph = struct {
         g.depth = @max(g.depth, depth);
         g.calls += 1;
         try g.guardCallee(.{ .op = .{ .target = code }, .x = callee, .before = parent });
+        // Verify a short pure reduction before building per-instruction
+        // recovery states. A miss can resume before entering the callee.
+        const small_sum = args.len <= 3 or (args.len <= 12 and code.length == 0);
+        if (site.op == .call and !via_call and !g.tier_controls and small_sum and code.length <= args.len and code.peak_backedges != 0) {
+            const ArraySum = @import("jit_dense_sum.zig");
+            if (ArraySum.analyze(code, depth)) |info| {
+                if (info.array == null) {
+                    const sum = try g.argumentSum(info, args, parent);
+                    if (site.tail) try g.append(.{ .op = .tail_transfer });
+                    return sum;
+                }
+                if (args.len > 3) return error.Unsupported;
+                const plan = try g.a.create(ArraySum);
+                plan.* = info;
+                const result = try g.define(.{
+                    .op = .{ .dense_sum = plan },
+                    .x = if (args.len > 0) args[0] else undef,
+                    .y = if (args.len > 1) args[1] else undef,
+                    .z = if (args.len > 2) args[2] else undef,
+                    .before = parent,
+                }, .number);
+                if (site.tail) try g.append(.{ .op = .tail_transfer });
+                return result;
+            }
+        }
         // The target guard above and the original call state remain
         // live until the integer proof succeeds. A tail transfer counts
         // only on success. A miss still has the complete wrapper.
@@ -4771,8 +5447,13 @@ pub const Graph = struct {
             }
             try g.append(.{ .op = .tail_transfer });
         }
-        var natural = try Loop.find(g.a, &f, facts.tail);
-        var second = try Loop.find(g.a, &f, facts.second_tail);
+        // A function with two nested loops can have an acyclic hot
+        // path. Omit both headers only in this case. Any reachable
+        // .loop below still rejects the graph without a matching loop.
+        const nested = facts.nested(code);
+        if (nested and code.peak_backedges != 0) return error.Unsupported;
+        var natural = try Loop.find(g.a, &f, if (nested) bc.none else facts.tail);
+        var second = try Loop.find(g.a, &f, if (nested) bc.none else facts.second_tail);
         const incoming = try g.a.alloc(?*Edge, code.insts.len);
         @memset(incoming, null);
         var ret: ?*Edge = null;
@@ -4800,7 +5481,7 @@ pub const Graph = struct {
             const ins = code.insts[f.pc];
             const a = ins.a;
             const b = ins.b;
-            const optional = (pending != 0 or ret != null) and code.baseline != null;
+            const optional = (pending != 0 or ret != null) and code.hasFeedback();
             const instruction = &code.insts[f.pc];
             // Prefer complete coverage. Only consider an exit if the
             // original build really failed at this call. A caller with
@@ -4819,7 +5500,7 @@ pub const Graph = struct {
             const transfer = depth == 1 and parent == null and !site.tail and !via_call and site.op == .call and
                 ins.op == .call and ins.tail and ins.handler == bc.none and !g.tier_controls and
                 (native_return or ins.callTarget() != null) and
-                natural == null and code.heat >= 16 and code.baseline != null and
+                natural == null and code.heat >= 16 and code.hasFeedback() and
                 ins.e <= recovery.max_regs and ins.d != bc.none and ins.evalScope() == null;
             errdefer if (transfer and g.partial_site == null) {
                 g.partial_site = instruction;
@@ -4850,6 +5531,26 @@ pub const Graph = struct {
                 continue;
             }
             switch (ins.op) {
+                .regexp => {
+                    // Only the result survives the immediate return. Replay
+                    // the literal and both arguments together on a miss.
+                    if (g.tier_controls or depth + 4 > max_logical_depth) return error.Unsupported;
+                    const spec = @import("regexp.zig").LiteralReplace.at(code, f.pc) orelse return error.Unsupported;
+                    if (incoming[f.pc + 1] != null or incoming[f.pc + 2] != null) return error.Unsupported;
+                    const op = code.insts[f.pc + 2];
+                    if (spec.capture != bc.none and code.children[code.insts[f.pc + 1].b].captures[spec.capture].local) return error.Unsupported;
+                    const before = try f.save(g.a);
+                    try g.guardCallee(.{ .op = .{ .builtin = op.builtinCall().revision }, .x = f.slots[op.b], .before = before });
+                    g.depth = @max(g.depth, depth + 4);
+                    g.calls += 4;
+                    f.slots[op.a] = try g.define(.{
+                        .op = .{ .replace_literal = spec },
+                        .x = f.slots[op.c],
+                        .y = if (spec.capture == bc.none) undef else f.callee,
+                        .before = before,
+                    }, .string);
+                    f.pc += 2;
+                },
                 .constant => f.slots[a] = try g.literal(code.constants[b]),
                 .iterator => {
                     if (ins.c != 1 or ins.feedback != .record_keys) return error.Unsupported;
@@ -4859,9 +5560,9 @@ pub const Graph = struct {
                     if (ins.d != 0 or ins.feedback != .record_keys) return error.Unsupported;
                     // A for-in key is always a string. Undefined is the
                     // unique completion result, distinct from a guard miss.
-                    const key = try g.define(.{ .op = .{ .enumeration = .next }, .x = f.slots[b], .before = try f.save(g.a) }, .unknown);
+                    const key = try g.define(.{ .op = .{ .enumeration = .next }, .x = f.slots[b], .y = g.enumHolder(f.slots[b]), .before = try f.save(g.a) }, .unknown);
                     f.slots[a] = key;
-                    f.slots[ins.c] = try g.define(.{ .op = .{ .test_value = .undef }, .x = key }, .boolean);
+                    f.slots[ins.c] = try g.nullTest(key, .undef, false);
                 },
                 .array, .object => {
                     // Match the same terminal projection as the callee's
@@ -4912,6 +5613,7 @@ pub const Graph = struct {
                 },
                 .declare_local => f.slots[a] = if (b == 1) undef else try g.literal(V.empty),
                 .argument => f.slots[a] = if (b < args.len) args[b] else undef,
+                .argument_get => f.slots[a] = try g.argumentRead(&f, ins, args),
                 .callee => f.slots[a] = callee,
                 .move, .init_local => f.slots[a] = f.slots[b],
                 .read_local, .write_local => {
@@ -4948,6 +5650,10 @@ pub const Graph = struct {
                     try g.element(&f, ins);
                 },
                 .pos, .to_numeric => {
+                    if (g.known(f.slots[b]) == .boolean) {
+                        f.slots[a] = try g.select(f.slots[b], try g.literal(V.int(1)), try g.literal(V.int(0)));
+                        continue;
+                    }
                     try g.number(&f, f.slots[b]);
                     f.slots[a] = f.slots[b];
                 },
@@ -5081,7 +5787,7 @@ pub const Graph = struct {
                         continue;
                     }
                     switch (ins.builtinCall().intrinsic) {
-                        .sum_precise, .is_array, .object_keys, .own_method, .has_own, .own_call, .map_get, .map_has, .set_has, .map_delete, .map_set, .set_delete, .set_add, .regexp_exec, .regexp_test, .typed_slice, .slice, .substring, .substr, .trim, .trimStart, .trimEnd, .charCodeAt, .codePointAt, .indexOf, .lastIndexOf, .includes, .startsWith, .endsWith => {
+                        .array_index_of, .array_last_index_of, .array_includes, .sum_precise, .is_array, .object_keys, .own_method, .has_own, .own_call, .map_get, .map_has, .set_has, .map_delete, .map_set, .set_delete, .set_add, .number_call, .boolean_call, .string_call, .string_replace, .regexp_exec, .regexp_test, .typed_slice, .slice, .substring, .substr, .trim, .trimStart, .trimEnd, .charCodeAt, .codePointAt, .indexOf, .lastIndexOf, .includes, .startsWith, .endsWith => {
                             f.slots[a] = try g.builtinOperation(&f, ins, depth);
                             continue;
                         },
@@ -5134,6 +5840,7 @@ pub const Graph = struct {
                     const id = f.slots[a];
                     if (pending == 0 and ret == null) {
                         if (natural) |loop| try g.finishAcyclic(loop);
+                        try g.finishResult(id);
                         return id;
                     }
                     const next = try g.addEdge(&ret, &.{id});
@@ -5157,7 +5864,7 @@ pub const Graph = struct {
 
 fn trained(a: Allocator, vm: *@import("vm.zig").Engine, src: []const u8) !?Graph {
     const caller = try vm.eval(src, "feedback.js");
-    const code = @import("heap.zig").Object.from(caller).function_code.?;
+    const code = @import("heap.zig").Object.from(caller).functionCode().?;
     for (code.insts, 0..) |ins, i| {
         if (ins.op == .call) return Graph.analyze(a, code, @intCast(i), ins, vm);
     }
@@ -5255,7 +5962,7 @@ test "SSA dominating method layout proves unobserved field offsets without pinni
         \\function choose(o,a){const k=o.left;return o.pick()+k+a.length+a[1]}
         \\function run(o,a){return choose(o,a)}
         \\const first={forward:true,left:2,right:5};
-        \\const second={other:0,left:4,extra:1,forward:false,right:9};
+        \\const second={other:0,left:4,extra:1,forward:false,a:5,b:6,c:7,d:8,right:9};
         \\Object.setPrototypeOf(first,{pick});
         \\Object.setPrototypeOf(second,{pick});
         \\first.pick();run(second,[6,8]);run
@@ -5268,7 +5975,7 @@ test "SSA dominating method layout proves unobserved field offsets without pinni
             shape = !p.check_shape and !p.validated;
         },
         .field => |p| if (std.mem.eql(u8, p.key, "right")) {
-            field = !p.check_shape and p.entry.offset == 32 and p.entry.embedded() == null;
+            field = !p.check_shape and p.entry.offset == 8 * @sizeOf(bc.Value) and p.entry.embedded() == null;
         },
         .element => array = s.array_proven and !s.checked,
         else => {},
@@ -5308,7 +6015,10 @@ test "SSA forwards verified constructor stores into a callee and retains the all
     ) orelse return error.NoGraph;
     var instances: usize = 0;
     for (graph.steps.items) |step| {
-        if (step.op == .construct) instances += 1;
+        if (step.op == .construct) {
+            try std.testing.expect(step.op.construct.prototype_guard == null);
+            instances += 1;
+        }
         try std.testing.expect(step.op != .field);
     }
     try std.testing.expectEqual(1, instances);
@@ -5493,7 +6203,7 @@ test "SSA ineligible roots decline before allocating an input vector" {
         \\function invoke(x){return captured(x)}
         \\invoke(7);invoke
     , "ineligible-root.js");
-    const code = @import("heap.zig").Object.from(value).function_code.?;
+    const code = @import("heap.zig").Object.from(value).functionCode().?;
     for (code.insts, 0..) |site, i| {
         if (site.op != .call) continue;
         const target = site.callTarget() orelse return error.MissingTarget;
@@ -6364,7 +7074,7 @@ test "SSA array copy can supply receiver evidence before a trailing constant rea
         \\function run(a,n){return move(a,n)}
         \\run([1,2,3,4],6);run
     , "copy-tail.js");
-    const code = @import("heap.zig").Object.from(caller).function_code.?;
+    const code = @import("heap.zig").Object.from(caller).functionCode().?;
     for (code.insts, 0..) |site, pc| {
         if (site.op != .call) continue;
         const target = site.callTarget() orelse return error.MissingFeedback;
@@ -6415,11 +7125,11 @@ test "SSA checked preheader receiver proves previous enrollment for later young 
     }
     try std.testing.expectEqual(3, stores);
     try vm.collect();
-    try std.testing.expect(Object.from(owner).clean);
+    try std.testing.expect(Object.from(owner).flags.clean);
     const hits = vm.stats.ssa_hits;
     _ = try vm.eval("run(box,src,{id:42},2)", "barrier-commit.js");
     try std.testing.expect(vm.stats.ssa_hits > hits);
-    try std.testing.expect(!Object.from(owner).clean);
+    try std.testing.expect(!Object.from(owner).flags.clean);
     try vm.requestCollection(true);
     try vm.requestCollection(true);
     try std.testing.expectEqual(42, (try vm.eval("box.last.id", "barrier-check.js")).asNum());
@@ -6508,7 +7218,7 @@ test "SSA expensive rejected candidates get a fresh budget when execution counts
         break :blk body;
     }) ++
         "return /foo/.test(x)}function run(x){return large(x)}run(1);run", "large-body.js");
-    const code = @import("heap.zig").Object.from(caller).function_code.?;
+    const code = @import("heap.zig").Object.from(caller).functionCode().?;
     const pc: Index = for (code.insts, 0..) |op, i| {
         if (op.op == .call) break @intCast(i);
     } else return error.MissingCall;
@@ -6810,7 +7520,7 @@ test "SSA fixed additions drop consecutive guards only for the exact installed l
         \\function fill(s,p){
         \\  s.n++;
         \\  let o=new Box(p);
-        \\  o.a=p;o.b=true;o.c=s;o.d=p;o.e=s;
+        \\  o.a=p;o.b=true;o.c=s;o.d=p;o.e=s;o.f=p;o.g=s;o.h=p;o.i=s;
         \\  return o;
         \\}
         \\function run(s,p){return fill(s,p)}
@@ -6822,8 +7532,8 @@ test "SSA fixed additions drop consecutive guards only for the exact installed l
         if (s.op != .transition) continue;
         count += 1;
         const result = Fixed.prepare(g.steps.items, i);
-        if (count == 4) {
-            // The fifth field requires allocating a new backing store.
+        if (count == shapes.record_capacity or count == 8) {
+            // A full inline or external vector needs a new backing store.
             try std.testing.expect(result == null);
             continue;
         }
@@ -6831,7 +7541,7 @@ test "SSA fixed additions drop consecutive guards only for the exact installed l
         try std.testing.expectEqual(count + 1, fixed.target.names.len);
         if (count == 1) {
             try std.testing.expect(fixed.guard == .path);
-        } else if (count == 5) {
+        } else if (count == shapes.record_capacity + 1 or count == 9) {
             try std.testing.expect(fixed.guard == .layout);
         } else {
             try std.testing.expect(fixed.guard == .installed);
@@ -6846,7 +7556,7 @@ test "SSA fixed additions drop consecutive guards only for the exact installed l
             try std.testing.expect(Fixed.prepare(&pair, 1).?.guard == .layout);
         }
     }
-    try std.testing.expectEqual(5, count);
+    try std.testing.expectEqual(9, count);
 }
 
 test "SSA repeated reads can share a backing only while no alias can resize it" {
@@ -6948,5 +7658,137 @@ test "SSA forwards a pushed value across wrappers only along a straight unmodifi
             forwarded += 1;
         };
         try std.testing.expectEqual(@as(usize, @intFromBool(index == 0)), forwarded);
+    }
+}
+
+test "SSA scheduling accounts for folded stores inside a loop" {
+    if (!bc.supported) return error.SkipZigTest;
+    const rt = @import("vm.zig");
+    var vm = try rt.Engine.init(std.testing.allocator, .{ .jit = .baseline });
+    defer vm.deinit();
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const graph = try trained(arena.allocator(), &vm,
+        \\"use strict";
+        \\function Pair(x,y){this.x=x;this.y=y}
+        \\function scale(p,k){const r=new Pair(0,0);r.x=p.x*k;r.y=p.y*k;return r}
+        \\function total(p,n){let t=0;for(let i=0;i<n;i++)t+=scale(p,i).x;return t}
+        \\function run(p,n){return total(p,n)}
+        \\run({x:2,y:4},10);run
+    ) orelse return error.NoGraph;
+    try std.testing.expectEqual(1, graph.loops);
+    try std.testing.expect(graph.hoisted > 0);
+    for (graph.steps.items) |step| {
+        if (step.op == .construct) {
+            try std.testing.expect(step.op.construct.prechecked());
+            return;
+        }
+    }
+    return error.NoConstruction;
+}
+
+test "SSA checks distinct input objects before lifting a field and its arithmetic" {
+    if (!bc.supported) return error.SkipZigTest;
+    const rt = @import("vm.zig");
+    var vm = try rt.Engine.init(std.testing.allocator, .{ .jit = .baseline });
+    defer vm.deinit();
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const graph = try trained(arena.allocator(), &vm,
+        \\function total(a,b,n){
+        \\    let t=0;
+        \\    for(let i=0;i<n;i++){a.x=i;t+=b.x*4+b.y/2}
+        \\    return t
+        \\}
+        \\function run(a,b,n){return total(a,b,n)}
+        \\run({x:0,y:4},{x:5,y:6},10);run
+    ) orelse return error.NoGraph;
+    var guarded = false;
+    for (graph.steps.items) |step| switch (step.op) {
+        .header => break,
+        .same_receiver => guarded = step.invert and step.x != step.y,
+        .arithmetic => |op| if (op == .mul and guarded) return,
+        else => {},
+    };
+    return error.MissingInvariant;
+}
+
+test "SSA loop stores require a matching receiver and a sufficient preheader shape check" {
+    if (!bc.supported) return error.SkipZigTest;
+    const rt = @import("vm.zig");
+    var vm = try rt.Engine.init(std.testing.allocator, .{ .jit = .baseline });
+    defer vm.deinit();
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const graph = try trained(arena.allocator(), &vm,
+        \\function update(o,other,extra,value) {
+        \\    let sum=0;
+        \\    for(let i=0;i<5;i++){
+        \\        if(extra)o.y=value;
+        \\        o.x=i;
+        \\        other.z=i;
+        \\        sum+=o.bias;
+        \\    }
+        \\    return sum;
+        \\}
+        \\function run(o,t,extra,value){return update(o,t,extra,value)}
+        \\let a={x:0,y:null,bias:2},b={x:0,q:null,bias:3},t={z:0};
+        \\for(let k=0;k<90;k++)run(k%2?a:b,t,k%2===1,null);
+        \\run
+    ) orelse return error.NoGraph;
+    var seen: u8 = 0;
+    for (graph.steps.items) |s| {
+        if (s.op != .store) continue;
+        const field = s.op.store;
+        switch (field.key[0]) {
+            'x' => {
+                try std.testing.expect(!field.check_object and !field.check_shape);
+                seen |= 1;
+            },
+            'y' => {
+                try std.testing.expect(!field.check_object and field.check_shape);
+                try std.testing.expectEqual(Field.Barrier.maybe, field.barrier);
+                seen |= 2;
+            },
+            'z' => {
+                try std.testing.expect(field.check_object and field.check_shape);
+                seen |= 4;
+            },
+            else => {},
+        }
+    }
+    try std.testing.expectEqual(7, seen);
+}
+
+test "SSA scan cursors require a unit step from zero and the same checked array" {
+    if (!bc.supported) return error.SkipZigTest;
+    const rt = @import("vm.zig");
+    inline for (.{
+        .{ "0", "i++", "q.a", true },
+        .{ "1", "i++", "q.a", false },
+        .{ "0", "i+=2", "q.a", false },
+        .{ "0", "i++", "q.b", false },
+    }) |variant| {
+        var vm = try rt.Engine.init(std.testing.allocator, .{ .jit = .baseline });
+        defer vm.deinit();
+        var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+        defer arena.deinit();
+        const graph = try trained(arena.allocator(), &vm,
+            \\function at(q,i){return q.a[i]}
+        ++ "function scan(q){let sum=0;for(let i=" ++ variant[0] ++ ";i<" ++ variant[2] ++ ".length;" ++ variant[1] ++ ")sum+=at(q,i);return sum}\n" ++
+            \\function top(q){return scan(q)}
+            \\const a=[];for(let i=0;i<80;i++)a.push(i);
+            \\for(let i=0;i<10;i++)top({a,b:a.slice()});top
+        ) orelse return error.NoGraph;
+        var cursor = false;
+        var advancing = false;
+        for (graph.steps.items) |s| {
+            if (s.op == .back and s.op.back.advance_backing) advancing = true;
+            if (s.op != .element or !s.at_cursor) continue;
+            try std.testing.expect(s.backing != null and s.checked and s.array_proven and !s.present);
+            cursor = true;
+        }
+        try std.testing.expectEqual(variant[3], advancing);
+        try std.testing.expectEqual(variant[3], cursor);
     }
 }

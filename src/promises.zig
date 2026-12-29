@@ -59,26 +59,27 @@ pub fn isPromise(v: V) bool {
     return v.isObject() and Object.from(v).data == .promise;
 }
 
-fn enqueue(vm: *VM, p: mem.Promise, on_value: V, on_error: V, result: V, context: V) Error!void {
+fn enqueue(vm: *VM, p: mem.Promise, on_value: V, on_error: V, result: V, context: V, intrinsic: bool) Error!void {
     const reject = p.state == .rejected;
-    try vm.jobs.append(vm.heap.payloadAllocator(), .{
+    try vm.jobs.pushBack(vm.heap.payloadAllocator(), .{
         .context = context,
         .callback = if (reject) on_error else on_value,
         .argument = p.result,
         .result = result,
         .reject = reject,
+        .action = if (intrinsic) .intrinsic else .invoke,
     });
 }
 
 pub fn then(vm: *VM, input: V, on_value: V, on_error: V, result: V) Error!void {
     if (!isPromise(input)) return vm.typeError("Expected a Promise receiver");
     const obj = Object.from(input);
-    const p = obj.data.promise;
+    const p = obj.data.promise.*;
     if (p.state == .pending) {
         obj.remember();
-        try obj.items.appendSlice(vm.heap.payloadAllocator(), &.{ on_value, on_error, result, vm.continuation_data });
+        try obj.itemList().appendSlice(vm.heap.payloadAllocator(), &.{ on_value, on_error, result, vm.continuation_data });
     } else {
-        try enqueue(vm, p, on_value, on_error, result, vm.continuation_data);
+        try enqueue(vm, p, on_value, on_error, result, vm.continuation_data, false);
         if (p.state == .rejected and vm.options.track_rejections) _ = vm.unhandled.remove(input);
     }
 }
@@ -93,19 +94,27 @@ pub fn takeException(vm: *VM) V {
 fn settle(vm: *VM, dest: V, value: V, reject: bool) Error!void {
     if (dest.is(V.undef)) return;
     const obj = Object.from(dest);
-    const p = &obj.data.promise;
+    const p = obj.data.promise;
     if (p.state != .pending) return;
     obj.remember();
     p.state = if (reject) .rejected else .fulfilled;
     p.result = value;
-    if (reject and vm.options.track_rejections and obj.items.items.len == 0)
+    if (reject and vm.options.track_rejections and obj.itemSlice().len == 0)
         try vm.unhandled.put(vm.heap.payloadAllocator(), dest, {});
     var i: usize = 0;
-    while (i + 3 < obj.items.items.len) : (i += 4) {
-        const slots = obj.items.items[i..];
-        try enqueue(vm, p.*, slots[0], slots[1], slots[2], slots[3]);
+    while (i + 3 < obj.itemSlice().len) : (i += 4) {
+        const slots = obj.itemSlice()[i..];
+        const result = slots[2];
+        if (result.isObject() and Object.from(result).data == .capability) {
+            const cap = Object.from(result).data.capability;
+            if (cap.on_value.is(V.undef) and cap.on_error.is(V.undef) and isPromise(cap.promise)) {
+                try enqueue(vm, p.*, slots[0], slots[1], cap.promise, slots[3], true);
+                continue;
+            }
+        }
+        try enqueue(vm, p.*, slots[0], slots[1], result, slots[3], false);
     }
-    obj.items.clearRetainingCapacity();
+    obj.itemList().clearRetainingCapacity();
 }
 
 pub fn resolve(vm: *VM, dest: V, value: V, reject: bool) Error!void {
@@ -130,7 +139,7 @@ pub fn resolve(vm: *VM, dest: V, value: V, reject: bool) Error!void {
         return resolve(vm, dest, takeException(vm), true);
     };
     if (ops.callable(then_method)) {
-        try vm.jobs.append(vm.heap.payloadAllocator(), .{ .context = vm.continuation_data, .callback = then_method, .argument = value, .result = dest, .thenable = true });
+        try vm.jobs.pushBack(vm.heap.payloadAllocator(), .{ .context = vm.continuation_data, .callback = then_method, .argument = value, .result = dest, .action = .thenable });
     } else try settle(vm, dest, value, false);
 }
 
@@ -194,12 +203,9 @@ pub fn inlineThen(f: *rt.Frame, input: V, on_value: V, on_error: V) Error!?V {
     const vm = f.vm;
     if (vm.options.max_call_depth -| vm.call_depth < 2 or !standardProtocol(f) or !intrinsicPromise(vm, input)) return null;
     f.needs_poll = true;
-    // Retain the child capability. Its resolver runs in the constructor
-    // realm even when an observer comes from a different realm.
-    const holder = try capability(vm, vm.realm.promise_ctor);
-    try then(vm, input, on_value, on_error, holder);
+    const child = try subscribe(vm, input, on_value, on_error, vm.realm.promise_ctor);
     vm.stats.promise_thens += 1;
-    return Object.from(holder).data.capability.promise;
+    return child;
 }
 
 pub fn prepareAwait(f: *rt.Frame, input: V) Error!V {
@@ -210,7 +216,7 @@ pub fn prepareAwait(f: *rt.Frame, input: V) Error!V {
             return input;
         }
         if (intrinsicPromise(vm, input)) {
-            const p = Object.from(input).data.promise;
+            const p = Object.from(input).data.promise.*;
             // Rejected promises still need rejection bookkeeping, and a
             // pending one must retain both handlers and its async parent.
             if (p.state != .fulfilled) return input;
@@ -228,11 +234,17 @@ pub fn prepareAwait(f: *rt.Frame, input: V) Error!V {
 }
 
 pub fn resumeLater(vm: *VM, task: V, input: V, ready: bool) Error!void {
-    const on_value = try b.native(vm, .async_resume, "fulfill", 1, task);
+    const direct = ready and Object.from(task).realm == vm.realm;
+    const on_value = if (direct) task else try b.native(vm, .async_resume, "fulfill", 1, task);
     if (ready) {
         // Preserve the job boundary, context, async stack and ordering.
-        // There is no observable wrapper promise or rejection callback.
-        try vm.jobs.append(vm.heap.payloadAllocator(), .{ .context = vm.continuation_data, .callback = on_value, .argument = input });
+        // A foreign suspension still needs the registering realm's adapter.
+        try vm.jobs.pushBack(vm.heap.payloadAllocator(), .{
+            .context = vm.continuation_data,
+            .callback = on_value,
+            .argument = input,
+            .action = if (direct) .resume_task else .invoke,
+        });
         vm.stats.immediate_awaits += 1;
         return;
     }
@@ -254,22 +266,41 @@ fn resolvers(vm: *VM, promise: V) Error!Pair {
     const slot = try vm.array(&.{promise});
     const resolve_fn = try b.native(vm, .promise_resolver, "", 1, slot);
     const reject_fn = try b.native(vm, .promise_resolver, "", 1, slot);
-    try Object.from(reject_fn).items.append(vm.heap.payloadAllocator(), V.yes);
+    try Object.from(reject_fn).itemList().append(vm.heap.payloadAllocator(), V.yes);
     return .{ .resolve_fn = resolve_fn, .reject_fn = reject_fn };
 }
 
 pub fn resolver(vm: *VM, fun: V, slot: V, value: V) Error!V {
-    const ptr = &Object.from(slot).items.items[0];
+    const ptr = &Object.from(slot).itemSlice()[0];
     if (ptr.is(V.undef)) return V.undef;
     const promise = ptr.*;
     ptr.* = V.undef;
-    try resolve(vm, promise, value, Object.from(fun).items.items.len != 0);
+    try resolve(vm, promise, value, Object.from(fun).itemSlice().len != 0);
     return V.undef;
 }
 
-fn runExecutor(vm: *VM, promise: V, executor: V, receiver: V) Error!void {
+fn directExecutor(vm: *VM, target: V, executor: V) bool {
+    if (!vm.canRootCallback(executor)) return false;
+    const frame = vm.frame orelse return false;
+    if (frame.pc >= frame.code.insts.len) return false;
+    const ins = frame.code.insts[frame.pc];
+    const none = @import("bytecode.zig").none;
+    return ins.op == .construct and ins.e != none and ins.e != 0 and ins.d != none and
+        frame.registers[ins.b].is(target) and frame.registers[ins.d].is(executor);
+}
+
+fn runExecutor(vm: *VM, promise: V, executor: V, receiver: V, target: V) Error!void {
     const pair = try resolvers(vm, promise);
-    _ = vm.call(executor, receiver, &.{ pair.resolve_fn, pair.reject_fn }) catch |err| {
+    // The executor can tail-call another function before rejecting.
+    const args = [_]V{ pair.resolve_fn, pair.reject_fn };
+    var roots = rt.NativeRoots{ .values = &.{promise}, .args = &args };
+    roots.link(vm);
+    defer roots.unlink(vm);
+    const result = if (!target.is(V.undef) and directExecutor(vm, target, executor))
+        vm.callRooted(promise, executor, receiver, &args, target)
+    else
+        vm.call(executor, receiver, &args);
+    _ = result catch |err| {
         if (err != error.Exception) return err;
         _ = try vm.call(pair.reject_fn, V.undef, &.{takeException(vm)});
         return;
@@ -286,7 +317,7 @@ pub fn constructor(vm: *VM, target: V, executor: V) Error!V {
     const result = try vm.object(.promise, .{ .promise = .{} });
     Object.from(result).replacePrototype(try vm.prototypeFrom(target, .promise));
     if (vm.options.expose_async_hooks) try hooks.init(vm, result, 0);
-    try runExecutor(vm, result, executor, V.undef);
+    try runExecutor(vm, result, executor, V.undef, target);
     return result;
 }
 
@@ -301,7 +332,7 @@ fn aggregateError(vm: *VM, errors: V) Error!V {
 // NewPromiseCapability permits arbitrary constructors, including ones that
 // provide callbacks unrelated to this engine's internal Promise representation.
 pub fn capabilityExecutor(vm: *VM, holder: V, args: []const V) Error!V {
-    const cap = &Object.from(holder).data.capability;
+    const cap = Object.from(holder).data.capability;
     if (!cap.on_value.is(V.undef) or !cap.on_error.is(V.undef)) return vm.typeError("Promise executor already called");
     cap.on_value = arg(args, 0);
     cap.on_error = arg(args, 1);
@@ -312,9 +343,30 @@ fn capability(vm: *VM, ctor: V) Error!V {
     return childCapability(vm, ctor, 0);
 }
 
+// The intrinsic constructor exposes only the child, never its resolvers.
+// A pending input keeps a capability with both callbacks unset so settle
+// can distinguish it from other internal reactions targeting a promise.
+fn subscribe(vm: *VM, input: V, on_value: V, on_error: V, ctor: V) Error!V {
+    const p = Object.from(input).data.promise.*;
+    if (!ctor.is(vm.realm.promise_ctor) or vm.options.expose_async_hooks) {
+        const holder = try childCapability(vm, ctor, p.context.id);
+        try then(vm, input, on_value, on_error, holder);
+        return Object.from(holder).data.capability.promise;
+    }
+    const child = try pending(vm);
+    if (p.state == .pending) {
+        const holder = try vm.heap.object(V.nil, .{ .capability = .{ .promise = child } });
+        try then(vm, input, on_value, on_error, holder);
+    } else {
+        try enqueue(vm, p, on_value, on_error, child, vm.continuation_data, true);
+        if (p.state == .rejected and vm.options.track_rejections) _ = vm.unhandled.remove(input);
+    }
+    return child;
+}
+
 fn childCapability(vm: *VM, ctor: V, trigger: u64) Error!V {
     const holder = try vm.heap.object(V.nil, .{ .capability = .{} });
-    const cap = &Object.from(holder).data.capability;
+    const cap = Object.from(holder).data.capability;
     if (ctor.is(vm.realm.promise_ctor)) {
         cap.promise = try pendingFrom(vm, trigger);
         const pair = try resolvers(vm, cap.promise);
@@ -355,7 +407,7 @@ fn reaction(vm: *VM, op: Name, arity: u32, data: V) Error!V {
 }
 
 fn element(vm: *VM, receiver: V, fn_resolve: V, state_value: V, key: V, value: V) Error!void {
-    const state = Object.from(state_value).items.items;
+    const state = Object.from(state_value).itemSlice();
     const cap = Object.from(state[0]).data.capability;
     const name = state[3].bytes();
     const race = eq(name, "race");
@@ -415,7 +467,7 @@ fn aggregate(vm: *VM, callee: V, receiver: V, name: Name, source: V, holder: V) 
             try element(vm, receiver, fn_resolve, state, V.int(count), step.value);
         }
     }
-    if (!eq(name, "race")) _ = try decrement(vm, Object.from(state).items.items);
+    if (!eq(name, "race")) _ = try decrement(vm, Object.from(state).itemSlice());
 }
 
 pub fn handler(vm: *VM, n: mem.Native, value: V) Error!V {
@@ -426,7 +478,7 @@ pub fn handler(vm: *VM, n: mem.Native, value: V) Error!V {
     }
     if (eq(n.name, "missingThrow")) return vm.typeError("Delegate iterator has no throw method");
     if (eq(n.name, "iteratorResult")) return iterator.result(vm, .{ .value = value, .done = n.data.is(V.yes) });
-    const data = Object.from(n.data).items.items;
+    const data = Object.from(n.data).itemSlice();
     if (eq(n.name, "finallyFulfill") or eq(n.name, "finallyReject")) {
         const next = try promiseResolve(vm, data[1], try vm.call(data[0], V.undef, &.{}));
         const restore = try reaction(vm, "restore", 0, try vm.array(&.{ value, V.boolean(eq(n.name, "finallyReject")) }));
@@ -441,7 +493,7 @@ pub fn handler(vm: *VM, n: mem.Native, value: V) Error!V {
     }
     if (data[2].is(V.yes)) return V.undef;
     data[2] = V.yes;
-    const state = Object.from(data[0]).items.items;
+    const state = Object.from(data[0]).itemSlice();
     const values = state[1];
     const name = state[3].bytes();
     const rejected = eq(n.name, "rejectElement");
@@ -454,7 +506,7 @@ pub fn handler(vm: *VM, n: mem.Native, value: V) Error!V {
     const key = data[1];
     if (key.isNumber()) {
         Object.from(values).remember();
-        Object.from(values).items.items[@intFromFloat(key.asNum())] = item;
+        Object.from(values).itemSlice()[@intFromFloat(key.asNum())] = item;
     } else try vm.put(values, key.bytes(), item);
     return decrement(vm, state);
 }
@@ -507,9 +559,7 @@ pub fn method(vm: *VM, name: Name, this: V, args: []const V) Error!V {
         return vm.call(try vm.get(this, "then"), this, &.{ fulfilled, rejected });
     }
     if (!isPromise(this)) return vm.typeError("Invalid Promise receiver");
-    const holder = try childCapability(vm, try speciesConstructor(vm, this), Object.from(this).data.promise.context.id);
-    try then(vm, this, callback, arg(args, 1), holder);
-    return Object.from(holder).data.capability.promise;
+    return subscribe(vm, this, callback, arg(args, 1), try speciesConstructor(vm, this));
 }
 
 pub fn drain(vm: *VM) Error!void {
@@ -532,22 +582,53 @@ fn fulfillReaction(vm: *VM, dest: V, value: V) Error!void {
     };
 }
 
+fn deliver(vm: *VM, job: rt.Job, value: V, reject: bool) Error!void {
+    const child = job.result;
+    if (job.action != .intrinsic)
+        return if (reject) resolve(vm, child, value, true) else fulfillReaction(vm, child, value);
+    if (!vm.options.expose_async_hooks and (reject or !value.isObject())) {
+        // This job runs once. Preserve the elided native call's limits.
+        try vm.tick();
+        if (vm.callLimitReached()) return vm.rangeError("Maximum call stack size exceeded");
+        return settle(vm, child, value, reject);
+    }
+    // Looking up "then" can run arbitrary JS and expose the resolver's
+    // stack. Use a real native call in the original constructor's realm.
+    const realm = Object.from(child).realm.?;
+    // d8 reports a cycle in an intrinsic reaction in the handler's
+    // realm. An explicit capability still uses its supplied resolver.
+    const cycle = vm.options.dialect.d8 and value.is(child) and ops.callable(job.callback);
+    const saved = vm.enterRealm(if (cycle) vm.callbackRealm(job.callback) orelse realm else realm);
+    defer _ = vm.enterRealm(saved);
+    const pair = try resolvers(vm, child);
+    _ = try vm.call(if (reject) pair.reject_fn else pair.resolve_fn, V.undef, &.{value});
+}
+
 fn runJob(vm: *VM, job: rt.Job) Error!void {
     if (job.empty_args) {
-        _ = try vm.call(job.callback, V.undef, &.{});
-    } else if (job.thenable) {
-        try runExecutor(vm, job.result, job.callback, job.argument);
+        _ = try @import("execution.zig").jobCallback(vm, job.callback, &.{});
+    } else if (job.action == .resume_task) {
+        // Same entry accounting and realm as the internal async_resume
+        // adapter. The queue roots the suspension until this step returns.
+        try vm.tick();
+        if (vm.callLimitReached()) return vm.rangeError("Maximum call stack size exceeded");
+        vm.call_depth += 1;
+        defer vm.call_depth -= 1;
+        const saved = vm.enterRealm(Object.from(job.callback).realm.?);
+        defer _ = vm.enterRealm(saved);
+        _ = @import("execution.zig").resumeAsync(vm, job.callback, job.argument, false) catch |err| return vm.allocationError(err);
+    } else if (job.action == .thenable) {
+        try runExecutor(vm, job.result, job.callback, job.argument, V.undef);
     } else if (!ops.callable(job.callback)) {
-        if (job.reject) return resolve(vm, job.result, job.argument, true);
-        try fulfillReaction(vm, job.result, job.argument);
+        try deliver(vm, job, job.argument, job.reject);
     } else {
-        const value = vm.call(job.callback, V.undef, &.{job.argument}) catch |err| {
+        const value = @import("execution.zig").jobCallback(vm, job.callback, &.{job.argument}) catch |err| {
             if (err != error.Exception or job.result.is(V.undef)) return err;
-            return resolve(vm, job.result, takeException(vm), true);
+            return deliver(vm, job, takeException(vm), true);
         };
-        fulfillReaction(vm, job.result, value) catch |err| {
+        deliver(vm, job, value, false) catch |err| {
             if (err != error.Exception or !vm.options.dialect.d8 or job.result.is(V.undef)) return err;
-            try resolve(vm, job.result, takeException(vm), true);
+            try deliver(vm, job, takeException(vm), true);
         };
     }
 }
@@ -559,26 +640,32 @@ fn drainImpl(vm: *VM, wakeups: bool) Error!void {
     // Jobs may replace the current context and trigger collection. Keep
     // the event loop's context rooted until all reactions finish.
     const previous = vm.continuation_data;
-    if (!previous.is(V.undef)) try vm.retain(previous);
+    var roots = rt.NativeRoots{ .values = &.{previous} };
+    if (!previous.is(V.undef)) roots.link(vm);
     defer {
         vm.continuation_data = previous;
-        if (!previous.is(V.undef)) vm.release(previous);
+        if (!previous.is(V.undef)) roots.unlink(vm);
     }
     defer vm.clearKeptObjects();
-    defer vm.jobs.clearRetainingCapacity();
-    var i: usize = 0;
-    while (true) : (i += 1) {
+    var poll: u8 = 0;
+    while (true) : (poll +%= 1) {
         // Drain the entire chain of reactions before processing host work.
-        while (i >= vm.jobs.items.len) {
+        while (vm.jobs.len == 0) {
             if (!wakeups or vm.waiters.items.len == 0 or !try @import("shared.zig").poll(vm, null)) return;
         }
-        if (i % 256 == 0) try vm.safepoint();
-        const job = vm.jobs.items[i];
-        vm.active_job = i;
-        defer vm.active_job = null;
-        vm.continuation_data = job.context;
-        defer vm.jobs.items[i] = .{ .callback = V.undef, .argument = V.undef };
+        if (poll == 0) try vm.safepoint();
         try vm.tick();
+
+        // The front remains a root and the async stack origin while the
+        // callback runs. An enqueue may move the buffer. Consume only the
+        // job we started, even when the embedder handles its exception.
+        const job = vm.jobs.front().?;
+        vm.active_job = true;
+        defer {
+            vm.active_job = false;
+            _ = vm.jobs.popFront();
+        }
+        vm.continuation_data = job.context;
         const task = if (vm.options.expose_async_hooks) hooks.run(vm, job, runJob) else runJob(vm, job);
         task catch |err| {
             if (err != error.Exception) return err;
@@ -600,10 +687,11 @@ fn drainImpl(vm: *VM, wakeups: bool) Error!void {
 }
 
 /// Recover the asynchronous callers from the actual pending reactions.
-/// Jobs are rooted until execution finishes. Only keep an index because
-/// running a callback can reallocate the queue.
+/// The active job stays at the front even when its callback enqueues more.
 pub fn traceStart(vm: *VM) V {
-    const job = vm.jobs.items[vm.active_job orelse return V.undef];
+    if (!vm.active_job) return V.undef;
+    const job = vm.jobs.front().?;
+    if (job.action == .resume_task) return Object.from(job.callback).data.generator.promise;
     if (job.callback.isObject()) {
         const data = Object.from(job.callback).data;
         if (data == .native and data.native.family == .async_resume)
@@ -630,8 +718,8 @@ pub fn traceParent(promise: V) ?TraceParent {
     if (!isPromise(promise)) return null;
     const p = Object.from(promise);
     // With multiple subscribers there is no unique caller.
-    if (p.data.promise.state != .pending or p.items.items.len != 4) return null;
-    const reactions = p.items.items;
+    if (p.data.promise.state != .pending or p.itemSlice().len != 4) return null;
+    const reactions = p.itemSlice();
     for (reactions[0..2]) |callback| {
         if (!callback.isObject()) continue;
         const obj = Object.from(callback);
@@ -643,9 +731,9 @@ pub fn traceParent(promise: V) ?TraceParent {
             return .{ .promise = g.promise, .suspension = g };
         }
         if (n.family == .promise_handler and (eq(n.name, "fulfillElement") or eq(n.name, "rejectElement"))) {
-            const data = Object.from(n.data).items.items;
+            const data = Object.from(n.data).itemSlice();
             if (!data[1].isNumber()) continue;
-            const state = Object.from(data[0]).items.items;
+            const state = Object.from(data[0]).itemSlice();
             return .{
                 .promise = childPromise(state[0]),
                 .combinator = state[4],
@@ -657,7 +745,7 @@ pub fn traceParent(promise: V) ?TraceParent {
     if (reactions[0].isObject()) {
         const on_value = Object.from(reactions[0]).data;
         if (on_value == .native and on_value.native.family == .promise_resolver)
-            return .{ .promise = Object.from(on_value.native.data).items.items[0] };
+            return .{ .promise = Object.from(on_value.native.data).itemSlice()[0] };
     }
     return .{ .promise = childPromise(reactions[2]) };
 }

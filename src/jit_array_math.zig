@@ -61,8 +61,8 @@ fn iterate(comptime kind: Kind, f: *rt.Frame, site: bc.Inst) rt.Error!?Result {
     const operation = site.builtinCall().math_op;
     if (!eq(callback.name, @tagName(operation))) return null;
     const a = Object.from(source);
-    if (a.data != .array or a.array_flags.sparse_indices or a.items.items.len != a.length) return null;
-    const items = a.items.items;
+    if (a.data != .array or a.array_flags.sparse_indices or a.itemSlice().len != a.indexedLength()) return null;
+    const items = a.itemSlice();
     const len = items.len;
     const reverse = kind == .math_reduceRight or kind == .math_findLast or kind == .math_findLastIndex;
     if (kind == .math_reduce or kind == .math_reduceRight) {
@@ -100,7 +100,7 @@ fn iterate(comptime kind: Kind, f: *rt.Frame, site: bc.Inst) rt.Error!?Result {
         if (!ordinarySpecies(vm, a)) return null;
         for (items) |v| if (!v.isNumber()) return null;
         dest = try vm.arrayWithCapacity(&.{}, len);
-        output = Object.from(dest).items.unusedCapacitySlice()[0..len];
+        output = Object.from(dest).itemList().unusedCapacitySlice()[0..len];
     }
     // The callback is a monomorphic numeric native. Select its machine
     // operation once per map and let the inner loop use unboxed doubles.
@@ -110,8 +110,8 @@ fn iterate(comptime kind: Kind, f: *rt.Frame, site: bc.Inst) rt.Error!?Result {
             for (items, output, 0..) |item, *out, i| {
                 out.* = V.num(@call(.always_inline, Math.compute, .{ op, item.asNum(), @as(f64, @floatFromInt(i)) }));
             }
-            Object.from(dest).items.items.len = len;
-            Object.from(dest).length = @intCast(len);
+            Object.from(dest).itemList().items.len = len;
+            Object.from(dest).data.array.length = @intCast(len);
             return .{ .value = dest, .calls = len };
         },
         else => {},
@@ -143,8 +143,8 @@ fn iterate(comptime kind: Kind, f: *rt.Frame, site: bc.Inst) rt.Error!?Result {
     }
     if (produces) {
         const result = Object.from(dest);
-        result.items.items.len = written;
-        result.length = @intCast(written);
+        result.itemList().items.len = written;
+        result.data.array.length = @intCast(written);
     }
     return .{ .value = switch (kind) {
         .math_some => V.no,

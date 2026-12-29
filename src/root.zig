@@ -483,13 +483,13 @@ test "weak handles clear before finalization and unregister cancels queued clean
     try std.testing.expect(value.is(Value.yes));
     try vm_instance.collect();
     try std.testing.expectEqual(1, vm_instance.finalizers.items.len);
-    try std.testing.expectEqual(0, vm_instance.jobs.items.len);
+    try std.testing.expectEqual(0, vm_instance.jobs.len);
     const done = try vm_instance.eval("registry.unregister(token)&&refs.every(r=>r.deref()===undefined)", "check.js");
     try std.testing.expect(done.is(Value.yes));
     try std.testing.expectEqualStrings("first", (try vm_instance.eval("log.join()", "held.js")).bytes());
     try vm_instance.collect();
     try std.testing.expectEqual(0, vm_instance.finalizers.items.len);
-    try std.testing.expectEqual(0, vm_instance.jobs.items.len);
+    try std.testing.expectEqual(0, vm_instance.jobs.len);
 }
 
 test "decorator initializers compose, auto-accessors have private storage and metadata" {
@@ -869,7 +869,7 @@ test "collection compaction retains iterators across a tracing collection" {
     try engine.collect();
     const final_result = try engine.eval("m.set(300,1); m", "collection-compact.js");
     const obj = @import("heap.zig").Object.from(final_result);
-    try std.testing.expectEqual(84, obj.items.items.len);
+    try std.testing.expectEqual(84, obj.itemSlice().len);
 }
 
 test "numeric loops project object fields across different shapes and stop before getters" {
@@ -2715,7 +2715,7 @@ test "minor GC remembers old functions and new class fields only on mutation" {
         , "functions.js");
         try e.collect();
         const obj = Object.from(ctor);
-        try std.testing.expect(obj.clean);
+        try std.testing.expect(obj.flags.clean);
         _ = try e.eval(
             \\C.f=()=>({answer:17});
             \\Object.defineProperty(C,"x",{get(){return closures[1]().i}});
@@ -2723,17 +2723,17 @@ test "minor GC remembers old functions and new class fields only on mutation" {
             \\closures[1]({i:5});
             \\let saved=literal();
         , "write-functions.js");
-        try std.testing.expect(!obj.clean);
+        try std.testing.expect(!obj.flags.clean);
         e.heap.threshold = e.heap.live;
         try e.safepoint();
         try std.testing.expectEqual(1, e.heap.minor_collections);
-        try std.testing.expect(obj.clean);
+        try std.testing.expect(obj.flags.clean);
         const first = try e.eval(
             \\[C.f().answer,C.x,C.marker.i,new C().n,literal()===saved].join()
         , "read-functions.js");
         try std.testing.expectEqualStrings("17,5,6,100,true", first.bytes());
         _ = try e.eval("closures[100]({i:54});", "cell.js");
-        try std.testing.expect(obj.clean);
+        try std.testing.expect(obj.flags.clean);
         e.heap.threshold = e.heap.live;
         try e.safepoint();
         try std.testing.expectEqual(2, e.heap.minor_collections);
@@ -3168,7 +3168,7 @@ test "sweeping inline records respects mixed layouts, survivors and the nursery 
                 for ([_][]const u8{ "a", "b", "c", "d" }) |key| try obj.put(e.a, key, .{ .value = v });
             }
             if (i == 35) _ = try obj.dictionaryStorage(e.a);
-            if (i == 45) try obj.items.append(e.a, v);
+            if (i == 45) try obj.itemList().append(e.a, v);
             if (i == 113) {
                 try e.retain(v);
                 root.* = v;
@@ -8495,7 +8495,7 @@ test "numeric layout versions migrate old JSON and literal records without movin
             \\const rows=JSON.parse('[{"x1":1,"yy":1.5,"z1":2},{"x1":2,"yy":3,"z1":1},{"x1":3.5,"yy":3,"z1":1}]');
             \\const old=rows[1],wide=rows[2];rows
         , "rows.js");
-        const data = mem.Object.from(rows).items.items;
+        const data = mem.Object.from(rows).itemSlice();
         const first = mem.Object.from(data[0]);
         const old = mem.Object.from(data[1]);
         const wide = mem.Object.from(data[2]);
@@ -8525,12 +8525,12 @@ test "numeric layout versions preserve the GC barrier in out of line fields" {
     const v = try e.eval(
         \\function write(o,v){o.cost=v}
         \\function read(o){return o.cost}
-        \\const data={aa:1,bb:2,cc:3,dd:4,cost:0.125};
+        \\const data={aa:1,bb:2,cc:3,dd:4,ee:5,ff:6,gg:7,hh:8,cost:0.125};
         \\for(let i=0;i<260;i++){write(data,i+0.5); if(read(data)!==i+0.5)throw Error("numeric")}
         \\data
     , "wide-numeric.js");
     const obj = @import("heap.zig").Object.from(v);
-    const off = 4 * @sizeOf(Value);
+    const off = 8 * @sizeOf(Value);
     try std.testing.expect(!@import("shapes.zig").inlineSlots(obj.shape));
     try std.testing.expect(e.heap.shapes_table.?.numericStore(obj.shape, off));
     try e.requestCollection(true);
@@ -8540,7 +8540,7 @@ test "numeric layout versions preserve the GC barrier in out of line fields" {
     try e.requestCollection(true);
     try e.collect();
     const check = try e.eval("[data.aa,read(data).id,%HeapObjectVerify(data),Object.keys(data).join('.')].join()", "live.js");
-    try std.testing.expectEqualStrings("1,415,true,aa.bb.cc.dd.cost", check.bytes());
+    try std.testing.expectEqualStrings("1,415,true,aa.bb.cc.dd.ee.ff.gg.hh.cost", check.bytes());
     try std.testing.expect(!e.heap.shapes_table.?.numericStore(obj.shape, off));
     try std.testing.expect(e.stats.property_hits > 200);
 }
@@ -9002,7 +9002,7 @@ test "remembered set recovers after allocation failure across realms and explici
     try e.collect();
     const set = main.remembered;
     try std.testing.expectEqual(other.remembered, set);
-    try std.testing.expect(Object.from(first).clean and Object.from(second).clean);
+    try std.testing.expect(Object.from(first).flags.clean and Object.from(second).flags.clean);
 
     // Exercise a failed first append without failing the collector's own
     // work queue. Existing entries must be rebuilt by the fallback scan.
@@ -9027,7 +9027,7 @@ test "remembered set recovers after allocation failure across realms and explici
 
     e.heap.threshold = e.heap.live;
     try e.safepoint();
-    try std.testing.expect(Object.from(first).clean and Object.from(second).clean);
+    try std.testing.expect(Object.from(first).flags.clean and Object.from(second).flags.clean);
     const count = set.owners.items.len;
     for (0..100) |i| try e.set(first, "child", Value.int(i));
     try std.testing.expectEqual(count + 1, set.owners.items.len);
@@ -9599,7 +9599,7 @@ test "d8 reports abrupt promise species jobs without losing subsequent microtask
         \\trace.join("|")
     , "species.js");
     try std.testing.expectEqualStrings("ok13|bad1inner|ok25|bad2inner|bad2outer|Uncaught outer//0/0/outer|bad36|Uncaught outer//0/0/outer|bad4stop|Uncaught outer//0/0/outer|end|queued|queued|queued", result.bytes());
-    try std.testing.expectEqual(0, e.jobs.items.len);
+    try std.testing.expectEqual(0, e.jobs.len);
     try std.testing.expect(e.exception.is(Value.undef));
 }
 
@@ -9929,9 +9929,9 @@ test "normalized elements move into real dictionary storage and can become dense
         \\list
     , "dictionary.js");
     const array = @import("heap.zig").Object.from(v);
-    try std.testing.expectEqual(0, array.items.items.len);
+    try std.testing.expectEqual(0, array.itemSlice().len);
     try std.testing.expect(array.props.contains("0"));
-    try std.testing.expectEqual(3, array.length);
+    try std.testing.expectEqual(3, array.indexedLength());
     try e.collect();
     const result = try e.eval(
         \\let trace=[list[0].k,%HasDictionaryElements(list),%HeapObjectVerify(list)];
@@ -9947,7 +9947,7 @@ test "normalized elements move into real dictionary storage and can become dense
         \\trace.join("|")
     , "restored.js");
     try std.testing.expectEqualStrings("2|true|true|true|[{\"k\":2},\"value\",null]|0,1,label,marker|false|true|true|0,1,2,label,marker|6|0|true|7|1|2|true", result.bytes());
-    try std.testing.expectEqual(3, array.items.items.len);
+    try std.testing.expectEqual(3, array.itemSlice().len);
     try std.testing.expect(!array.props.contains("0"));
 }
 
@@ -10357,10 +10357,10 @@ test "fresh array results publish only initialized elements and keep separate mu
     for ([_]usize{ 0, 1, 3, 10, 64 }) |capacity| {
         const initial = [_]Value{ Value.int(7), Value.empty, Value.undef };
         const a = O.from(try e.arrayWithCapacity(&initial, capacity));
-        try std.testing.expectEqual(initial.len, a.length);
-        try std.testing.expectEqual(initial.len, a.items.items.len);
-        try std.testing.expect(a.items.capacity >= @max(initial.len, capacity));
-        for (initial, a.items.items) |left, right| try std.testing.expect(left.is(right));
+        try std.testing.expectEqual(initial.len, a.indexedLength());
+        try std.testing.expectEqual(initial.len, a.itemSlice().len);
+        try std.testing.expect(a.itemList().capacity >= @max(initial.len, capacity));
+        for (initial, a.itemSlice()) |left, right| try std.testing.expect(left.is(right));
     }
     _ = try e.eval(
         \\function make(xs,ys) {
@@ -10397,7 +10397,7 @@ test "baseline call frequencies saturate at each site and clear independently of
         \\function work(a){"use strict";if(a)return new Box(a);return add(a)}
         \\work(7);for(let i=0;i<200;i++)work(0);work
     , "site-counts.js");
-    const code = @import("heap.zig").Object.from(caller).function_code.?;
+    const code = @import("heap.zig").Object.from(caller).functionCode().?;
     var seen: usize = 0;
     for (code.insts) |ins| {
         if (ins.op != .call and ins.op != .construct) continue;
@@ -10423,7 +10423,7 @@ test "object patterns use static names and build an exclusion list only with res
         \\bind({x:4});bind
     , "named-bindings.js");
     var reads: usize = 0;
-    for (Object.from(simple).function_code.?.insts) |ins| {
+    for (Object.from(simple).functionCode().?.insts) |ins| {
         try std.testing.expect(ins.op != .array and ins.op != .push);
         if (ins.op != .get) continue;
         try std.testing.expect(ins.e != 0);
