@@ -246,6 +246,7 @@ pub const Function = struct {
     native_offsets: []const u32 = &.{},
     native_slots: u32 = 0,
     recursive_offset: u32 = none,
+    recursive_memo: bool = false,
     import_guards: []const ImportGuard = &.{},
     import_offsets: []const u32 = &.{},
 };

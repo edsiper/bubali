@@ -15,11 +15,28 @@ const arm = @import("builtin").cpu.arch == .aarch64;
 // each level. Keep the bounded native stack independent of VM stack size.
 pub const depth = 64;
 const limit = 8;
-const Entry = *const fn ([*]w.Raw, u32) callconv(.c) u32;
+
+// A direct-mapped table on the outer caller's stack. A completed subtree
+// fits when the current budget is at least as large as its original one.
+// The sentinel fails this check even for an argument of zero.
+const Cell = extern struct {
+    key: u32 = 0,
+    remaining: u32 = depth + 1,
+    result: u64 = 0,
+};
+const Memo = [16]Cell;
+const Entry = *const fn ([*]w.Raw, u32, *Memo) callconv(.c) u32;
+
+comptime {
+    std.debug.assert(@sizeOf(Cell) == 16 and @sizeOf(Memo) == 256);
+    std.debug.assert(@offsetOf(Cell, "remaining") == 4 and @offsetOf(Cell, "result") == 8);
+}
 
 pub fn enter(f: *const w.Function, slots: [*]w.Raw) bool {
     const entry: Entry = @ptrCast(@alignCast(f.native.?.ptr + f.recursive_offset));
-    return entry(slots, depth) != 0;
+    var memo: Memo = undefined;
+    if (f.recursive_memo) @memset(&memo, .{});
+    return entry(slots, depth, &memo) != 0;
 }
 
 fn eligible(f: *const w.Function, sig: w.Signature) bool {
@@ -114,7 +131,65 @@ fn transfer(e: *Emit, base: u32, l: w.Label, sp: u32) E!void {
     try e.jump(.always, l.target);
 }
 
-pub fn append(out: *Emit, m: *const w.Module, f: *const w.Function) E!u32 {
+// eligible() established purity and ruled out traps. Only branching
+// recursion benefits. Leave local 0 intact so its register still holds
+// the key at every successful return.
+fn canReuse(f: *const w.Function, sig: w.Signature) bool {
+    if (sig.params.len != 1 or sig.params[0] != .i32) return false;
+    var calls: usize = 0;
+    for (f.body) |it| switch (it.op) {
+        0x21, 0x22 => if (it.a == 0) return false,
+        0x10 => calls += 1,
+        else => {},
+    };
+    return calls >= 2;
+}
+
+// The third argument (rdx or x2) stays live across all private calls.
+// Integer operations use only the first two scratch registers.
+fn cellAddress(e: *Emit) E!void {
+    if (arm) {
+        try e.word(0x12000ca4); // and w4,w5,#15
+        try e.word(0x8b041044); // add x4,x2,x4,lsl #4
+    } else {
+        try e.emit(&.{ 0x44, 0x89, 0xc1 }); // mov ecx,r8d
+        try e.emit(&.{ 0x83, 0xe1, 15, 0xc1, 0xe1, 4 }); // and ecx,15 / shl ecx,4
+    }
+}
+
+fn probe(e: *Emit) E!void {
+    try cellAddress(e);
+    if (arm) {
+        try e.word(0xb9400083); // ldr w3,[x4]
+        try e.word(0x6b05007f); // cmp w3,w5
+    } else try e.emit(&.{ 0x44, 0x39, 0x04, 0x0a }); // cmp [rdx+rcx],r8d
+    const miss = try e.skip(.ne);
+    if (arm) {
+        try e.word(0xb9400483); // ldr w3,[x4,#4]
+        try e.word(0x6b01007f); // cmp w3,w1
+    } else try e.emit(&.{ 0x39, 0x74, 0x0a, 4 }); // cmp [rdx+rcx+4],esi
+    const deep = try e.skip(.ordered_gt);
+    if (arm) {
+        try e.word(0xf9400483); // ldr x3,[x4,#8]
+    } else try e.emit(&.{ 0x48, 0x8b, 0x44, 0x0a, 8 }); // mov rax,[rdx+rcx+8]
+    try ret(e);
+    e.bind(miss);
+    e.bind(deep);
+}
+
+fn remember(e: *Emit) E!void {
+    try cellAddress(e);
+    if (arm) {
+        try e.word(0x29000485); // stp w5,w1,[x4]
+        try e.word(0xf9000483); // str x3,[x4,#8]
+    } else {
+        try e.emit(&.{ 0x44, 0x89, 0x04, 0x0a }); // mov [rdx+rcx],r8d
+        try e.emit(&.{ 0x89, 0x74, 0x0a, 4 }); // mov [rdx+rcx+4],esi
+        try e.emit(&.{ 0x48, 0x89, 0x44, 0x0a, 8 }); // mov [rdx+rcx+8],rax
+    }
+}
+
+pub fn append(out: *Emit, m: *const w.Module, f: *w.Function) E!u32 {
     const sig = m.signature(f.index);
     if (!eligible(f, sig)) return w.none;
     var gen = Emit{ .a = out.a };
@@ -126,6 +201,8 @@ pub fn append(out: *Emit, m: *const w.Module, f: *const w.Function) E!u32 {
     var labels: [258]u32 = undefined;
     try testDepth(e);
     try e.jump(.eq, failed);
+    const use_memo = canReuse(f, sig);
+    if (use_memo) try probe(e);
     for (args..base) |i| try e.copyTo(reg(@intCast(i)), .{ .constant = 0 });
     for (f.body, 0..) |it, i| {
         labels[i] = e.pos();
@@ -162,11 +239,12 @@ pub fn append(out: *Emit, m: *const w.Module, f: *const w.Function) E!u32 {
     }
     labels[f.body.len] = e.pos();
     try e.load(0, reg(base), wide);
+    if (use_memo) try remember(e);
     labels[failed] = e.pos();
     try ret(e);
     try e.finish(labels[0 .. failed + 1]);
 
-    // Entry receives the VM's slots and the permitted recursion depth.
+    // Entry receives the VM's slots, permitted depth and private table.
     const entry = e.pos();
     try e.begin();
     const saved: u32 = if (arm) 0 else @max(4, base + f.max_stack);
@@ -183,5 +261,6 @@ pub fn append(out: *Emit, m: *const w.Module, f: *const w.Function) E!u32 {
     try e.stop(0);
     const offset = out.pos();
     try out.emit(e.bytes.items);
+    f.recursive_memo = use_memo;
     return offset + entry;
 }

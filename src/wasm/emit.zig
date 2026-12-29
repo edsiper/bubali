@@ -24,7 +24,23 @@ pub const Source = union(enum) {
     }
 };
 const Branch = struct { offset: u32, pc: u32 };
-pub const Condition = enum { always, eq, ne, below_equal, ordered_ge, ordered_gt, nonnegative };
+// Use the architecture's four-bit condition encoding for branches
+// and for materialized boolean results. The low bit inverts a condition.
+pub const Condition = enum(u8) {
+    always = 16,
+    eq = if (arm) 0 else 4,
+    ne = if (arm) 1 else 5,
+    below_equal = if (arm) 9 else 6,
+    ordered_ge = if (arm) 10 else 3,
+    ordered_gt = if (arm) 12 else 7,
+    nonnegative = if (arm) 5 else 9,
+    _,
+
+    pub fn inverse(c: Condition) Condition {
+        std.debug.assert(c != .always);
+        return @fromBackingInt(@intCast(@backingInt(c) ^ 1));
+    }
+};
 const Emit = @This();
 a: std.mem.Allocator,
 bytes: std.ArrayList(u8) = .empty,
@@ -60,26 +76,10 @@ pub fn stop(e: *Emit, next: u32) E!void {
 fn jumpAt(e: *Emit, cond: Condition) E!u32 {
     if (arm) {
         const offset = e.pos();
-        try e.word(switch (cond) {
-            .always => 0x14000000,
-            .eq => 0x54000000,
-            .ne => 0x54000001,
-            .below_equal => 0x54000009,
-            .ordered_ge => 0x5400000a,
-            .ordered_gt => 0x5400000c,
-            .nonnegative => 0x54000005,
-        });
+        try e.word(if (cond == .always) 0x14000000 else 0x54000000 | @as(u32, @backingInt(cond)));
         return offset;
     }
-    if (cond == .always) try e.byte(0xe9) else try e.emit(&.{ 0x0f, switch (cond) {
-        .eq => 0x84,
-        .ne => 0x85,
-        .below_equal => 0x86,
-        .ordered_ge => 0x83,
-        .ordered_gt => 0x87,
-        .nonnegative => 0x89,
-        else => unreachable,
-    } });
+    if (cond == .always) try e.byte(0xe9) else try e.emit(&.{ 0x0f, 0x80 | @backingInt(cond) });
     const offset = e.pos();
     try e.word(0);
     return offset;
@@ -245,8 +245,36 @@ pub fn testValue(e: *Emit, src: Source, x: u32) E!void {
         try e.word(x);
     }
 }
-fn compareInt(e: *Emit, op: u16, wide: bool, x: Source, y: Source) E!void {
-    if (op == 0) try e.testZero(x, wide) else {
+
+fn fitsCompare(bits: u64, wide: bool) bool {
+    // AArch64 accepts 12 bits with an optional shift by 12. A 64-bit
+    // x86-64 compare sign-extends its 32-bit immediate.
+    if (arm) return bits < 4096 or (bits & 4095 == 0 and bits >> 12 < 4096);
+    return !wide or bits <= 0x7fffffff;
+}
+
+pub fn compareFlags(e: *Emit, op: u16, wide: bool, x: Source, y: Source) E!Condition {
+    if (op == 0 or (y == .constant and y.constant == 0)) {
+        try e.testZero(x, wide);
+    } else if (x == .gpr and y == .gpr) {
+        if (arm) {
+            const code: u32 = if (wide) 0xeb00001f else 0x6b00001f;
+            try e.word(code | (@as(u32, y.gpr) << 16) | (@as(u32, x.gpr) << 5));
+        } else {
+            try e.emit(&.{ if (wide) 0x4d else 0x45, 0x39, 0xc0 | ((y.gpr & 7) << 3) | (x.gpr & 7) });
+        }
+    } else if (x == .gpr and y == .constant and fitsCompare(y.constant, wide)) {
+        const imm: u32 = @truncate(y.constant);
+        if (arm) {
+            const code: u32 = if (wide) 0xf100001f else 0x7100001f;
+            const field = if (imm < 4096) imm << 10 else (1 << 22) | ((imm >> 12) << 10);
+            try e.word(code | field | (@as(u32, x.gpr) << 5));
+        } else {
+            const small = imm <= 127;
+            try e.emit(&.{ if (wide) 0x49 else 0x41, if (small) 0x83 else 0x81, 0xf8 | (x.gpr & 7) });
+            if (small) try e.byte(@intCast(imm)) else try e.word(imm);
+        }
+    } else {
         try e.load(0, x, wide);
         try e.load(1, y, wide);
         if (arm) try e.word(if (wide) 0xeb04007f else 0x6b04007f) else {
@@ -254,12 +282,20 @@ fn compareInt(e: *Emit, op: u16, wide: bool, x: Source, y: Source) E!void {
             try e.emit(&.{ 0x39, 0xc8 });
         }
     }
+    // Wasm opcode order from eqz through ge_u, shared by i32 and i64.
+    const tests = if (arm)
+        [_]u8{ 0, 0, 1, 11, 3, 12, 8, 13, 9, 10, 2 }
+    else
+        [_]u8{ 4, 4, 5, 12, 2, 15, 7, 14, 6, 13, 3 };
+    return @fromBackingInt(@intCast(tests[op]));
+}
+
+fn compareInt(e: *Emit, op: u16, wide: bool, x: Source, y: Source) E!void {
+    const cond = try e.compareFlags(op, wide, x, y);
     if (arm) {
-        const cond = ([_]u32{ 0, 0, 1, 11, 3, 12, 8, 13, 9, 10, 2 })[op];
-        try e.word(0x1a9f07e3 | ((cond ^ 1) << 12));
+        try e.word(0x1a9f07e3 | (@as(u32, @backingInt(cond.inverse())) << 12));
     } else {
-        const cc = ([_]u8{ 4, 4, 5, 12, 2, 15, 7, 14, 6, 13, 3 })[op];
-        try e.emit(&.{ 0x0f, 0x90 | cc, 0xc0, 0x0f, 0xb6, 0xc0 });
+        try e.emit(&.{ 0x0f, 0x90 | @backingInt(cond), 0xc0, 0x0f, 0xb6, 0xc0 });
     }
 }
 fn compareFloat(e: *Emit, op: u16, wide: bool, x: Source, y: Source) E!void {

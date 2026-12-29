@@ -59,6 +59,7 @@ condition: ?Condition = null,
 loop: bool = false,
 address: Id = none,
 extent: u32 = 0,
+minimum: u64 = 0,
 gprs: u16 = 0,
 fps: u16 = 0,
 
@@ -262,6 +263,7 @@ fn memoryStep(b: *Block, m: *const w.Module, it: w.Inst, base: u32) E!?u32 {
     if (src.op != 0 or src.src != .slot or src.src.slot >= base) return null;
     if (b.address != none and b.address != address) return null;
     b.address = address;
+    b.minimum = m.memories[0].min * w.page;
     const offset: u32 = @intCast(it.imm);
     b.extent = @max(b.extent, offset + ops.width(it.op));
     // Stores are observable roots. Loads are never shared across a store.
@@ -370,17 +372,35 @@ fn generate(b: *Block, e: *Emit, f: *const w.Function, start: u32) Emit.E!void {
         return;
     }
     if (!arm and !b.loop) b.gprs |= 0xf0; // no callee-saved registers outside loops
-    const back = e.pos();
+    var back = e.pos();
     if (b.address != none) {
-        const good = try memory.guard(e, b.take(b.address), b.extent);
+        const once = carried.backedgeInBounds(b);
+        const base = b.take(b.address);
+        const good = try memory.guard(e, base, b.extent);
         // The current iteration has not performed any memory operation.
         // Commit the previous one and resume at the original header, so
         // earlier stores within this iteration occur before the first trap.
-        for (carried.links[0..carried.len]) |link| try e.move(link.slot, link.reg);
+        if (!once) for (carried.links[0..carried.len]) |link| try e.move(link.slot, link.reg);
         try e.loopRegisters(true);
         try e.stop(start);
         e.bind(good);
+        if (once) {
+            // Only the first iteration can fail. Its inputs are still in
+            // the original slots. Later iterations need just the address.
+            back = e.pos();
+            try memory.address(e, base.gpr);
+            b.result.folded += 1;
+        }
         b.result.memory_loops += 1;
+    }
+    if (b.loop) {
+        const predicate = &b.nodes[b.condition.?.value];
+        // Defer a comparison used only by br_if. Its operands stay live
+        // until the backedge, which can use the condition flags directly.
+        if (predicate.uses == 1 and predicate.op >= 0x45 and predicate.op <= 0x5a) {
+            predicate.uses = 0;
+            b.result.folded += 1;
+        }
     }
     for (b.nodes[0..b.count]) |*n| {
         if (n.uses == 0 or n.op == 0) continue;
@@ -570,6 +590,19 @@ const Carry = struct {
         b.result.loops += 1;
         b.loop = true;
     }
+    // A taken i32.lt_u must compare the exact address carried into the
+    // next iteration with a constant. Check the last possible base plus
+    // the widest access in u64. The declared minimum applies to imported
+    // memories too, and memoryStep already excluded shared and memory64.
+    fn backedgeInBounds(c: *const Carry, b: *Block) bool {
+        const cond = b.nodes[b.condition.?.value];
+        if (cond.op != 0x49) return false;
+        const end: u32 = @truncate(b.literal(cond.right) orelse return false);
+        if (end == 0 or @as(u64, end) - 1 + b.extent > b.minimum) return false;
+        for (c.links[0..c.len]) |link| if (link.input == b.address) return link.output == cond.left;
+        return false;
+    }
+
     fn backedge(c: *Carry, b: *Block, e: *Emit, target: u32) Emit.E!void {
         const cond = b.condition.?;
         var copies: [maximum]Copy = undefined;
@@ -580,9 +613,20 @@ const Carry = struct {
             copies[count] = .{ .from = src, .to = link.reg };
             count += 1;
         }
-        try e.testZero(b.nodes[cond.value].src, false);
-        if (count == 0) return e.jumpBack(.ne, target);
-        const exit = try e.skip(.eq);
+        const predicate = b.nodes[cond.value];
+        const branch: Emit.Condition = if (predicate.uses == 0) blk: {
+            std.debug.assert(predicate.op >= 0x45 and predicate.op <= 0x5a);
+            const x = b.nodes[predicate.left].src;
+            const y = if (predicate.right == none) x else b.nodes[predicate.right].src;
+            const wide = predicate.op >= 0x50;
+            const first: u16 = if (wide) 0x50 else 0x45;
+            break :blk try e.compareFlags(predicate.op - first, wide, x, y);
+        } else blk: {
+            try e.testZero(predicate.src, false);
+            break :blk .ne;
+        };
+        if (count == 0) return e.jumpBack(branch, target);
+        const exit = try e.skip(branch.inverse());
         outer: while (count != 0) {
             for (copies[0..count], 0..) |item, i| {
                 for (copies[0..count]) |other| {

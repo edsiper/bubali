@@ -1,11 +1,20 @@
 //! A checked address shared by nearby scalar memory operations within one
-//! Wasm loop iteration. r15/x15 holds memory zero plus the unsigned i32
-//! base. A failure leaves every address untouched for ordinary dispatch.
+//! Wasm loop iteration. AArch64 forms the pointer in x15. On x86-64 r15
+//! holds the unsigned i32 index into memory zero at rsi. A failure leaves
+//! every address untouched for ordinary dispatch.
 const Emit = @import("emit.zig");
 const E = Emit.E;
 const Source = Emit.Source;
 const arm = @import("builtin").cpu.arch == .aarch64;
 const ops = @import("ops.zig");
+
+pub fn address(e: *Emit, reg: u8) E!void {
+    if (arm) {
+        try e.word(0x8b20402f | (@as(u32, reg) << 16)); // add x15,x1,wN,uxtw
+    } else {
+        try e.emit(&.{ 0x45, 0x89, 0xc7 | ((reg & 7) << 3) }); // mov r15d,rNd
+    }
+}
 
 pub fn guard(e: *Emit, base: Source, extent: u32) E!u32 {
     // Compute the end in 64 bits, including on a 4 GiB memory.
@@ -17,7 +26,7 @@ pub fn guard(e: *Emit, base: Source, extent: u32) E!u32 {
     } else {
         try e.emit(&.{ 0x48, 0x8d, 0x88 }); // lea rcx,[rax+extent]
         try e.word(extent);
-        try e.emit(&.{ 0x4c, 0x8d, 0x3c, 0x06, 0x48, 0x39, 0xd1 }); // lea r15,[rsi+rax] ; cmp rcx,rdx
+        try e.emit(&.{ 0x41, 0x89, 0xc7, 0x48, 0x39, 0xd1 }); // mov r15d,eax / cmp rcx,rdx
     }
     return e.skip(.below_equal);
 }
@@ -60,7 +69,7 @@ pub fn access(e: *Emit, operation: u16, offset: u32, value: Source) E!void {
     } else {
         const reg: u8 = if (direct) value.gpr & 7 else 0;
         const wide = size == 8 or operation == 0x30 or operation == 0x32 or operation == 0x34;
-        const rex: u8 = 0x41 | @as(u8, if (wide) 8 else 0) | @as(u8, if (direct) 4 else 0);
+        const rex: u8 = 0x42 | @as(u8, if (wide) 8 else 0) | @as(u8, if (direct) 4 else 0);
         if (write and size == 2) try e.byte(0x66);
         try e.byte(rex);
         if (write) try e.byte(if (size == 1) 0x88 else 0x89) else if (size <= 2) {
@@ -71,7 +80,7 @@ pub fn access(e: *Emit, operation: u16, offset: u32, value: Source) E!void {
             } });
         } else try e.byte(if (operation == 0x34) 0x63 else 0x8b);
         const mod: u8 = if (offset == 0) 0 else if (offset <= 127) 0x40 else 0x80;
-        try e.byte(mod | (reg << 3) | 7);
+        try e.emit(&.{ mod | (reg << 3) | 4, 0x3e }); // [rsi+r15+offset]
         if (mod == 0x40) try e.byte(@intCast(offset)) else if (mod != 0) try e.word(offset);
     }
     if (!write and !direct) try e.saveInt(value);
