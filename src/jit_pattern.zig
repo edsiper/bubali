@@ -37,6 +37,9 @@ const Wide = struct {
 pub const Cache = struct {
     heat: u32 = 0,
     attempted: bool = false,
+    // An unanchored scan may skip candidates but cannot reject the
+    // entire subject at the starting position. Keep its result separate.
+    start_byte: ?u8 = null,
     first: ?@import("pattern_first.zig").Filter = null,
     image: ?Memory = null,
     wide_attempted: bool = false,
@@ -54,7 +57,9 @@ pub const Slots = [192]usize;
 // The developer diagnostic and the matcher must use the same bitset.
 // Merely inspecting the filter does not count as a match attempt.
 pub fn quickRejects(program: *const re.Program, input: Name, start: usize) bool {
-    if (program.ordered != null) return false;
+    // Replacement can cache an exact one-position mask for an unanchored
+    // program. It says nothing about the rest of the subject.
+    if (program.ordered != null or (!program.flags.sticky and !program.anchored)) return false;
     const cache = program.cache;
     if (cache.first == null) cache.first = @import("pattern_first.zig").Filter.init(program);
     return cache.first.?.rejects(input, start);
@@ -75,7 +80,7 @@ const Hit = union(enum) {
 pub fn search(vm: *@import("vm.zig").Engine, program: *const re.Program, input: Name, start: usize, slots: *Slots) Hit {
     if (comptime !bc.supported) return .fallback;
     if (program.ordered != null) return .fallback;
-    if (vm.options.jit == .off or vm.options.jit == .baseline or vm.options.fuel != 0 or vm.options.interrupt != null) return .fallback;
+    if (vm.options.jit == .off or vm.options.jit == .baseline or vm.metered() or vm.options.parent_interrupt != null) return .fallback;
     const cache = program.cache;
     // A prior wide subject or a diagnostic may already have populated
     // the prefix filter. Reuse it before compiling the ASCII path.
@@ -89,6 +94,9 @@ pub fn search(vm: *@import("vm.zig").Engine, program: *const re.Program, input: 
         vm.stats.regexp_compilations += 1;
         vm.stats.code_bytes += mem.len;
         if (vm.options.trace_jit) std.debug.print("[jit] regexp {d} bytes for {d} source bytes\n", .{ mem.len, program.source.len });
+        // Group repetitions have loop counters beyond the capture slots.
+        // Keep the anchored prefix filter when they become native.
+        if (program.slots > program.groups.len * 2 and cache.first == null and reject(vm, program, input, start)) return .miss;
     }
     const mem = cache.image orelse return if (cache.first == null and reject(vm, program, input, start)) .miss else .fallback;
     const entry: Entry = @ptrCast(mem.ptr);
@@ -107,7 +115,7 @@ pub fn search(vm: *@import("vm.zig").Engine, program: *const re.Program, input: 
 pub fn unicodeSearch(vm: *@import("vm.zig").Engine, program: *const re.Program, input: *const @import("value.zig").String, start: usize, slots: *Slots) Hit {
     if (comptime !bc.supported) return .fallback;
     if (program.ordered != null) return .fallback;
-    if (vm.options.jit == .off or vm.options.jit == .baseline or vm.options.fuel != 0 or vm.options.interrupt != null) return .fallback;
+    if (vm.options.jit == .off or vm.options.jit == .baseline or vm.metered() or vm.options.parent_interrupt != null) return .fallback;
     const cache = program.cache;
     if (!cache.wide_attempted) {
         cache.heat +|= 1;
@@ -195,7 +203,17 @@ const Compiler = struct {
     captures: usize,
     groups: []const Name,
     exhausted: Label = undefined,
+    iteration: ?Iteration = null,
 
+    anchored: bool = false,
+
+    // An anchored prefix or earlier alternative can reject a subject
+    // even when the rest needs the general matcher. Avoid publishing
+    // a stub for short prefixes or retrying it at every input offset.
+    fn uncertain(c: *Compiler) Error!void {
+        if (c.steps < 7 or c.alphabet != null or !c.anchored) return error.TooLarge;
+        return c.m.jump(.always, c.exhausted);
+    }
     fn scratch(c: *Compiler) Error!usize {
         if (c.slot_count >= @typeInfo(Slots).array.len) return error.TooLarge;
         const n = c.slot_count;
@@ -455,6 +473,67 @@ const Compiler = struct {
         return more;
     }
 
+    const Iteration = struct {
+        rep: *const re.Repetition,
+        start: usize,
+        commit: Label,
+    };
+    // A greedy noncapturing group may run one atom at a time. Continue
+    // from the first successful sequence. If the suffix would have to
+    // revisit an earlier alternative, restart in the general matcher.
+    fn group(c: *Compiler, r: *const re.Repetition, body: *const Inst, saved: u64, parent: Label, depth: usize, context: ?*Assertion) Error!Label {
+        const m = &c.m;
+        const start = try c.scratch();
+        const count = try c.scratch();
+        const head = try m.label();
+        const end = try m.label();
+        const commit = try m.label();
+        try m.immediate(.aux, 0);
+        try m.store(count, .aux);
+        m.bind(head);
+        try c.charge();
+        try m.store(start, .pos);
+        if (r.q.max != re.none) {
+            try m.load(.aux, count);
+            try m.compare(.aux, r.q.max);
+            try m.jump(.above_equal, end);
+        }
+        const prior = c.iteration;
+        c.iteration = .{ .rep = r, .start = start, .commit = commit };
+        try c.path(body, end, saved, depth + 1, context);
+        c.iteration = prior;
+        m.bind(commit);
+        try m.load(.aux, count);
+        try m.add(.aux, 1);
+        try m.store(count, .aux);
+        try m.jump(.always, head);
+        m.bind(end);
+        try m.load(.pos, start);
+        if (r.q.min != 0) {
+            try m.load(.aux, count);
+            try m.compare(.aux, 0);
+            try m.jump(.eq, parent);
+            if (r.q.min > 1) {
+                try m.compare(.aux, r.q.min);
+                try m.jump(.below, c.exhausted);
+            }
+        }
+        // When zero iterations succeeded there is no hidden
+        // alternative. Reuse the preceding choice on suffix failure.
+        c.slot_count = count + 1;
+        if (r.q.min != 0) return c.exhausted;
+        const retry = try m.label();
+        const done = try m.label();
+        try m.jump(.always, done);
+        m.bind(retry);
+        try m.load(.aux, count);
+        try m.compare(.aux, 0);
+        try m.jump(.eq, parent);
+        try m.jump(.always, c.exhausted);
+        m.bind(done);
+        return retry;
+    }
+
     fn path(c: *Compiler, entry: ?*const Inst, parent: Label, assigned: u64, depth: usize, context: ?*Assertion) Error!void {
         const backwards = context != null and context.?.backwards;
         if (depth > 12) return error.TooLarge;
@@ -486,18 +565,37 @@ const Compiler = struct {
                         break;
                     };
                 },
+                .end_iteration => |rep| {
+                    const it = c.iteration orelse return error.TooLarge;
+                    if (rep != it.rep) return error.TooLarge;
+                    if (rep.nullable) {
+                        // Once the minimum has been satisfied, a zero-width
+                        // match must backtrack within the atom. A mandatory
+                        // empty match needs the interpreter's counter.
+                        try m.load(.aux, it.start);
+                        try m.cmp(.aux, .pos);
+                        try m.jump(.eq, if (rep.q.min == 0) fail else c.exhausted);
+                    }
+                    return m.jump(.always, it.commit);
+                },
                 .clear_count => |counter| {
                     const check = ins.next orelse return error.TooLarge;
                     if (check.action != .repeat) return error.TooLarge;
                     const r = check.action.repeat;
-                    if (r.counter != counter or r.q.greedy or r.first_group != r.end_group) return error.TooLarge;
+                    if (r.counter != counter) return error.TooLarge;
                     const begin = check.next orelse return error.TooLarge;
                     if (begin.action != .begin_iteration or begin.action.begin_iteration != r) return error.TooLarge;
                     const body = begin.next orelse return error.TooLarge;
-                    if (body.action != .test_char or body.action.test_char.strings().len != 0) return error.TooLarge;
-                    const end = body.next orelse return error.TooLarge;
-                    if (end.action != .end_iteration or end.action.end_iteration != r or end.next != check) return error.TooLarge;
-                    fail = try c.variableRun(body.action.test_char, body.flags, r.q, fail, backwards);
+                    if (r.first_group != r.end_group) return c.uncertain();
+                    if (r.q.greedy) {
+                        if (backwards or c.alphabet != null or r.q.max <= 1) return c.uncertain();
+                        fail = try c.group(r, body, saved, fail, depth, context);
+                    } else {
+                        if (body.action != .test_char or body.action.test_char.strings().len != 0) return c.uncertain();
+                        const end = body.next orelse return error.TooLarge;
+                        if (end.action != .end_iteration or end.action.end_iteration != r or end.next != check) return c.uncertain();
+                        fail = try c.variableRun(body.action.test_char, body.flags, r.q, fail, backwards);
+                    }
                     pc = r.exit;
                 },
                 .buffer_start, .start => try c.line(true, ins.action == .start and ins.flags.multi, fail),
@@ -541,6 +639,7 @@ const Compiler = struct {
 
     fn generate(c: *Compiler, program: *const re.Program) Error!Name {
         const m = &c.m;
+        c.anchored = program.anchored or program.flags.sticky;
         const retry = try m.label();
         const failed = try m.label();
         c.exhausted = try m.label();
@@ -662,4 +761,43 @@ test "classified native regexps preserve every Unicode start and capture offset"
         try vm.collect();
     }
     try std.testing.expect(vm.stats.regexp_unicode_entries > 300);
+}
+
+test "greedy group commits the first path or restarts with all choices available" {
+    if (!bc.supported) return error.SkipZigTest;
+    const a = std.testing.allocator;
+    const matcher = @import("pattern_match.zig");
+    const cases = [_]struct { Name, Name, u32 }{
+        .{ "^(?:ab|a)+z$", "aabz", 1 },
+        .{ "^(?:ab|a)+z$", "z", 0 },
+        .{ "^((?:ab|a)+)b$", "ab", 2 },
+        .{ "^(?:ab|c){2,4}(d)$", "cabd", 1 },
+        .{ "^(?:ab|c){2,4}(d)$", "d", 0 },
+        .{ "^(?:a?)+b$", "b", 2 },
+        .{ "^(?:aa|a)*(x)?$", "aaax", 1 },
+        .{ "^(?:a(?:bc|b)+d)*(x)$", "abcbdx", 1 },
+        .{ "^prefix:([ab])+c", "wrong", 0 },
+        .{ "^prefix:([ab])+c", "prefix:abc", 2 },
+    };
+    for (cases) |tc| {
+        var arena = std.heap.ArenaAllocator.init(a);
+        defer arena.deinit();
+        const program = try re.compile(arena.allocator(), tc[0], "");
+        const memory = try compile(a, program);
+        defer std.posix.munmap(memory);
+        const entry: Entry = @ptrCast(memory.ptr);
+        const s = tc[1];
+        var slots: Slots = undefined;
+        const status = entry(s.ptr, s.len, 0, &slots, 10000);
+        try std.testing.expectEqual(tc[2], status);
+        const offsets = try matcher.search(arena.allocator(), program, s, 0, false, null);
+        if (status == 1) try std.testing.expectEqualSlices(usize, offsets orelse return error.MissingMatch, slots[0..offsets.?.len]);
+        if (status == 0) try std.testing.expect(offsets == null);
+        // The native scratch space may contain arbitrary partial captures.
+        // A fallback must start with a fresh match even when reusing it.
+        if (status == 2) {
+            const later = try matcher.searchWith(arena.allocator(), program, s, 0, false, null, &slots, true);
+            try std.testing.expectEqualSlices(usize, offsets.?, later.?);
+        }
+    }
 }

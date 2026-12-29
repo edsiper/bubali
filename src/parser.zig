@@ -114,8 +114,8 @@ pub fn parseFunction(a: Allocator, src: Name, module: ?*mod.Module, f: ast.Funct
     return p.function(start, f.name, f.kind, f.generator, f.async_fn);
 }
 
-fn oneOf(s: Name, choices: []const Name) bool {
-    for (choices) |choice| if (eq(s, choice)) return true;
+fn oneOf(s: Name, comptime choices: []const Name) bool {
+    inline for (choices) |choice| if (s.len == choice.len and eq(s, choice)) return true;
     return false;
 }
 
@@ -184,9 +184,15 @@ const Parser = struct {
 
     fn advance(self: *Parser) Error!Token {
         const t = self.t;
-        self.previous_end = t.end;
-        self.t = try self.lexer.next();
+        try self.consume();
         return t;
+    }
+
+    fn consume(self: *Parser) Error!void {
+        // The parser can extend a slash token into a complete regexp.
+        // Use the final cursor so function source includes the flags.
+        self.previous_end = self.lexer.i;
+        try self.lexer.nextInto(&self.t);
     }
 
     fn peek(self: *Parser) Error!Token {
@@ -197,7 +203,7 @@ const Parser = struct {
     fn take(self: *Parser, s: Name) Error!bool {
         if (!self.t.is(s)) return false;
         if (self.t.escaped) return self.fail("Escaped keyword");
-        _ = try self.advance();
+        try self.consume();
         return true;
     }
 
@@ -233,15 +239,15 @@ const Parser = struct {
             // Empty blocks in a statement list introduce neither bindings
             // nor a completion value. Avoid allocating nodes for long runs.
             if (token.is("{") and (try self.peek()).is("}")) {
-                _ = try self.advance();
-                _ = try self.advance();
+                try self.consume();
+                try self.consume();
                 prologue = false;
                 continue;
             }
             const n = try self.statement();
             try self.pending.append(self.a, n);
             if (prologue and token.tag == .string and n.data == .expression and n.data.expression.data == .string) {
-                legacy = legacy or token.legacy;
+                legacy = legacy or token.flags.legacy;
                 if (!token.escaped and eq(token.value, "use strict")) {
                     if (legacy) return self.fail("Legacy escape in strict directive prologue");
                     self.strict = true;
@@ -270,7 +276,7 @@ const Parser = struct {
     fn moduleName(self: *Parser) Error!Name {
         if (self.t.tag != .string) return self.name();
         const t = try self.advance();
-        if (t.legacy) return self.fail("Invalid module name");
+        if (t.flags.legacy) return self.fail("Invalid module name");
         var i: usize = 0;
         while (i < t.value.len) {
             const cp = text.codePoint(t.value, &i);
@@ -280,7 +286,7 @@ const Parser = struct {
     }
 
     fn request(self: *Parser, phase: mod.Phase) Error!void {
-        if (self.t.tag != .string or self.t.legacy) return self.fail("Expected a module specifier");
+        if (self.t.tag != .string or self.t.flags.legacy) return self.fail("Expected a module specifier");
         var entry = mod.Request{ .path = (try self.advance()).value, .phase = phase };
         if (try self.take("with")) {
             try self.expect("{");
@@ -289,7 +295,7 @@ const Parser = struct {
                 const key_name = if (self.t.tag == .string) (try self.advance()).value else try self.name();
                 if ((try names.getOrPut(self.a, key_name)).found_existing) return self.fail("Duplicate import attribute");
                 try self.expect(":");
-                if (self.t.tag != .string or self.t.legacy) return self.fail("Expected string import attribute");
+                if (self.t.tag != .string or self.t.flags.legacy) return self.fail("Expected string import attribute");
                 const value = (try self.advance()).value;
                 if (eq(key_name, "type")) entry.type = value else entry.unsupported = true;
                 if (!self.t.is("}")) try self.expect(",");
@@ -403,7 +409,7 @@ const Parser = struct {
         }
         const default = try self.take("default");
         if (self.t.is("function") or try self.asyncFunction()) {
-            const start = self.t.start;
+            const start = self.t.loc.offset;
             const is_async = try self.take("async");
             try self.expect("function");
             const generator = try self.take("*");
@@ -519,7 +525,7 @@ const Parser = struct {
         if (self.t.is("{")) return self.blockStatement();
         if (try self.isDeclaration() or try self.resourceDecl(false) != .none) return self.declaration(false);
         if (self.t.is("function") or try self.asyncFunction()) {
-            const start = self.t.start;
+            const start = self.t.loc.offset;
             const is_async = try self.take("async");
             try self.expect("function");
             const generator = try self.take("*");
@@ -700,7 +706,7 @@ const Parser = struct {
     }
 
     fn function(self: *Parser, start: usize, id: Name, kind: bc.Kind, generator: bool, is_async: bool) Error!ast.Function {
-        const params_start = self.t.start;
+        const params_start = self.t.loc.offset;
         const params_loc = self.t.loc;
         try self.expect("(");
         const old_async = self.async_fn;
@@ -863,7 +869,7 @@ const Parser = struct {
         if (self.t.newline) return self.fail("Line terminator before arrow");
         for (params) |param| if (invalidArrowParam(param, is_async)) return self.fail("Invalid arrow parameter initializer");
         try self.expect("=>");
-        var result = try self.functionBody(t.start, t.start, "", .arrow, params, false, is_async);
+        var result = try self.functionBody(t.loc.offset, t.loc.offset, "", .arrow, params, false, is_async);
         result.start = t.loc;
         return self.compound(t.loc, .function, result);
     }
@@ -892,7 +898,7 @@ const Parser = struct {
     }
 
     fn class(self: *Parser, declaration_required: bool) Error!ast.Class {
-        const start = self.t.start;
+        const start = self.t.loc.offset;
         const decorators = try self.decoratorList();
         try self.expect("class");
         const old = self.strict;
@@ -925,13 +931,13 @@ const Parser = struct {
             return result;
         }
         if (try self.take("#")) {
-            if (self.t.start != t.end) return self.fail("Space after private name prefix");
+            if (self.t.loc.offset != self.previous_end) return self.fail("Space after private name prefix");
             const private = try self.name();
             return self.node(t.loc, .{ .private_name = try std.mem.concat(self.a, u8, &.{ "#", private }) });
         }
         if (t.tag == .number or t.tag == .bigint or t.tag == .string) return self.primary();
         if (t.tag != .id) return self.fail("Expected property name");
-        _ = try self.advance();
+        try self.consume();
         return self.node(t.loc, .{ .string = t.value });
     }
 
@@ -956,7 +962,7 @@ const Parser = struct {
             const decorators: ast.Nodes = if (in_class) try self.decoratorList() else &.{};
             const start = self.t;
             if (in_class and !self.t.escaped and self.t.is("static") and (try self.peek()).is("{")) {
-                _ = try self.advance();
+                try self.consume();
                 if (decorators.len != 0) return self.fail("Cannot decorate static block");
                 const previous = self.*;
                 self.in_function = false;
@@ -969,7 +975,7 @@ const Parser = struct {
                 self.generator = previous.generator;
                 self.async_fn = previous.async_fn;
                 if (self.lexer.dialect.native_syntax) {
-                    if (static_range.?[1] == 0) static_range.?[0] = @intCast(start.start);
+                    if (static_range.?[1] == 0) static_range.?[0] = @intCast(start.loc.offset);
                     static_range.?[1] = @intCast(self.previous_end);
                 }
                 try self.members.append(self.a, .{ .key = block, .value = block, .static_block = true, .is_static = true });
@@ -980,14 +986,14 @@ const Parser = struct {
                 try self.members.append(self.a, .{ .key = value, .value = value, .spread = .present });
             } else {
                 const is_static = in_class and try self.propertyModifier("static");
-                if (is_static) _ = try self.advance();
+                if (is_static) try self.consume();
                 const auto_accessor = in_class and try self.propertyModifier("accessor") and !(try self.peek()).newline;
-                if (auto_accessor) _ = try self.advance();
-                const method_start = self.t.start;
+                if (auto_accessor) try self.consume();
+                const method_start = self.t.loc.offset;
                 const getter = try self.propertyModifier("get");
                 const setter = try self.propertyModifier("set");
                 const is_async = try self.propertyModifier("async") and !(try self.peek()).newline;
-                if (getter or setter or is_async) _ = try self.advance();
+                if (getter or setter or is_async) try self.consume();
                 const generator = try self.take("*");
                 const computed = self.t.is("[");
                 const identifier = self.t.tag == .id;
@@ -1031,7 +1037,7 @@ const Parser = struct {
                     prop.value = if (try self.take("=")) try self.expr(2) else try self.node(start.loc, .empty);
                     if (self.lexer.dialect.native_syntax) {
                         const range = if (is_static) static_range.? else field_range.?;
-                        if (range[1] == 0) range[0] = @intCast(start.start);
+                        if (range[1] == 0) range[0] = @intCast(start.loc.offset);
                         range[1] = @intCast(self.previous_end);
                     }
                     self.allow_target = outer_target;
@@ -1088,17 +1094,20 @@ const Parser = struct {
         var raw: List = .empty;
         while (true) {
             const t = self.t;
-            if (t.invalid_escape and tag == null) return self.fail("Invalid escape in template literal");
-            try parts.append(self.a, try self.node(t.loc, if (t.invalid_escape) .empty else .{ .string = t.value }));
+            if (t.flags.invalid_escape and tag == null) return self.fail("Invalid escape in template literal");
+            try parts.append(self.a, try self.node(t.loc, if (t.flags.invalid_escape) .empty else .{ .string = t.value }));
             const suffix: usize = if (t.tag == .template) 1 else 2;
-            var source = self.lexer.src[t.start + 1 .. t.end - suffix];
+            // The first token starts on the opening backtick. Resumed
+            // fragments already start after the closing brace.
+            const begin = t.loc.offset + @as(usize, @intFromBool(raw.items.len == 0));
+            var source = self.lexer.src[begin .. self.lexer.i - suffix];
             if (std.mem.findScalar(u8, source, '\r') != null) {
                 const normalized = try std.mem.replaceOwned(u8, self.a, source, "\r\n", "\n");
                 std.mem.replaceScalar(u8, normalized, '\r', '\n');
                 source = normalized;
             }
             try raw.append(self.a, try self.node(t.loc, .{ .string = try text.fromUtf8(self.a, source) }));
-            _ = try self.advance();
+            try self.consume();
             if (t.tag == .template) break;
             try parts.append(self.a, try self.expr(1));
             if (!self.t.is("}")) return self.fail("Unterminated template substitution");
@@ -1109,10 +1118,10 @@ const Parser = struct {
 
     fn primary(self: *Parser) Error!*Node {
         const t = self.t;
-        if (self.strict and t.legacy) return self.fail(if (t.tag == .number) "Decimals with leading zeros are not allowed in strict mode." else "Legacy octal syntax in strict mode");
+        if (self.strict and t.flags.legacy) return self.fail(if (t.tag == .number) "Decimals with leading zeros are not allowed in strict mode." else "Legacy octal syntax in strict mode");
         switch (t.tag) {
             .number, .string, .bigint => {
-                _ = try self.advance();
+                try self.consume();
                 return self.node(t.loc, switch (t.tag) {
                     .number => .{ .number = text.parseNumber(t.value) },
                     .bigint => .{ .bigint = t.value },
@@ -1126,7 +1135,7 @@ const Parser = struct {
         if (self.lexer.dialect.native_syntax and try self.take("%")) {
             if (self.t.tag != .id or self.t.escaped) return self.fail("Expected intrinsic name");
             const kind = std.meta.stringToEnum(bc.ShellIntrinsic, self.t.value) orelse return self.fail("Unsupported intrinsic");
-            _ = try self.advance();
+            try self.consume();
             try self.expect("(");
             const args = try self.list(")", false);
             const timeout_option = kind == .SetAllocationTimeout and args.len == 3;
@@ -1156,7 +1165,7 @@ const Parser = struct {
                 break :blk try self.name();
             } else "";
             if ((is_async and eq(id, "await")) or (generator and eq(id, "yield"))) return self.fail("Invalid function name");
-            return self.compound(t.loc, .function, try self.function(t.start, id, .function, generator, is_async));
+            return self.compound(t.loc, .function, try self.function(t.loc.offset, id, .function, generator, is_async));
         }
         if (try self.take("[")) return self.node(t.loc, .{ .array = try self.list("]", true) });
         if (try self.take("{")) return self.node(t.loc, .{ .object = try self.properties(null, null, false) });
@@ -1172,12 +1181,12 @@ const Parser = struct {
             return self.node(t.loc, .{ .group = result });
         }
         if (self.t.is("/") or self.t.is("/=")) {
-            const re = try self.lexer.regexp(t.start);
-            _ = try self.advance();
+            const re = try self.lexer.regexp(t.loc.offset);
+            try self.consume();
             return self.node(t.loc, .{ .regexp = .{ .pattern = re.pattern, .flags = re.flags } });
         }
         if (t.tag == .id and !reserved(t.value, self.strict) and !((self.module != null or self.static_block) and t.is("await"))) {
-            _ = try self.advance();
+            try self.consume();
             var id = try self.node(t.loc, .{ .id = t.value });
             const async_arrow = !t.escaped and t.is("async") and self.t.tag == .id and !self.t.newline and (try self.peek()).is("=>");
             if (async_arrow) id = try self.node(self.t.loc, .{ .id = try self.bindingName() });
@@ -1247,7 +1256,7 @@ const Parser = struct {
             (t.tag == .punct and oneOf(t.value, &.{ "+", "-", "!", "~", "++", "--" })) or
             (self.async_fn and t.is("await")))
         {
-            _ = try self.advance();
+            try self.consume();
             if (t.escaped) return self.fail("Escaped unary operator");
             const operand = try self.expr(16);
             if (t.is("delete") and self.strict and operand.unwrap().data == .id and !eq(operand.unwrap().data.id, "this"))

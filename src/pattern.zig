@@ -82,6 +82,11 @@ pub const Test = struct {
     fn char(c: u21) Test {
         return .{ .value = .{ .range = .{ .lo = c, .hi = c } } };
     }
+    fn acceptsEmpty(t: Test) bool {
+        // A Unicode set may include an empty string alternative.
+        for (t.strings()) |part| if (part.len == 0) return true;
+        return false;
+    }
     fn single(t: Test) ?u21 {
         if (t.value == .range and t.value.range.lo == t.value.range.hi and !t.invert) return t.value.range.lo;
         return null;
@@ -92,6 +97,22 @@ pub const Test = struct {
     fn mayContainStrings(t: Test) bool {
         return t.value == .set and t.value.set.may_contain_strings;
     }
+    // Conservative proof for using an ASCII mask on a mixed subject.
+    // Case folding can introduce non-ASCII equivalents such as U+017F.
+    pub fn asciiOnly(t: Test, flags: Flags) bool {
+        if (flags.ignore or t.invert) return false;
+        return switch (t.value) {
+            .digit, .word => true,
+            .range => |r| r.hi < 128,
+            .set => |set| blk: {
+                if (set.op != .either or set.words.len != 0 or set.parts.len > 128) return false;
+                for (set.parts) |part| if (part.invert or part.value != .range or part.value.range.hi >= 128) return false;
+                break :blk true;
+            },
+            else => false,
+        };
+    }
+
     fn requiresNonAscii(t: Test, flags: Flags) bool {
         if (flags.ignore or t.strings().len != 0) return false;
         if (t.value == .range) {
@@ -119,6 +140,12 @@ pub const Test = struct {
             .range => |r| blk: {
                 if (r.lo <= c and c <= r.hi) break :blk true;
                 if (!flags.ignore) break :blk false;
+                // Both sides fit in ASCII. Extra Unicode equivalents of K
+                // and S cannot be members of this range.
+                if (c < 128 and r.hi < 128) {
+                    const alt = c ^ 0x20;
+                    break :blk std.ascii.isAlphabetic(@intCast(c)) and r.lo <= alt and alt <= r.hi;
+                }
                 if (r.lo == r.hi) break :blk unicode.simpleFold(c, flags.full()) == unicode.simpleFold(r.lo, flags.full());
                 var buf: [8]u21 = undefined;
                 for (unicode.equivalents(c, flags.full(), &buf)) |alt| if (r.lo <= alt and alt <= r.hi) break :blk true;
@@ -158,6 +185,11 @@ pub const Repetition = struct {
     first_look: usize,
     end_look: usize,
     exit: *Instruction,
+    forced: [2]u64 = .{ 0, 0 },
+
+    pub inline fn mustConsume(r: *const Repetition, byte: u8) bool {
+        return byte < 128 and (r.forced[byte >> 6] >> @truncate(byte)) & 1 != 0;
+    }
 };
 
 pub const Instruction = struct {
@@ -246,6 +278,9 @@ pub fn compileWith(a: Allocator, pattern: Name, options: Name, dialect: @import(
     for (p.references.items) |name| {
         for (p.groups.items) |g| if (eq(g, name)) break else {} else return bad;
     }
+    for (p.repetitions.items) |entry| {
+        entry.rep.forced = @import("pattern_first.zig").forcedBytes(entry.body, entry.rep);
+    }
     const program = try a.create(Program);
     const cache = try a.create(@import("jit_pattern.zig").Cache);
     cache.* = .{};
@@ -268,6 +303,7 @@ const Parser = struct {
     references: Names = .empty,
     seen: Names = .empty,
     looks: std.ArrayList(linear.Look) = .empty,
+    repetitions: std.ArrayList(struct { rep: *Repetition, body: *Instruction }) = .empty,
 
     fn peek(p: *const Parser) u8 {
         return if (p.i < p.s.len) p.s[p.i] else 0;
@@ -283,7 +319,7 @@ const Parser = struct {
     fn inst(p: *Parser, action: Instruction.Action) Error!Fragment {
         const i = try p.a.create(Instruction);
         i.* = .{ .flags = p.flags, .action = action };
-        return .{ .head = i, .tail = i, .nullable = action != .test_char, .anchored = action == .buffer_start or (action == .start and !p.flags.multi), .high = switch (action) {
+        return .{ .head = i, .tail = i, .nullable = action != .test_char or action.test_char.acceptsEmpty(), .anchored = action == .buffer_start or (action == .start and !p.flags.multi), .high = switch (action) {
             .test_char => |t| t.requiresNonAscii(p.flags),
             .look => |look| !look.negative and look.start.requires_non_ascii,
             else => false,
@@ -296,6 +332,31 @@ const Parser = struct {
         var n: usize = 0;
         while (std.ascii.isDigit(p.peek())) : (p.i += 1) n = n *| 10 +| (p.peek() - '0');
         return n;
+    }
+
+    // In (?:.|b?z) the first arm already tries the continuation after
+    // a lone z. Retrying that same position through b? can multiply the
+    // work at each repetition. Both arms must leave identical captures.
+    // Check the fragments before linking them to the shared continuation.
+    fn pruneEmptyRun(earlier: Fragment, later: Fragment) void {
+        if (earlier.head != earlier.tail or earlier.head.action != .test_char) return;
+        if (later.head.next != later.tail) return;
+        const run = if (later.head.action == .run) later.head else later.tail;
+        const fixed = if (run == later.head) later.tail else later.head;
+        if (run.action != .run or fixed.action != .test_char) return;
+        const q = &run.action.run.quant;
+        if (q.min != 0 or q.max == 0) return;
+        const first = earlier.head.action.test_char;
+        const cp = fixed.action.test_char.single() orelse return;
+        if (first.strings().len != 0 or !first.matches(cp, earlier.head.flags)) return;
+        // Scoped modifiers can give the two arms different case rules.
+        if (fixed.flags.ignore) {
+            var buf: [8]u21 = undefined;
+            for (unicode.equivalents(cp, fixed.flags.full(), &buf)) |alt| {
+                if (!first.matches(alt, earlier.head.flags)) return;
+            }
+        }
+        q.min = 1;
     }
 
     fn expression(p: *Parser, backwards: bool) Error!Fragment {
@@ -321,6 +382,7 @@ const Parser = struct {
         try p.seen.appendSlice(p.a, names.items);
         var j = branches.items.len - 1;
         if (j == 0) return branches.items[0];
+        for (branches.items[0..j], branches.items[1..]) |left, right| pruneEmptyRun(left, right);
         const join = try p.inst(.pass);
         var head = branches.items[j].chain(join);
         while (j > 0) {
@@ -419,9 +481,29 @@ const Parser = struct {
             f.head.requires_non_ascii = mandatory;
             return .{ .head = f.head, .tail = f.tail, .high = mandatory, .nullable = q.min == 0 };
         }
+        // An optional consuming atom is an ordered choice with the
+        // empty path. Nested repetitions already clear their own
+        // captures before the next iteration.
+        if (!p.flags.linear_time and q.max <= 1) {
+            if (q.max == 0) return p.inst(.pass);
+            if (q.min == 1) return f;
+            if (!f.nullable) {
+                const join = try p.inst(.pass);
+                f.head.requires_non_ascii = f.high;
+                _ = f.chain(join);
+                const choice = try p.inst(.{ .branch = if (q.greedy) join.head else f.head });
+                choice.tail.next = if (q.greedy) f.head else join.head;
+                return .{ .head = choice.head, .tail = join.tail };
+            }
+        }
         const exit = try p.inst(.pass);
         const rep = try p.a.create(Repetition);
         rep.* = .{ .q = q, .nullable = f.nullable, .counter = p.slots, .first_group = start, .end_group = p.groups.items.len, .first_look = first_look, .end_look = p.looks.items.len, .exit = exit.head };
+        if (!p.flags.linear_time and !backwards and start == p.groups.items.len and q.max > 1 and
+            (f.head.action == .branch or f.head.action == .test_char))
+        {
+            try p.repetitions.append(p.a, .{ .rep = rep, .body = f.head });
+        }
         p.slots += 2;
         const init = try p.inst(.{ .clear_count = rep.counter });
         const check = try p.inst(.{ .repeat = rep });
@@ -774,6 +856,46 @@ test "regular expression syntax and flags" {
     try std.testing.expectError(bad, compile(a, "\\1", "u"));
     try std.testing.expectError(bad, compile(a, "(?<x>.)+(?<x>.)", ""));
     try std.testing.expectError(bad, compile(a, "a", "uv"));
+}
+
+test "ASCII range tests agree with the case folding tables" {
+    for ([_]bool{ false, true }) |full| {
+        const flags = Flags{ .ignore = true, .unicode = full };
+        for (0..128) |i| {
+            const c: u21 = @intCast(i);
+            var buf: [8]u21 = undefined;
+            const alts = unicode.equivalents(c, full, &buf);
+            for ([_]Range{
+                .{ .lo = 'a', .hi = 'z' },
+                .{ .lo = 'K', .hi = 'K' },
+                .{ .lo = 'S', .hi = '[' },
+                .{ .lo = 0, .hi = '@' },
+                .{ .lo = 'z', .hi = 127 },
+            }) |r| {
+                const yes = for (alts) |alt| {
+                    if (r.lo <= alt and alt <= r.hi) break true;
+                } else false;
+                var t = Test{ .value = .{ .range = r } };
+                try std.testing.expectEqual(yes, t.matches(c, flags));
+                t.invert = true;
+                try std.testing.expectEqual(!yes, t.matches(c, flags));
+            }
+        }
+    }
+}
+
+test "a redundant empty run needs a covering character and the same capture state" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const prefix = (try compile(a, ".|b?z", "i")).entry.action.branch;
+    try std.testing.expectEqual(1, prefix.action.run.quant.min);
+    const suffix = (try compile(a, "a|ab*", "")).entry.action.branch.next.?;
+    try std.testing.expectEqual(1, suffix.action.run.quant.min);
+    for ([_]Name{ "a|b?z", "(a)|b?a", "a|b{0,0}a", "a|b?[ac]", "(?-i:k)|b?k" }) |s| {
+        const other = (try compile(a, s, "iu")).entry.action.branch;
+        try std.testing.expectEqual(0, other.action.run.quant.min);
+    }
 }
 
 test "a mandatory subject start propagates across every alternative" {

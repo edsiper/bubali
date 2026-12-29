@@ -6,11 +6,78 @@ const Allocator = std.mem.Allocator;
 pub const Bytes = std.ArrayList(u8);
 pub const nan = std.math.nan(f64);
 pub const inf = std.math.inf(f64);
-pub const eq = struct {
-    fn eql(a: []const u8, b: []const u8) bool {
-        return std.mem.eql(u8, a, b);
+/// Names are often short and identifiers frequently borrow the same
+/// source bytes. Reject unrelated keys before the general comparison.
+pub inline fn eq(a: []const u8, b: []const u8) bool {
+    if (a.len != b.len) return false;
+    if (a.len == 0 or a.ptr == b.ptr) return true;
+    if (a[0] != b[0]) return false;
+    if (@inComptime()) return std.mem.eql(u8, a, b);
+    return equalBytes(a, b);
+}
+
+pub fn startsWith(s: []const u8, prefix: []const u8) bool {
+    return prefix.len <= s.len and eq(s[0..prefix.len], prefix);
+}
+
+pub fn endsWith(s: []const u8, suffix: []const u8) bool {
+    return suffix.len <= s.len and eq(s[s.len - suffix.len ..], suffix);
+}
+
+// Keys can be arbitrarily aligned, including views into larger strings.
+// A typed load lets the backend read a block directly, without packing
+// individual bytes into lanes or making a temporary aligned copy.
+inline fn load(comptime T: type, bytes: []const u8) T {
+    return @as(*align(1) const T, @ptrCast(bytes[0..@sizeOf(T)])).*;
+}
+
+inline fn sameEnds(comptime T: type, a: []const u8, b: []const u8) bool {
+    const last = a.len - @sizeOf(T);
+    return (load(T, a) ^ load(T, b)) | (load(T, a[last..]) ^ load(T, b[last..])) == 0;
+}
+
+/// Equal lengths are known at the call site. Overlap the last block
+/// with the preceding one so every read stays within its slice.
+pub fn equalBytes(a: []const u8, b: []const u8) bool {
+    std.debug.assert(a.len == b.len);
+    if (a.len <= 16) {
+        if (a.len >= 8) return sameEnds(u64, a, b);
+        if (a.len >= 4) return sameEnds(u32, a, b);
+        if (a.len == 0) return true;
+        return a[0] == b[0] and a[a.len / 2] == b[a.len / 2] and a[a.len - 1] == b[a.len - 1];
     }
-}.eql;
+    if (a.len < 32) return equalBlocks(16, a, b);
+    return equalBlocks(32, a, b);
+}
+
+inline fn equalBlocks(comptime width: usize, a: []const u8, b: []const u8) bool {
+    const Block = @Vector(width / 8, u64);
+    const last = a.len - width;
+    var i: usize = 0;
+    while (i < last) : (i += width) {
+        if (@reduce(.Or, load(Block, a[i..]) != load(Block, b[i..]))) return false;
+    }
+    return !@reduce(.Or, load(Block, a[last..]) != load(Block, b[last..]));
+}
+
+test "unaligned byte equality covers every position and stops at the slice boundary" {
+    var first: [516]u8 = undefined;
+    var second: [521]u8 = @splat(0xcc);
+    for (&first, 0..) |*byte, i| byte.* = @truncate(i * 71);
+    for (0..514) |n| {
+        const a = first[1..][0..n];
+        const b = second[7..][0..n];
+        @memcpy(b, a);
+        second[7 + n] = ~first[1 + n];
+        try std.testing.expect(eq(a, b));
+        try std.testing.expect(!eq(a, second[7..][0 .. n + 1]));
+        for (b) |*byte| {
+            byte.* ^= 0x80;
+            try std.testing.expect(!equalBytes(a, b));
+            byte.* ^= 0x80;
+        }
+    }
+}
 
 pub fn read(s: []const u8, i: *usize) u21 {
     const start = i.*;
@@ -243,6 +310,11 @@ fn integerText(buf: *[64]u8, value: i64) []const u8 {
 
 /// A sign and ten decimal digits cover the entire signed 32-bit range.
 pub fn shortInteger(buf: *[11]u8, value: i32) []const u8 {
+    return writeInteger(buf, value);
+}
+
+/// Twenty digits cover every host-sized index on 32-bit and 64-bit targets.
+pub fn indexBytes(buf: *[20]u8, value: usize) []const u8 {
     return writeInteger(buf, value);
 }
 

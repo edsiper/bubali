@@ -23,6 +23,15 @@ const Choice = struct {
 };
 const Change = struct { slot: usize, old: usize };
 
+// Keep plain ranges (including single literals) in the dispatch loop.
+inline fn matches(item: re.Test, c: u21, flags: re.Flags) bool {
+    if (item.value == .range and !flags.ignore) {
+        const r = item.value.range;
+        return (r.lo <= c and c <= r.hi) != item.invert;
+    }
+    return item.matches(c, flags);
+}
+
 fn previous(s: Name, pos: *usize) u21 {
     var i = pos.* - 1;
     while (i > 0 and s[i] & 0xc0 == 0x80) i -= 1;
@@ -30,9 +39,27 @@ fn previous(s: Name, pos: *usize) u21 {
     return text.read(s, &i);
 }
 
-pub fn step(s: Name, pos: *usize, full: bool, backwards: bool) ?u21 {
+pub inline fn step(s: Name, pos: *usize, full: bool, backwards: bool) ?u21 {
     if (backwards) {
         if (pos.* == 0) return null;
+        const c = s[pos.* - 1];
+        if (c < 128) {
+            pos.* -= 1;
+            return c;
+        }
+    } else {
+        if (pos.* >= s.len) return null;
+        const c = s[pos.*];
+        if (c < 128) {
+            pos.* += 1;
+            return c;
+        }
+    }
+    return wideStep(s, pos, full, backwards);
+}
+
+fn wideStep(s: Name, pos: *usize, full: bool, backwards: bool) u21 {
+    if (backwards) {
         const last = previous(s, pos);
         if (full and last >= 0xdc00 and last <= 0xdfff and pos.* > 0) {
             var start = pos.*;
@@ -44,7 +71,6 @@ pub fn step(s: Name, pos: *usize, full: bool, backwards: bool) ?u21 {
         }
         return last;
     }
-    if (pos.* >= s.len) return null;
     return if (full) text.codePoint(s, pos) else text.read(s, pos);
 }
 
@@ -53,10 +79,10 @@ fn equalAt(input: Name, needle: Name, pos: usize, flags: re.Flags, backwards: bo
     // Full Unicode mode compares code points on both sides instead.
     if (!flags.ignore and !flags.full()) {
         if (backwards) {
-            if (pos < needle.len or !std.mem.endsWith(u8, input[0..pos], needle)) return null;
+            if (pos < needle.len or !text.endsWith(input[0..pos], needle)) return null;
             return pos - needle.len;
         }
-        if (!std.mem.startsWith(u8, input[pos..], needle)) return null;
+        if (!text.startsWith(input[pos..], needle)) return null;
         return pos + needle.len;
     }
     const full = flags.full();
@@ -180,7 +206,7 @@ const Matcher = struct {
         if (words.len > 0 and words[words.len - 1].len == 0) current = pos;
         var j = pos;
         if (step(m.s, &j, flags.full(), backwards)) |c| {
-            if (item.matches(c, flags)) {
+            if (matches(item, c, flags)) {
                 if (current) |last| try m.push(inst.next, last);
                 current = j;
             }
@@ -226,7 +252,7 @@ const Matcher = struct {
                     while (count < r.quant.max) {
                         var next = pos;
                         const ch = step(m.s, &next, full, backwards) orelse break;
-                        if (!r.test_char.matches(ch, flags)) break;
+                        if (!matches(r.test_char, ch, flags)) break;
                         try m.tick();
                         pos = next;
                         count += 1;
@@ -285,7 +311,19 @@ const Matcher = struct {
                 },
                 .clear_count => |counter| try m.write(counter, 0),
                 .repeat => |r| {
-                    const count = m.slots[r.counter];
+                    var count = m.slots[r.counter];
+                    // There is no choice to undo within a forced stretch.
+                    // Save the counter once, preserving the outer checkpoint.
+                    // The next begin_iteration always writes its own position.
+                    if (m.meter == null and !backwards) {
+                        const before = count;
+                        while (count < r.q.max and pos < m.s.len and r.mustConsume(m.s[pos])) {
+                            try m.tick();
+                            count += 1;
+                            pos += 1;
+                        }
+                        if (before != count) try m.write(r.counter, count);
+                    }
                     if (count >= r.q.max) {
                         pc = r.exit;
                     } else if (count >= r.q.min) {
@@ -324,11 +362,14 @@ const Matcher = struct {
 /// Returns pairs of byte offsets for the entire match and each capture.
 /// An absent capture has both offsets set to none.
 pub fn search(a: Allocator, program: *const re.Program, s: Name, start: usize, sticky: bool, meter: ?Meter) Error!?[]const usize {
+    return searchWith(a, program, s, start, sticky, meter, &.{}, null);
+}
+pub fn searchWith(a: Allocator, program: *const re.Program, s: Name, start: usize, sticky: bool, meter: ?Meter, scratch: []usize, ascii: ?bool) Error!?[]const usize {
     if (start > s.len) return null;
     if (program.ordered) |nfa| return nfa.search(a, s, start, sticky, meter);
-    const slots = try a.alloc(usize, program.slots);
+    const slots = if (program.slots <= scratch.len) scratch[0..program.slots] else try a.alloc(usize, program.slots);
     @memset(slots, none);
-    var m = Matcher{ .a = a, .program = program, .s = s, .slots = slots, .meter = meter, .leading = if (sticky) null else leadingRun(program.entry) };
+    var m = Matcher{ .a = a, .ascii = ascii, .program = program, .s = s, .slots = slots, .meter = meter, .leading = if (sticky) null else leadingRun(program.entry) };
     if (program.entry.requires_non_ascii and m.allAscii()) return null;
     defer m.undo.deinit(a);
     defer m.choices.deinit(a);
@@ -343,7 +384,12 @@ pub fn search(a: Allocator, program: *const re.Program, s: Name, start: usize, s
             if (prev >= 0xd800 and prev <= 0xdbff) pos = i;
         }
     }
+    const scan = if (!sticky and !program.anchored and meter == null and (ascii orelse false) and s.len - pos >= 64)
+        @import("pattern_first.zig").Filter.requiredByte(program)
+    else
+        null;
     while (true) {
+        if (scan) |byte| pos = std.mem.findScalarPos(u8, s, pos, byte) orelse return null;
         if (try m.run(program.entry, pos, false)) |end| {
             slots[0] = pos;
             slots[1] = end;
@@ -380,4 +426,62 @@ test "ordered choices, backtracking and empty iterations" {
     const rep = try re.compile(a, "(z)((a+)?(b+)?(c))*", "");
     const captures = (try search(a, rep, "zaacbbbcac", 0, false, null)).?;
     try std.testing.expectEqual(none, captures[8]);
+}
+
+test "forced characters keep every capture and stop at ambiguous alternatives" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const charge = struct {
+        fn check(ptr: *anyopaque, _: usize) error{ExecutionLimit}!void {
+            const calls: *usize = @ptrCast(@alignCast(ptr));
+            calls.* += 1;
+        }
+    }.check;
+    var calls: usize = 0;
+    const meter = Meter{ .engine = &calls, .charge = charge };
+    const cases = [_]struct { Name, Name, Name }{
+        .{ "^((?:.|\\n(?!x))+?)\\n(x)", "", @as([512]u8, @splat('a')) ++ "\nb\nx" },
+        .{ "^((?:.|\\n(?!x)){2,5}?)\\nx", "", "12345\nx" },
+        .{ "^((?:.|\\n(?!x)){2,5}?)\\nx", "", "123456\nx" },
+        .{ "(a+?)ba\\1", "", "aaabaaaa" },
+        .{ "((?:.|bc)+)d", "", "abcdbcd" },
+        .{ "((?:a|aX)+?)bc", "", "aaaaXbc" },
+        .{ "((?:a|b(c))+?)d", "", "abcaad" },
+        .{ "(?:a|bc)*?a", "", "abca" },
+        .{ "((?:.|x+)*?)!", "u", "abcdéxx!" },
+        .{ "(?<=((?:a|bc)+?)x)y", "", "abcbaxy" },
+        .{ "(?:a|[\\q{aa|}])*?b", "v", "aaab" },
+        .{ "(?:(?:a|b)+?c)+?d|b", "", "aaacbbcad" },
+    };
+    for (cases) |c| {
+        const program = try re.compile(a, c[0], c[1]);
+        const reference = try search(a, program, c[2], 0, false, meter);
+        const fast = try search(a, program, c[2], 0, false, null);
+        if (reference) |offsets| {
+            try std.testing.expectEqualSlices(usize, offsets, fast orelse return error.MissingMatch);
+        } else try std.testing.expect(fast == null);
+    }
+    try std.testing.expect(calls != 0);
+    const program = try re.compile(a, "(?:.|\\n(?!x))+?\\nx", "");
+    const r = program.entry.next.?.action.repeat;
+    try std.testing.expect(r.mustConsume('a'));
+    try std.testing.expect(!r.mustConsume('\n') and !r.mustConsume('\r') and !r.mustConsume(0xc2));
+}
+
+test "an unanchored singleton prefix advances only the search cursor" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const program = try re.compile(a, "(ab)|(a(?=cd))", "");
+    const subject = "aa" ++ @as([64]u8, @splat('z')) ++ "acd";
+    try std.testing.expect(!@import("jit_pattern.zig").quickRejects(program, subject, 3));
+    const hits = (try searchWith(a, program, subject, 1, false, null, &.{}, true)).?;
+    try std.testing.expectEqualSlices(usize, &.{ 66, 67, none, none, 66, 67 }, hits);
+    try std.testing.expectEqual('a', program.cache.start_byte.?);
+    try std.testing.expect(!@import("jit_pattern.zig").quickRejects(program, subject, 3));
+    try std.testing.expect(try searchWith(a, program, subject, 1, true, null, &.{}, true) == null);
+    const nullable = try re.compile(a, "a?|b", "");
+    const empty = (try searchWith(a, nullable, subject, 3, false, null, &.{}, true)).?;
+    try std.testing.expectEqualSlices(usize, &.{ 3, 3 }, empty);
 }

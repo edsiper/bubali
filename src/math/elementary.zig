@@ -241,7 +241,13 @@ pub fn pow(x: f64, y: f64) f64 {
     if (x < 0 and !integral) return nan;
     if (y == 0.5) return @sqrt(x);
     if (a == 1) return if (negative) -1 else 1;
-    if (integral and y > 0 and y <= 32 and a >= 0x1p-30 and a <= 0x1p30) {
+    // Bound every intermediate in [2^-960, 2^960] so the product
+    // residuals stay representable. For a >= 1/2, |log2(a)| <= 2|a-1|.
+    // This also covers large integer powers of values close to one.
+    if (integral and y > 0 and
+        ((y <= 32 and a >= 0x1p-30 and a <= 0x1p30) or
+            (y <= 4096 and a >= 0.5 and @abs(a - 1) * y <= 480)))
+    {
         var count: u32 = @intFromFloat(y);
         var factor = P.of(x);
         var result = P.one;
@@ -256,6 +262,22 @@ pub fn pow(x: f64, y: f64) f64 {
     const z = logarithm(a).scale(y);
     const magnitude: f64 = if (z.hi > 710) inf else if (z.hi < -746) 0 else exponential(z).round();
     return if (negative) -magnitude else magnitude;
+}
+
+test "integer powers near one and at the product range boundaries" {
+    const equal = std.testing.expectEqual;
+    try equal(@as(f64, 0x1p-960), pow(0.5, 960));
+    try equal(@as(f64, 0x1.fee7413dac341p-153), pow(0.9, 1000));
+    try equal(@as(f64, -0x1.11692a765358ap170), pow(-1.125, 1001));
+    try equal(@as(f64, 0x1.17c059c3bfd17p-797), pow(0.75, 1920));
+    try equal(@as(f64, 0x1.a3a086a59fba3p-798), pow(0.75, 1921));
+    try equal(@as(f64, 0x1.bd7fdfdfd9e62p58), pow(1.01, 4096));
+    try equal(@as(f64, -0x1.2f082e9fcd571p-623), pow(-0.9, 4097));
+    try equal(@as(f64, -inf), pow(-2, 1025));
+    try equal(math.floatTrueMin(f64), pow(0.5, 1074));
+    try equal(@as(f64, 0), pow(-0.5, 1077));
+    try std.testing.expect(math.signbit(pow(-0.5, 1077)));
+    try std.testing.expect(math.signbit(pow(-0.0, 1001)));
 }
 
 test "finite domains, overflow boundaries and residuals" {

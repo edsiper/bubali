@@ -46,15 +46,12 @@ pub const Token = struct {
     tag: Tag,
     value: []const u8,
     loc: Loc,
-    start: usize,
-    end: usize,
     newline: bool,
     escaped: bool = false,
-    legacy: bool = false,
-    invalid_escape: bool = false,
+    flags: packed struct { legacy: bool = false, invalid_escape: bool = false } = .{},
 
-    pub fn is(self: Token, s: []const u8) bool {
-        return (self.tag == .id or self.tag == .punct) and text.eq(self.value, s);
+    pub inline fn is(self: Token, s: []const u8) bool {
+        return self.value.len == s.len and (self.tag == .id or self.tag == .punct) and std.mem.eql(u8, self.value, s);
     }
 };
 
@@ -102,6 +99,16 @@ pub const Lexer = struct {
         const first = self.i == 0;
         const previous = self.line;
         while (self.i < self.src.len) {
+            // Most tokens are adjacent or separated by ASCII spaces.
+            // Only comment prefixes and other whitespace need a closer look.
+            switch (self.src[self.i]) {
+                ' ', '\t', 11, 12 => {
+                    self.i += 1;
+                    continue;
+                },
+                '\r', '\n', '/', '<', '-', '#', 128...255 => {},
+                else => break,
+            }
             if (text.isSpace(self.point())) {
                 _ = self.advance();
             } else if ((self.at(0) == '/' and self.at(1) == '/') or
@@ -167,12 +174,15 @@ pub const Lexer = struct {
         // Like punctuation, an unescaped ASCII name can refer to the
         // source kept by the compilation unit. An escape or non-ASCII
         // byte requires the normal validation and UTF-16 encoding path.
+        const ascii = comptime blk: {
+            var table: [256]bool = @splat(false);
+            for (0..128) |i| table[i] = idContinue(i);
+            break :blk table;
+        };
         var end = self.i;
-        while (end < self.src.len) : (end += 1) {
-            const c = self.src[end];
-            if (c >= 128 or c == '\\') return self.decodeIdentifier(t);
-            if (!std.ascii.isAlphanumeric(c) and c != '_' and c != '$') break;
-        }
+        while (end < self.src.len and ascii[self.src[end]]) : (end += 1) {}
+        if (end < self.src.len and (self.src[end] >= 128 or self.src[end] == '\\'))
+            return self.decodeIdentifier(t);
         t.tag = .id;
         t.value = self.src[self.i..end];
         self.i = end;
@@ -187,7 +197,7 @@ pub const Lexer = struct {
                 if (self.at(1) != 'u') return self.fail("Invalid identifier escape");
                 self.i += 2;
                 const cp = try self.unicodeEscape();
-                if (!(if (start == t.start) idStart(cp) else idContinue(cp))) return self.fail("Invalid identifier");
+                if (!(if (start == t.loc.offset) idStart(cp) else idContinue(cp))) return self.fail("Invalid identifier");
                 break :blk cp;
             } else if (idContinue(self.point())) self.advance() else break;
             try text.append(&s, self.a, cp);
@@ -216,12 +226,12 @@ pub const Lexer = struct {
             if (!try self.digits(radix, true)) return self.fail("Expected digit after numeric prefix");
         } else {
             const leading_zero = self.at(0) == '0';
-            t.legacy = leading_zero and std.ascii.isDigit(self.at(1));
+            t.flags.legacy = leading_zero and std.ascii.isDigit(self.at(1));
             _ = try self.digits(10, !leading_zero);
             // A legacy octal integer ends at the last octal digit. A dot
             // can begin a member expression here. The non-octal forms
             // containing 8 or 9 may instead take a fraction or exponent.
-            const octal = t.legacy and std.mem.indexOfNone(u8, self.src[t.start..self.i], "01234567") == null;
+            const octal = t.flags.legacy and std.mem.indexOfNone(u8, self.src[t.loc.offset..self.i], "01234567") == null;
             if (!octal and self.at(0) == '.') {
                 integer = false;
                 self.i += 1;
@@ -234,8 +244,8 @@ pub const Lexer = struct {
                 if (!try self.digits(10, true)) return self.fail("Invalid exponent");
             }
         }
-        const raw = self.src[t.start..self.i];
-        if (self.at(0) == 'n' and integer and !t.legacy) {
+        const raw = self.src[t.loc.offset..self.i];
+        if (self.at(0) == 'n' and integer and !t.flags.legacy) {
             t.tag = .bigint;
             self.i += 1;
         } else t.tag = .number;
@@ -248,14 +258,34 @@ pub const Lexer = struct {
             };
             t.value = s.items;
         }
-        if (t.legacy and std.mem.indexOfNone(u8, raw, "01234567") == null)
+        if (t.flags.legacy and std.mem.indexOfNone(u8, raw, "01234567") == null)
             t.value = try std.mem.concat(self.a, u8, &.{ "0o", raw });
     }
 
     fn string(self: *Lexer, t: *Token, delimiter: u8) !void {
         const template = delimiter == '`';
         t.tag = if (template) .template else .string;
+        // Plain ASCII is already in the internal encoding. As with an
+        // identifier, borrow the source until an escape, a line break or
+        // a non-ASCII character requires decoding into a separate buffer.
+        const start = self.i;
+        while (self.i < self.src.len) : (self.i += 1) {
+            const c = self.src[self.i];
+            if (c == delimiter) {
+                t.value = self.src[start..self.i];
+                self.i += 1;
+                return;
+            }
+            if (template and c == '$' and self.at(1) == '{') {
+                t.tag = .template_head;
+                t.value = self.src[start..self.i];
+                self.i += 2;
+                return;
+            }
+            if (c == '\\' or c == '\r' or c == '\n' or c >= 128) break;
+        }
         var s: text.Bytes = .empty;
+        try s.appendSlice(self.a, self.src[start..self.i]);
         while (self.i < self.src.len) {
             const c = self.advance();
             if (c == delimiter) {
@@ -289,17 +319,17 @@ pub const Lexer = struct {
                     break :blk (if (escaped == 'x') self.hex(2) else self.unicodeEscape()) catch |err| {
                         if (!template) return err;
                         self.diag.* = saved;
-                        t.invalid_escape = true;
+                        t.flags.invalid_escape = true;
                         continue;
                     };
                 },
                 '0'...'9' => blk: {
                     if (escaped == '0' and !std.ascii.isDigit(self.at(0))) break :blk 0;
                     if (template) {
-                        t.invalid_escape = true;
+                        t.flags.invalid_escape = true;
                         continue;
                     }
-                    t.legacy = true;
+                    t.flags.legacy = true;
                     if (escaped > '7') break :blk escaped;
                     var val = escaped - '0';
                     for (0..2) |_| {
@@ -317,9 +347,8 @@ pub const Lexer = struct {
     }
 
     pub fn resumeTemplate(self: *Lexer) Error!Token {
-        var t: Token = .{ .tag = .template, .value = "", .loc = self.here(), .start = self.i - 1, .end = self.i, .newline = false };
+        var t: Token = .{ .tag = .template, .value = "", .loc = self.here(), .newline = false };
         try self.string(&t, '`');
-        t.end = self.i;
         return t;
     }
 
@@ -350,8 +379,18 @@ pub const Lexer = struct {
     }
 
     pub fn next(self: *Lexer) Error!Token {
+        var t: Token = undefined;
+        try self.nextInto(&t);
+        return t;
+    }
+
+    /// Scan directly into parser storage. The token starts at loc.offset
+    /// and the cursor names the first byte beyond it on success.
+    pub fn nextInto(self: *Lexer, t: *Token) Error!void {
+        // Source positions and token boundaries use the same byte offsets.
+        if (self.src.len >= std.math.maxInt(u32)) return self.diag.fail(.{}, "Source too long");
         const start = self.i;
-        const token = try self.scan();
+        try self.scan(t);
         if (self.diag.meter) |m| {
             // Tokens also stand for the syntax tree built from them.
             self.unpaid += 32 + (self.i - start);
@@ -360,22 +399,21 @@ pub const Lexer = struct {
                 self.unpaid = 0;
             }
         }
-        return token;
     }
 
-    fn scan(self: *Lexer) Error!Token {
+    fn scan(self: *Lexer, t: *Token) Error!void {
         const line = self.line;
         try self.skip();
-        var t: Token = .{ .tag = .eof, .value = "", .loc = self.here(), .start = self.i, .end = self.i, .newline = self.line != line };
-        if (self.i == self.src.len) return t;
+        t.* = .{ .tag = .eof, .value = "", .loc = self.here(), .newline = self.line != line };
+        if (self.i == self.src.len) return;
         const c = self.at(0);
         if (idStart(self.point()) or c == '\\') {
-            try self.identifier(&t);
+            try self.identifier(t);
         } else if (std.ascii.isDigit(c) or (c == '.' and std.ascii.isDigit(self.at(1)))) {
-            try self.numeric(&t);
+            try self.numeric(t);
         } else if (c == '\'' or c == '"' or c == '`') {
             self.i += 1;
-            try self.string(&t, c);
+            try self.string(t, c);
         } else {
             t.tag = .punct;
             if (std.mem.indexOfScalar(u8, "(){}[];,:.?~!+-*/%&|^<>=#@", c) == null) return self.fail("Unexpected character");
@@ -385,18 +423,66 @@ pub const Lexer = struct {
                 "=>",   "==",  "!=",  "<=",  ">=",  "++",  "--",  "**",  "&&",  "||",  "??",
                 "?.",   "<<",  ">>",  "+=",  "-=",  "*=",  "/=",  "%=",  "&=",  "|=",  "^=",
             };
-            for (operators) |op| {
-                if (op[0] != c or !std.mem.startsWith(u8, self.src[self.i..], op)) continue;
-                if (text.eq(op, "?.") and std.ascii.isDigit(self.at(2))) continue;
-                t.value = op;
-                break;
+            match: {
+                inline for (operators) |op| {
+                    if (c == op[0] and std.mem.startsWith(u8, self.src[self.i..], op)) {
+                        if (comptime text.eq(op, "?.")) {
+                            if (std.ascii.isDigit(self.at(2))) break :match;
+                        }
+                        t.value = op;
+                        break :match;
+                    }
+                }
             }
             self.i += t.value.len;
         }
-        t.end = self.i;
-        return t;
     }
 };
+
+test "operators use the longest valid prefix even at the end of the source" {
+    var d: Diagnostic = .{};
+    for ([_][]const u8{
+        ">>>=", "===", "!==", "**=", "&&=", "||=", "??=", ">>>", "<<=", ">>=", "...",
+        "=>",   "==",  "!=",  "<=",  ">=",  "++",  "--",  "**",  "&&",  "||",  "??",
+        "?.",   "<<",  ">>",  "+=",  "-=",  "*=",  "/=",  "%=",  "&=",  "|=",  "^=",
+    }) |op| {
+        var lexer = Lexer{ .src = op, .a = std.testing.allocator, .diag = &d };
+        try std.testing.expect((try lexer.next()).is(op));
+        try std.testing.expectEqual(.eof, (try lexer.next()).tag);
+    }
+    var lexer = Lexer{ .src = "a?.5:b?.c", .a = std.testing.allocator, .diag = &d };
+    try std.testing.expect((try lexer.next()).is("a"));
+    try std.testing.expect((try lexer.next()).is("?"));
+    try std.testing.expectEqualStrings(".5", (try lexer.next()).value);
+    try std.testing.expect((try lexer.next()).is(":"));
+    try std.testing.expect((try lexer.next()).is("b"));
+    try std.testing.expect((try lexer.next()).is("?."));
+}
+
+test "plain quoted strings and template fragments borrow source up to the first escape" {
+    var d: Diagnostic = .{};
+    var fail = std.testing.FailingAllocator.init(std.testing.allocator, .{ .fail_index = 0 });
+    const input = "'hello' `x$" ++ "{y}z`";
+    var l = Lexer{ .src = input, .a = fail.allocator(), .diag = &d };
+    const first = try l.next();
+    try std.testing.expect(first.value.ptr == input.ptr + 1);
+    try std.testing.expectEqualStrings("hello", first.value);
+    const head = try l.next();
+    try std.testing.expectEqual(.template_head, head.tag);
+    try std.testing.expectEqualStrings("x", head.value);
+    try std.testing.expect((try l.next()).is("y"));
+    try std.testing.expect((try l.next()).is("}"));
+    const tail = try l.resumeTemplate();
+    try std.testing.expectEqualStrings("z", tail.value);
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    l = .{ .src = "'abc\\tdef' `a\r\nb` 'prefixé'", .a = arena.allocator(), .diag = &d };
+    try std.testing.expectEqualStrings("abc\tdef", (try l.next()).value);
+    try std.testing.expectEqualStrings("a\nb", (try l.next()).value);
+    const last = try l.next();
+    try std.testing.expectEqual(2, last.loc.line);
+    try std.testing.expectEqualStrings("prefixé", last.value);
+}
 
 test "line terminators, formats, escapes and maximal munch" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -425,7 +511,7 @@ test "ASCII identifiers borrow source while escapes and Unicode still use the de
     try std.testing.expect(obj.is("$obj") and obj.newline and obj.loc.line == 2 and obj.loc.column == 3);
     try std.testing.expect((try l.next()).is("."));
     const field = try l.next();
-    try std.testing.expect(field.is("name") and field.end == l.src.len);
+    try std.testing.expect(field.is("name") and l.i == l.src.len);
     try std.testing.expect((try l.next()).tag == .eof);
 
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -438,4 +524,30 @@ test "ASCII identifiers borrow source while escapes and Unicode still use the de
     const last = try l.next();
     try std.testing.expect(last.is("end") and last.newline and last.loc.column == 1);
     try std.testing.expectError(error.SyntaxError, l.next());
+}
+
+test "token offsets stay byte accurate across whitespace, comments and long lines" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var d: Diagnostic = .{};
+    const prefix = "#!shell\r\n<!--hidden\n\t-->comment\r/*x*/\x0b\x0c\u{a0}";
+    const padding: [65536]u8 = @splat(' ');
+    const input = prefix ++ padding ++ "aπ\u{2028}=>\t'in'";
+    var l = Lexer{ .src = input, .a = arena.allocator(), .diag = &d };
+    const name = try l.next();
+    try std.testing.expect(name.is("aπ") and name.newline);
+    try std.testing.expectEqual(prefix.len + padding.len, name.loc.offset);
+    const name_end = l.i;
+    try std.testing.expectEqual(name.loc.offset + "aπ".len, name_end);
+    try std.testing.expectEqual(4, name.loc.line);
+    const arrow = try l.next();
+    try std.testing.expect(arrow.is("=>") and arrow.newline);
+    try std.testing.expectEqual(name_end + "\u{2028}".len, arrow.loc.offset);
+    const arrow_end = l.i;
+    try std.testing.expectEqual(5, arrow.loc.line);
+    try std.testing.expectEqual(1, arrow.loc.column);
+    const literal = try l.next();
+    try std.testing.expect(literal.tag == .string and !literal.is("in"));
+    try std.testing.expectEqual(arrow_end + 1, literal.loc.offset);
+    try std.testing.expectEqual(input.len, l.i);
 }
