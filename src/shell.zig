@@ -14,27 +14,7 @@ const arg = builtins.arg;
 const workers_api = @import("worker.zig");
 const toUint32 = @import("text.zig").toUint32;
 
-const Timer = struct {
-    deadline: i96,
-    interval: ?i96,
-    animation: bool = false,
-    collect: bool = false,
-    minor: bool = false,
-    id: u32,
-    realm: *Realm,
-    callback: V,
-    args: []V,
-
-    fn order(_: void, a: Timer, b: Timer) std.math.Order {
-        return if (a.deadline == b.deadline) std.math.order(a.id, b.id) else std.math.order(a.deadline, b.deadline);
-    }
-
-    fn deinit(t: Timer, vm: *VM) void {
-        vm.release(t.callback);
-        for (t.args) |value| vm.release(value);
-        vm.a.free(t.args);
-    }
-};
+const Timers = @import("shell_timers.zig").Queue;
 
 const Context = struct { realm: *Realm, cross_access: bool, active: bool = true };
 
@@ -51,9 +31,13 @@ pub const Shell = struct {
     os: @import("shell_os.zig").State = .{},
     input: ?*Io.Reader = null,
     workers: std.ArrayList(workers_api.Handle) = .empty,
+    worker_buffers: workers_api.Startup = .{},
+    pumping_workers: bool = false,
+    // A checkpoint cannot restore the worker group or its spent allowance.
+    started_workers: bool = false,
     endpoint: ?*workers_api.Endpoint = null,
     realms: std.ArrayList(Context) = .empty,
-    timers: std.PriorityQueue(Timer, void, Timer.order) = .empty,
+    timers: Timers = .{},
     marks: std.StringHashMapUnmanaged(f64) = .empty,
     shared: V = V.undef,
     next_realm: ?*Realm = null,
@@ -71,6 +55,7 @@ pub const Shell = struct {
         const start = vm.heap.live;
         self.installRealm(vm, true) catch |err| return vm.allocationError(err);
         vm.heap.identifyBuiltins(start);
+        vm.trace_timers = markPending;
     }
 
     /// Shell callbacks are rebound by installing a matching shell on load.
@@ -103,9 +88,10 @@ pub const Shell = struct {
         for (self.workers.items) |handle| handle.channel.terminate();
         for (self.workers.items) |*handle| handle.deinit(vm);
         self.workers.deinit(vm.a);
+        self.worker_buffers.deinit();
         self.os.deinit(vm);
         if (self.debug_previous) |old| vm.options.jit = old;
-        for (self.timers.items) |t| t.deinit(vm);
+        vm.trace_timers = null;
         self.timers.deinit(vm.a);
         self.realms.deinit(vm.a);
         if (!self.shared.is(V.undef)) vm.release(self.shared);
@@ -117,6 +103,11 @@ pub const Shell = struct {
         vm.defer_finalizers = false;
         vm.defer_wakeups = false;
         vm.finalizer_deadline = null;
+    }
+
+    fn markPending(vm: *VM) error{OutOfMemory}!void {
+        const shell = host(vm);
+        try shell.timers.trace(&vm.heap);
     }
 
     pub fn host(vm: *VM) *Shell {
@@ -296,11 +287,9 @@ pub const Shell = struct {
                 // Resolve only after the active JavaScript job has completed
                 // and no native callback is blocking a collection.
                 const promise = try @import("promises.zig").pending(vm);
-                try vm.retain(promise);
-                errdefer vm.release(promise);
                 try host(vm).timers.push(vm.a, .{
                     .deadline = Io.Clock.awake.now(vm.clockIo()).nanoseconds,
-                    .interval = null,
+                    .interval_ms = null,
                     .collect = true,
                     .minor = minor,
                     .id = 0,
@@ -500,25 +489,22 @@ pub const Shell = struct {
         const d8 = vm.options.dialect.d8;
         if (!ops.callable(callback)) return if (d8) V.int(0) else vm.typeError("Timer callback must be a function");
         const ms = if (d8) 0.0 else if (animation) 16.0 else try vm.number(arg(args, 1));
-        const duration: i96 = if (ms > 0 and ms <= std.math.maxInt(i32)) @as(i96, @intFromFloat(ms)) * std.time.ns_per_ms else 0;
+        const delay: u32 = if (ms > 0 and ms <= std.math.maxInt(i32)) @intFromFloat(ms) else 0;
         const shell = host(vm);
         const id = shell.next_id;
         shell.next_id +%= 1;
         if (shell.next_id == 0) shell.next_id = 1;
         const extra = try vm.a.dupe(V, if (d8) &.{} else args[@min(args.len, 2)..]);
         errdefer vm.a.free(extra);
-        try vm.retained.ensureUnusedCapacity(vm.a, 1 + extra.len);
         try shell.timers.push(vm.a, .{
-            .deadline = Io.Clock.awake.now(vm.clockIo()).nanoseconds + duration,
-            .interval = if (!repeat) null else if (d8) 0 else @max(duration, std.time.ns_per_ms),
+            .deadline = Io.Clock.awake.now(vm.clockIo()).nanoseconds + @as(i96, delay) * std.time.ns_per_ms,
+            .interval_ms = if (!repeat) null else if (d8) 0 else @max(delay, 1),
             .id = id,
             .realm = vm.realm,
             .callback = callback,
             .args = extra,
             .animation = animation,
         });
-        vm.retained.appendAssumeCapacity(callback);
-        vm.retained.appendSliceAssumeCapacity(extra);
         return V.int(id);
     }
 
@@ -528,10 +514,7 @@ pub const Shell = struct {
         const shell = host(vm);
         if (id == 0) return V.undef;
         if (id == shell.active_interval) shell.active_interval = null;
-        for (shell.timers.items, 0..) |timer, i| if (timer.id == id) {
-            shell.timers.popIndex(i).deinit(vm);
-            break;
-        };
+        shell.timers.cancel(vm.a, id);
         return V.undef;
     }
 
@@ -595,28 +578,36 @@ pub const Shell = struct {
     }
 
     fn fire(self: *Shell, vm: *VM) Error!void {
-        var t = self.timers.pop().?;
+        var t = self.timers.pop(vm.a).?;
         var rescheduled = false;
-        defer if (!rescheduled) t.deinit(vm);
+        defer if (!rescheduled) t.deinit(vm.a);
         const prev = vm.enterRealm(t.realm);
         defer _ = vm.enterRealm(prev);
-        if (t.collect) {
-            try vm.requestCollection(t.minor);
-            try @import("promises.zig").resolve(vm, t.callback, V.undef, false);
-            return vm.drainJobs();
-        }
-        self.active_interval = if (t.interval != null) t.id else null;
-        defer self.active_interval = null;
-        const args = if (t.animation) &[_]V{V.num(try now(vm))} else t.args;
-        _ = vm.call(t.callback, if (vm.options.dialect.d8) V.undef else vm.globalObject(), args) catch |err| blk: {
-            if (err != error.Exception) return err;
-            try reportException(vm);
-            break :blk V.undef;
-        };
-        if (self.active_interval != null) {
-            t.deadline = Io.Clock.awake.now(vm.clockIo()).nanoseconds + t.interval.?;
-            try self.timers.push(vm.a, t);
-            rescheduled = true;
+        {
+            // A popped task owns its arguments through the callback.
+            // Drop this root before a microtask can clear the rescheduled
+            // interval and free the same argument slice.
+            var roots = rt.NativeRoots{ .values = &.{t.callback}, .args = t.args };
+            roots.link(vm);
+            defer roots.unlink(vm);
+            if (t.collect) {
+                try vm.requestCollection(t.minor);
+                try @import("promises.zig").resolve(vm, t.callback, V.undef, false);
+            } else {
+                self.active_interval = if (t.interval_ms != null) t.id else null;
+                defer self.active_interval = null;
+                const args = if (t.animation) &[_]V{V.num(try now(vm))} else t.args;
+                _ = vm.call(t.callback, if (vm.options.dialect.d8) V.undef else vm.globalObject(), args) catch |err| blk: {
+                    if (err != error.Exception) return err;
+                    try reportException(vm);
+                    break :blk V.undef;
+                };
+                if (self.active_interval != null) {
+                    t.deadline = Io.Clock.awake.now(vm.clockIo()).nanoseconds + @as(i96, t.interval_ms.?) * std.time.ns_per_ms;
+                    try self.timers.push(vm.a, t);
+                    rescheduled = true;
+                }
+            }
         }
         try vm.drainJobs();
     }
@@ -654,7 +645,7 @@ pub const Shell = struct {
                     continue;
                 }
             }
-            if (self.timers.items.len == 0 and !vm.hasPendingTimers() and !result.pending and !result.progress) break;
+            if (self.timers.count() == 0 and !vm.hasPendingTimers() and !result.pending and !result.progress) break;
             if (vm.options.output) |out| try out.flush();
             try vm.safepoint();
             const wait = if (self.timers.peek()) |t| t.deadline - Io.Clock.awake.now(io).nanoseconds else std.time.ns_per_s;

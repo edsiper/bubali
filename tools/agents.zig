@@ -155,7 +155,7 @@ pub const Pool = struct {
         errdefer a.free(source);
         const worker = try a.create(Worker);
         errdefer a.destroy(worker);
-        worker.* = .{ .pool = pool, .source = source, .mode = vm.options.jit, .inline_counters = vm.options.inline_counters, .fuel = vm.options.fuel, .gc_interval = vm.options.gc_interval };
+        worker.* = .{ .pool = pool, .source = source, .mode = vm.options.jit, .baseline_first = vm.options.baseline_first, .inline_counters = vm.options.inline_counters, .fuel = vm.options.fuel, .gc_interval = vm.options.gc_interval };
         try pool.workers.ensureUnusedCapacity(a, 1);
         worker.thread = std.Thread.spawn(.{ .stack_size = 16 * 1024 * 1024 }, Worker.entry, .{worker}) catch return vm.typeError("Cannot start agent");
         pool.workers.appendAssumeCapacity(worker);
@@ -198,6 +198,7 @@ const Worker = struct {
     source: []u8,
     left: bool = false,
     mode: bubali.JitMode,
+    baseline_first: bool,
     inline_counters: bool,
     fuel: u64,
     gc_interval: usize,
@@ -222,6 +223,7 @@ const Worker = struct {
             .host_data = worker,
             .interrupt = &worker.pool.stopped,
             .jit = worker.mode,
+            .baseline_first = worker.baseline_first,
             .inline_counters = worker.inline_counters,
             .fuel = worker.fuel,
             .gc_interval = worker.gc_interval,

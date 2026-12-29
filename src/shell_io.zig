@@ -76,9 +76,13 @@ fn execute(vm: *VM, _: V, args: []const V) Error!V {
     // The native load() call may itself run a long script. Keep its
     // argument values alive and isolate its temporary arena, so that the
     // nested script can collect garbage at normal safepoints.
-    try vm.retained.appendSlice(vm.a, args);
-    defer for (args) |v| vm.release(v);
-    for (args) |value| {
+    var local: [4]V = undefined;
+    const files = if (args.len <= local.len) local[0..args.len] else try vm.temp().alloc(V, args.len);
+    @memcpy(files, args);
+    var roots = rt.NativeRoots{ .values = files };
+    roots.link(vm);
+    defer roots.unlink(vm);
+    for (files) |value| {
         const name = try filename(vm, value);
         const source = try readBytes(vm, name);
         defer vm.a.free(source);

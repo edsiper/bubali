@@ -24,7 +24,7 @@ fn checkIdle(vm: *const VM, shell: ?*Shell) Error!void {
     if (shell) |s| {
         if (vm.options.host_data != @as(*anyopaque, s) or s.realms.items.len != 1 or s.realms.items[0].realm != vm.realm)
             return error.UnsupportedSnapshotState;
-        if (s.timers.items.len != 0 or s.active_interval != null or s.workers.items.len != 0 or s.endpoint != null or s.next_realm != null)
+        if (s.timers.count() != 0 or s.active_interval != null or s.started_workers or s.endpoint != null or s.next_realm != null)
             return error.SnapshotBusy;
         if (s.marks.count() != 0 or s.os.previous.items.len != 0 or s.os.environment != null or s.os.mask != 0o022 or s.debug_previous != null or s.exit_code != null)
             return error.UnsupportedSnapshotState;

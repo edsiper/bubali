@@ -12,6 +12,7 @@ const usage =
     \\  --jit=MODE            auto (default), off, baseline, optimized
     \\  --no-jit              Run in the bytecode interpreter
     \\  --jit-threshold=N     Optimize after N calls or loop backedges
+    \\  --baseline-first      Start all scripts in the baseline JIT in auto mode
     \\  --trace-jit           Log compilation and tier transitions to stderr
     \\  --profile             Show per-function times and runtime helper counts
     \\  --jit-stats           Print native code and GC statistics to stderr
@@ -92,8 +93,7 @@ fn saveFile(io: Io, path: []const u8, shell: *bubali.Shell, vm: *bubali.Engine) 
     try file.replace(io);
 }
 
-fn loadFile(io: Io, path: []const u8, shell: *bubali.Shell, options: bubali.Options) !bubali.Engine {
-    const a = std.heap.smp_allocator;
+fn loadFile(a: std.mem.Allocator, io: Io, path: []const u8, shell: *bubali.Shell, options: bubali.Options) !bubali.Engine {
     const image = try Io.Dir.cwd().readFileAlloc(io, path, a, .limited(bubali.snapshot_max_bytes + 1));
     defer a.free(image);
     return shell.loadSnapshot(a, options, image);
@@ -205,6 +205,8 @@ pub fn main(init: std.process.Init) !u8 {
         } else if (std.mem.startsWith(u8, arg, "--jit=")) {
             const mode = arg[6..];
             options.jit = if (eq(mode, "off")) .off else if (eq(mode, "auto")) .auto else if (eq(mode, "baseline")) .baseline else if (eq(mode, "optimized")) .optimized else return invalid(arg);
+        } else if (eq(arg, "--baseline-first")) {
+            options.baseline_first = true;
         } else if (std.mem.startsWith(u8, arg, "--jit-threshold=")) {
             options.threshold = std.fmt.parseInt(u32, arg[16..], 10) catch return invalid(arg);
             options.adaptive_osr = false;
@@ -276,10 +278,13 @@ pub fn main(init: std.process.Init) !u8 {
         if (!interactive or check or module) try inputs.append(arena, .{ .filename = "-", .module = module });
     } else if (module) return invalid("--module");
     options.inline_counters = stats or options.profile or options.trace_jit;
+    var cache = @import("cli_allocator.zig").init();
+    defer cache.deinit();
+    const allocator = cache.allocator();
     var vm = if (snapshot_in) |path|
-        loadFile(init.io, path, &shell, options) catch |err| return snapshotError(path, err)
+        loadFile(allocator, init.io, path, &shell, options) catch |err| return snapshotError(path, err)
     else
-        bubali.Engine.init(std.heap.smp_allocator, options) catch |err| {
+        bubali.Engine.init(allocator, options) catch |err| {
             std.debug.print("bubali: {t}\n", .{err});
             return 1;
         };
@@ -306,7 +311,8 @@ pub fn main(init: std.process.Init) !u8 {
             s.property_hits,         s.element_hits,           s.inline_sites,       s.inline_hits,
         });
         std.debug.print(" inline_bailouts={d} reconstructed_frames={d}", .{ s.inline_bailouts, s.reconstructed_frames });
-        std.debug.print(" ssa_retrains={d} ssa_disabled={d} ssa_osr={d} ssa_array_calls={d} ssa_spare_pushes={d} ssa_constructors={d} ssa_literals={d} ssa_enumerations={d} ssa_transitions={d}", .{ s.ssa_retrains, s.ssa_disabled, s.ssa_osr, s.ssa_array_calls, s.ssa_spare_pushes, s.ssa_constructors, s.ssa_literals, s.ssa_enumerations, s.ssa_transitions });
+        std.debug.print(" expression_runs={d} expression_exits={d}", .{ s.expression_runs, s.expression_exits });
+        std.debug.print(" ssa_retrains={d} ssa_disabled={d} ssa_osr={d} ssa_array_calls={d} ssa_spare_pushes={d} ssa_constructors={d} ssa_virtual_constructors={d} ssa_discarded={d} ssa_reused_arrays={d} ssa_literals={d} ssa_enumerations={d} ssa_transitions={d}", .{ s.ssa_retrains, s.ssa_disabled, s.ssa_osr, s.ssa_array_calls, s.ssa_spare_pushes, s.ssa_constructors, s.ssa_virtual_constructors, s.ssa_discarded, s.ssa_reused_arrays, s.ssa_literals, s.ssa_enumerations, s.ssa_transitions });
         std.debug.print(" ssa_sites={d} ssa_calls={d} ssa_hits={d} ssa_depth={d} ssa_loads_removed={d} ssa_guards_removed={d} ssa_bounds_removed={d} ssa_branches_fused={d} ssa_branches_threaded={d} ssa_word_tests={d} ssa_expressions_removed={d} ssa_hoisted={d} ssa_carried={d} ssa_path_tables={d} ssa_method_hits={d}", .{ s.ssa.sites, s.ssa.calls, s.ssa_hits, s.ssa.depth, s.ssa.loads_removed, s.ssa.guards_removed, s.ssa.bounds_removed, s.ssa.branches_fused, s.ssa.branches_threaded, s.ssa.word_tests, s.ssa.expressions_removed, s.ssa.hoisted, s.ssa.carried, s.ssa.path_tables, s.ssa_method_hits });
         std.debug.print(" global_invalidations={d}", .{s.global_invalidations});
         std.debug.print(" unchanged_writes={d}", .{s.unchanged_writes});
@@ -314,7 +320,7 @@ pub fn main(init: std.process.Init) !u8 {
         std.debug.print(" path_hits={d} transition_hits={d}", .{ s.path_hits, s.transition_hits });
         std.debug.print(" shape_sites={d} forwarded_reads={d} reused_reads={d} grouped_reads={d} json_template_hits={d}", .{ s.shape_sites, s.forwarded_reads, s.reused_reads, s.grouped_reads, s.json_template_hits });
         std.debug.print(" missing_hits={d} branch_sites={d} heap_calls={d} reused_frames={d} countdown_entries={d}", .{ s.missing_hits, s.branch_sites, s.heap_calls, s.reused_frames, s.countdown_entries });
-        std.debug.print(" fast_calls={d} known_calls={d} forwarded_calls={d} decision_hits={d}", .{ s.fast_calls, s.known_calls, s.forwarded_calls, s.decision_hits });
+        std.debug.print(" fast_calls={d} known_calls={d} leaf_calls={d} forwarded_calls={d} decision_hits={d}", .{ s.fast_calls, s.known_calls, s.leaf_calls, s.forwarded_calls, s.decision_hits });
         std.debug.print(" predicate_hits={d}", .{s.predicate_hits});
         std.debug.print(" predicate_branches={d}", .{s.predicate_branches});
         std.debug.print(" boolean_guards={d}", .{s.boolean_guards});
@@ -325,7 +331,8 @@ pub fn main(init: std.process.Init) !u8 {
         std.debug.print(" grouped_stores={d}", .{s.grouped_stores});
         std.debug.print(" shared_field_guards={d}", .{s.shared_field_guards});
         std.debug.print(" data_view_hits={d}", .{s.data_view_hits});
-        std.debug.print(" string_adds={d} unboxed_strings={d}", .{ s.string_adds, s.unboxed_strings });
+        std.debug.print(" string_adds={d} string_pairs={d} string_appends={d} string_runs={d} unboxed_strings={d}", .{ s.string_adds, s.string_pairs, s.string_appends, s.string_runs, s.unboxed_strings });
+        std.debug.print(" string_maps={d} mapped_units={d}", .{ s.string_maps, s.mapped_units });
         std.debug.print(" integer_joins={d} integer_projections={d}", .{ s.integer_joins, s.integer_projections });
         std.debug.print(" bigint_conversions={d}", .{s.bigint_conversions});
         std.debug.print(" bound_calls={d}", .{s.bound_calls});
@@ -337,7 +344,7 @@ pub fn main(init: std.process.Init) !u8 {
         std.debug.print(" fused_arrays={d} virtual_objects={d}", .{ s.fused_arrays, s.virtual_objects });
         std.debug.print(" state_loops={d} state_iterations={d} state_shortcuts={d} state_exits={d}", .{ s.state_loops, s.state_iterations, s.state_shortcuts, s.state_exits });
         std.debug.print(" cumulative_loops={d} cumulative_elements={d}", .{ s.cumulative_loops, s.cumulative_elements });
-        std.debug.print(" typed_hits={d} typed_conditions={d} typed_spans={d} typed_pairs={d}", .{ s.typed_hits, s.typed_conditions, s.typed_spans, s.typed_pairs });
+        std.debug.print(" typed_hits={d} typed_conditions={d} typed_spans={d} typed_pairs={d} typed_copies={d} row_cells={d}", .{ s.typed_hits, s.typed_conditions, s.typed_spans, s.typed_pairs, s.typed_copies, s.row_cells });
         std.debug.print(" typed_fields={d}", .{s.typed_fields});
         std.debug.print(" runtime_key_hits={d}", .{s.runtime_key_hits});
         std.debug.print(" dictionary_hits={d}", .{s.dictionary_hits});
@@ -353,7 +360,9 @@ pub fn main(init: std.process.Init) !u8 {
         std.debug.print(" unrolled_iterations={d}", .{s.unrolled_iterations});
         std.debug.print(" series_loops={d} series_pairs={d} series_iterations={d}", .{ s.series_loops, s.series_pairs, s.series_iterations });
         std.debug.print(" bigint_scalars={d} bigint_loop_entries={d} bigint_iterations={d} bigint_exits={d}", .{ s.bigint_scalars, s.bigint_loop_entries, s.bigint_iterations, s.bigint_exits });
-        std.debug.print(" regexp_loops={d} regexp_matches={d} regexp_fast_exec={d} regexp_fast_replace={d}", .{ s.regexp_loops, s.regexp_matches, s.regexp_fast_exec, s.regexp_fast_replace });
+        std.debug.print(" regexp_literal_replacements={d}", .{s.regexp_literal_replacements});
+        std.debug.print(" regexp_index_reads={d}", .{s.regexp_index_reads});
+        std.debug.print(" regexp_loops={d} regexp_matches={d} regexp_fast_exec={d} regexp_fast_replace={d} regexp_table_hits={d}", .{ s.regexp_loops, s.regexp_matches, s.regexp_fast_exec, s.regexp_fast_replace, s.regexp_table_hits });
         std.debug.print(" regexp_prototype_hits={d}", .{s.regexp_prototype_hits});
         std.debug.print(" promise_resolves={d}", .{s.promise_resolves});
         std.debug.print(" promise_thens={d}", .{s.promise_thens});
@@ -374,7 +383,7 @@ pub fn main(init: std.process.Init) !u8 {
         std.debug.print(" memo_hits={d} word_hits={d} word_exits={d} word_chains={d}", .{ s.memo_hits, s.word_hits, s.word_exits, s.word_chains });
         std.debug.print(" cold_exits={d}", .{s.cold_exits});
         std.debug.print(" handler_exits={d}", .{s.handler_exits});
-        std.debug.print(" packed_sorts={d}", .{s.packed_sorts});
+        std.debug.print(" packed_sorts={d} numeric_sorts={d}", .{ s.packed_sorts, s.numeric_sorts });
         std.debug.print(" math_callbacks={d}", .{s.math_callbacks});
         std.debug.print(" math_items={d}", .{s.math_items});
         std.debug.print(" math_invocations={d}", .{s.math_invocations});
@@ -385,7 +394,8 @@ pub fn main(init: std.process.Init) !u8 {
         std.debug.print(" direct_constructions={d}", .{s.direct_constructions});
         std.debug.print(" array_allocations={d}", .{s.array_allocations});
         std.debug.print(" record_copies={d}", .{s.record_copies});
-        std.debug.print(" array_iterators={d} inlined_sums={d}", .{ s.array_iterators, s.inlined_sums });
+        std.debug.print(" array_iterators={d} iterator_elisions={d} inlined_sums={d}", .{ s.array_iterators, s.iterator_elisions, s.inlined_sums });
+        std.debug.print(" dense_sums={d}", .{s.dense_sums});
         std.debug.print(" array_sums={d} view_sums={d} collection_sums={d}", .{ s.array_sums, s.view_sums, s.collection_sums });
         std.debug.print(" array_copies={d}", .{s.array_copies});
         std.debug.print(" array_moves={d}", .{s.array_moves});

@@ -201,6 +201,12 @@ pub fn build(b: *std.Build) void {
     const checks = b.step("test", "Run the engine and tool tests");
     checks.dependOn(&b.addRunArtifact(tests).step);
     checks.dependOn(bench_tests);
+    const cache_tests = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("src/cli_allocator.zig"),
+        .target = target,
+        .optimize = optimize,
+    }) });
+    checks.dependOn(&b.addRunArtifact(cache_tests).step);
     checks.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = js_checks.root_module })).step);
     const adapter_tests = b.addTest(.{ .root_module = b.createModule(.{
         .root_source_file = b.path("tools/external262.zig"),
