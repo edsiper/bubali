@@ -473,7 +473,8 @@ pub const Assembler = struct {
             done[0] = try self.branch(.al);
             self.here(reference);
             try self.word(0xd370fc22); // lsr x2,x1,#48
-            try self.cmpImm(2, 2);
+            const Tag = @import("value.zig").Tag;
+            try self.cmpImm(2, @backingInt(Tag.object) - @backingInt(Tag.primitive));
             const other = try self.branch(.ne);
             try self.word(0x9240bc00);
             try self.objectFlag(0, 0, "html_dda");
@@ -1063,7 +1064,8 @@ pub const Assembler = struct {
             try misses.append(self.allocator, try self.branch(.ne));
             if (fixed.guard == .path) {
                 const holder = try self.guardLinks(path, misses);
-                try self.guardNullTail(holder, misses);
+                if (path.depth == 0 or path.links[path.depth - 1] == 0)
+                    try self.guardNullTail(holder, misses);
             }
             // Leave enrollment and revision invalidation to baseline.
             // Every exit precedes the first write to the receiver.
@@ -2347,12 +2349,17 @@ pub const Assembler = struct {
         const a = self.allocator;
         const rev = @offsetOf(Object, "header") + @offsetOf(@import("value.zig").Header, "revision");
         var holder: u32 = 0; // Keep x0 intact for alternate paths.
-        for (path.links[0..path.depth]) |revision| {
+        // replacePrototype invalidates the holder's revision before
+        // changing its link. After matching that revision the next
+        // link is still an object, though its own revision may differ.
+        for (path.links[0..path.depth], 0..) |revision, depth| {
             try self.memory(.ldr, 4, holder, @offsetOf(Object, "proto"));
             holder = 4;
-            try self.word(0xd370fc82); // lsr x2,x4,#48
-            try self.cmpImm(2, @backingInt(@import("value.zig").Tag.object));
-            try misses.append(a, try self.branch(.ne));
+            if (depth == 0 or path.links[depth - 1] == 0) {
+                try self.word(0xd370fc82); // lsr x2,x4,#48
+                try self.cmpImm(2, @backingInt(@import("value.zig").Tag.object));
+                try misses.append(a, try self.branch(.ne));
+            }
             try self.word(0xd340bc84); // ubfx x4,x4,#0,#48
             try self.memory(.ldrw, 1, 4, rev);
             try self.cmpImm(1, revision);
@@ -2368,7 +2375,8 @@ pub const Assembler = struct {
     fn pathRead(self: *Assembler, ins: ?bc.Inst, path: @import("access_path.zig").Path, misses: *std.ArrayList(u32), own: ?*const u32) !void {
         const holder = try self.guardObservedPath(path, misses, own);
         if (path.address == 0) {
-            try self.guardNullTail(holder, misses);
+            if (path.depth == 0 or path.links[path.depth - 1] == 0)
+                try self.guardNullTail(holder, misses);
             try self.word(0x91000aa0); // add x0,x21,#2 (undefined)
             if (self.hooks.missing_hits) |off| try self.count(off, 1);
         } else {

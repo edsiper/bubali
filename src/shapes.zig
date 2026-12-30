@@ -227,6 +227,27 @@ pub const Layout = struct {
         return if (target.generic & mask == mask) target else null;
     }
 
+    /// Shortcut for a field that fits in its parent's inline storage.
+    /// Inherit the same generic mask as append before checking for a
+    /// new double or moving to a newer layout.
+    pub inline fn appendInline(self: *Layout, parent: *Layout, value: V) *Layout {
+        std.debug.assert(parent.names.len < parent.inline_capacity and parent.names.len < 32);
+        if (!self.table.inspect_fields and self.wider == null and !self.external) {
+            self.generic |= parent.generic;
+            const known = self.generic | self.doubles;
+            if (parent.doubles & ~known == 0) {
+                if (Family.profiled(self.id)) return self;
+                const bit = @as(u32, 1) << @intCast(parent.names.len);
+                if (!value.isNumber()) {
+                    self.generic |= bit;
+                    return self;
+                }
+                if (known & bit != 0 or value.isSmallInteger()) return self;
+            }
+        }
+        return self.append(parent, value);
+    }
+
     pub fn append(self: *Layout, parent: *Layout, value: V) *Layout {
         if (self.external) return self;
         const layout = self.current();

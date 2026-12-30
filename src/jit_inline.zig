@@ -2269,8 +2269,10 @@ pub const Graph = struct {
                     // The verifier proves exactly which own fields would
                     // be created. A live prototype revision then guards
                     // an inherited slot without a receiver shape check.
+                    // An already validated read can follow an earlier
+                    // guard of this same prototype, but cannot lead it.
                     if (use.result == undef or use.y != undef or use.before == null or
-                        (p.validated and g.next_pc == bc.none) or p.shape_dispatch or p.alternatives.len != 0 or
+                        (p.validated and g.next_pc == bc.none and revision == 0) or p.shape_dispatch or p.alternatives.len != 0 or
                         p.path.layout == null or p.path.next != null or p.path.address == 0 or
                         p.path.depth != 1 or p.path.links[0] == 0 or
                         s.op.construct.initialField(p.key) != null) return null;

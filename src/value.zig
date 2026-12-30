@@ -8,10 +8,12 @@ pub const Tag = enum(u16) {
     number = 0,
     primitive = 0xfff9,
     string,
-    object,
-    symbol,
+    // Keep the other tags stable. The highest tag lets native code
+    // test for an object and extract its address in one subtraction.
+    symbol = 0xfffc,
     bigint,
     cell,
+    object = 0xffff,
 };
 
 pub const Value = extern struct {
@@ -103,7 +105,7 @@ pub const Header = struct {
     // Only literals interned by their compiler have a nonzero tag.
     // On objects the tag identifies the allocation for its entire life,
     // even after property edits or growth into an external element buffer.
-    pub const Storage = enum(u8) { normal = 0, interned = 1, record, pair, large_array, small_array, function };
+    pub const Storage = enum(u8) { normal = 0, interned = 1, record, pair, large_array, small_array, function, record_keys };
 };
 /// A weak, per-engine UTF-16 view of a frequently read block. Clear both
 /// keys before sweeping any strings or program literals. A single isolated
@@ -388,8 +390,12 @@ pub const Cell = struct {
 };
 
 test "negative NaN payloads cannot alias heap values" {
-    const bad: f64 = @bitCast(@as(u64, 0xfffb000000000010));
-    try std.testing.expect(Value.num(bad).isNumber());
+    // Exercise each reserved tag with both low and high payload bits.
+    for (0xfff9..0x10000) |tag| {
+        const bits = @as(u64, tag) << 48;
+        try std.testing.expect(Value.num(@bitCast(bits | 0x10)).is(Value.nan));
+        try std.testing.expect(Value.num(@bitCast(bits | Value.pointer_mask)).is(Value.nan));
+    }
     try std.testing.expect(Value.num(-text.inf).isNumber());
     try std.testing.expect(Value.nil.nullish() and Value.undef.nullish());
     try std.testing.expect(!Value.no.nullish());

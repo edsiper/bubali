@@ -567,7 +567,7 @@ test "snapshot validates code, references and record lengths independently of th
     var bits: [8]u8 = undefined;
     std.mem.writeInt(u64, &bits, vm.last_result.bits, .little);
     const result = std.mem.find(u8, image, &bits).?;
-    for ([_]u64{ 0xfffb000000000000, 0xfffbffffffffffff, 0x7ff812341234abcd }) |invalid| {
+    for ([_]u64{ 0xfffb000000000000, 0xfffbffffffffffff, 0xffff000000000001, 0x7ff812341234abcd }) |invalid| {
         @memcpy(edited, image);
         std.mem.writeInt(u64, edited[result..][0..8], invalid, .little);
         authenticate(edited);

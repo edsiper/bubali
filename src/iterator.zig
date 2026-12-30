@@ -87,7 +87,13 @@ pub fn plainEnumeration(vm: *VM, value: V) Error!?V {
         .next_method = if (proto.is(V.nil)) V.undef else value,
         .extra = if (obj.props.layout != null) V.int(obj.shape) else V.undef,
     }) catch |err| return vm.allocationError(err);
-    if (proto.is(V.nil)) try Object.from(iter).itemList().append(vm.heap.payloadAllocator(), value);
+    if (proto.is(V.nil)) {
+        try Object.from(iter).itemList().append(vm.heap.payloadAllocator(), value);
+    } else if (obj.props.layout != null) {
+        // The cursor holds a compact receiver, its shape, and a fixed
+        // list of its original own keys. It cannot escape to user code.
+        Object.from(iter).header.storage = .record_keys;
+    }
     return iter;
 }
 

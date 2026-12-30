@@ -2554,3 +2554,32 @@ test "numeric constructors can reclaim constants while twelve outputs stay live"
     try std.testing.expectEqualStrings("400,401,402,403,404,405,406,407,408,409,410,411", result.bytes());
     try std.testing.expect(vm.stats.constructor_hits > 300);
 }
+
+test "SSA virtual receiver checks two inherited methods against one live prototype" {
+    if (!bc.supported) return error.SkipZigTest;
+    var vm = try rt.Engine.init(std.testing.allocator, .{});
+    defer vm.deinit();
+    const warm = try vm.eval(
+        \\"use strict";
+        \\function Point(x,y){this.x=x;this.y=y}
+        \\Point.prototype.sum=function(){return this.x+this.y};
+        \\Point.prototype.twice=function(){return this.sum()*2};
+        \\function make(s,x){s.n++;return new Point(x,x+1).twice()}
+        \\function run(s,x,n){let t;for(let i=0;i<n;i++)t=make(s,x);return t}
+        \\const state={n:0};
+        \\[run(state,7,400),state.n].join()
+    , "two-methods.js");
+    try std.testing.expectEqualStrings("30,400", warm.bytes());
+    try std.testing.expect(vm.stats.ssa_virtual_constructors > 300);
+    try vm.collect();
+    const changed = try vm.eval(
+        \\const seen=[];
+        \\Object.defineProperty(Point.prototype,"sum",{get(){
+        \\    seen.push(this);
+        \\    return function(){return this.y-this.x};
+        \\}});
+        \\const after=run(state,4,2);
+        \\[after,state.n,seen.length,seen[0]!==seen[1],seen[0].x,seen[1].y].join()
+    , "two-methods-changed.js");
+    try std.testing.expectEqualStrings("2,402,2,true,4,5", changed.bytes());
+}

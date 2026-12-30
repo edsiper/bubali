@@ -469,7 +469,13 @@ pub const Assembler = struct {
 
     fn untag(self: *Assembler, comptime reg: u3) !void {
         if (self.hooks.counters != null) {
-            try self.emit(&.{ 0x4c, 0x21, 0xf0 + @as(u8, reg) }); // and reg,r14
+            // R14 holds the tag bits. ANDN also clears non-object tags.
+            const cpu = @import("builtin").cpu;
+            if (comptime std.Target.x86.featureSetHas(cpu.features, .bmi)) {
+                try self.emit(&.{ 0xc4, 0xe2, 0x88, 0xf2, 0xc0 + @as(u8, reg) * 9 });
+            } else {
+                try self.emit(&.{ 0x48, 0xc1, 0xe0 + @as(u8, reg), 16, 0x48, 0xc1, 0xe8 + @as(u8, reg), 16 });
+            }
         } else {
             try self.emit(&.{ 0x48, 0xc1, 0xe0 + @as(u8, reg), 16, 0x48, 0xc1, 0xe8 + @as(u8, reg), 16 });
         }
@@ -689,6 +695,12 @@ pub const Assembler = struct {
     }
 
     fn guardLoadedObject(self: *Assembler) !u32 {
+        // The unsigned subtraction borrows for every other tag.
+        // On success RAX contains the low 48 address bits.
+        if (self.hooks.counters != null) {
+            try self.emit(&.{ 0x4c, 0x29, 0xf0 });
+            return self.branch(&.{ 0x0f, 0x82 });
+        }
         // Sign-extend the tag so the comparison takes an 8-bit immediate.
         const tag = @backingInt(@import("value.zig").Tag.object);
         comptime std.debug.assert(tag >= 0xff80);
@@ -854,6 +866,27 @@ pub const Assembler = struct {
     }
 
     fn ssaReceiver(self: *Assembler, src: ?recovery.Source, check: bool, misses: *std.ArrayList(u32)) !void {
+        if (self.hooks.counters != null) {
+            if (src != null and src.? == .input) {
+                try self.emit(&.{ 0x48, 0x8b });
+                try self.frameSlot(2, src.?.input, 0);
+            } else if (src != null and src.? == .spill) {
+                const slot = src.?.spill;
+                if (slot < lowering.registers) {
+                    const x: u8 = @intCast(4 + slot);
+                    try self.emit(&.{ 0x66, if (x >= 8) 0x4c else 0x48, 0x0f, 0x7e, 0xc2 | ((x & 7) << 3) });
+                } else {
+                    try self.emit(&.{ 0x48, 0x8b });
+                    try self.stackAddress(2, (slot - lowering.registers) * 8);
+                }
+            } else {
+                if (src) |value| try self.ssaLoad(value);
+                try self.emit(&.{ 0x48, 0x89, 0xc2 });
+            }
+            try self.emit(&.{ 0x4c, 0x29, 0xf2 });
+            if (check) try misses.append(self.allocator, try self.branch(&.{ 0x0f, 0x82 }));
+            return;
+        }
         if (src) |value| try self.ssaLoad(value);
         if (check) try self.objectResult(misses) else try self.untag(0);
         try self.emit(&.{ 0x48, 0x89, 0xc2 }); // rdx = receiver
@@ -862,8 +895,14 @@ pub const Assembler = struct {
     // Keep the cursor in rdi and its index in rcx. Only advance after
     // checking that the next key still names an enumerable own property.
     pub fn ssaEnumNext(self: *Assembler, cursor: recovery.Source, holder: recovery.Source, misses: *std.ArrayList(u32)) !void {
-        const items = Object.items_offset + @offsetOf(std.ArrayList(V), "items");
         try self.ssaReceiver(cursor, false, misses);
+        try self.enumStep(holder, misses, null);
+    }
+
+    // The SSA version already has a verified holder. A bytecode next
+    // can load it from the private iterator after guarding its storage.
+    fn enumStep(self: *Assembler, holder: ?recovery.Source, misses: *std.ArrayList(u32), ins: ?bc.Inst) !void {
+        const items = Object.items_offset + @offsetOf(std.ArrayList(V), "items");
         try self.emit(&.{ 0x48, 0x8b });
         try self.memSlot(7, 2, Object.payloadOffset(.iterator));
         try self.emit(&.{ 0x48, 0x8b });
@@ -876,7 +915,13 @@ pub const Assembler = struct {
         const done = try self.branch(&.{ 0x0f, 0x83 });
         try self.emit(&.{ 0x48, 0x8b });
         try self.memSlot(6, 0, items + sliceOffset([]V, "ptr"));
-        try self.ssaReceiver(holder, false, misses);
+        if (holder) |input| {
+            try self.ssaReceiver(input, false, misses);
+        } else {
+            try self.emit(&.{ 0x48, 0x8b });
+            try self.memSlot(2, 7, @offsetOf(memory_layout.Iterator, "next_method"));
+            try self.untag(2);
+        }
         try self.emit(&.{0x8b});
         try self.memSlot(0, 2, @offsetOf(Object, "shape"));
         try self.emit(&.{ 0xf2, 0x48, 0x0f, 0x2a, 0xc0 }); // cvtsi2sd xmm0,rax
@@ -887,13 +932,37 @@ pub const Assembler = struct {
         try self.emit(&.{ 0x48, 0x8b, 0x04, 0xce }); // mov rax,[rsi+rcx*8]
         try self.emit(&.{ 0x48, 0xff });
         try self.memSlot(0, 7, @offsetOf(memory_layout.Iterator, "index"));
+        if (ins) |op| {
+            try self.store(op.a);
+            try self.constant(V.no);
+            try self.store(op.c);
+        }
         const end = try self.decisionJump();
         self.resolveCall(done);
         try self.emit(&.{0xc6});
         try self.memSlot(0, 7, @offsetOf(memory_layout.Iterator, "done"));
         try self.emit(&.{1});
         try self.constant(V.undef);
+        if (ins) |op| {
+            try self.store(op.a);
+            try self.constant(V.yes);
+            try self.store(op.c);
+        }
         self.resolveCall(end);
+    }
+
+    pub fn recordKeys(self: *Assembler, ins: bc.Inst, pc: Index) !void {
+        var misses: std.ArrayList(u32) = .empty;
+        defer misses.deinit(self.allocator);
+        try self.ssaReceiver(.{ .input = ins.b }, true, &misses);
+        try self.emit(&.{ 0x80, 0x7a, Object.storage_offset, @backingInt(@import("value.zig").Header.Storage.record_keys) });
+        try misses.append(self.allocator, try self.branch(&.{ 0x0f, 0x85 }));
+
+        try self.enumStep(null, &misses, ins);
+        const complete = try self.decisionJump();
+        for (misses.items) |at| self.resolveCall(at);
+        try self.slow(.next, pc);
+        self.resolveCall(complete);
     }
 
     fn ssaShape(self: *Assembler, id: u32) !void {
@@ -926,7 +995,8 @@ pub const Assembler = struct {
             try misses.append(self.allocator, try self.branch(&.{ 0x0f, 0x85 }));
             if (fixed.guard == .path) {
                 const holder = try self.guardLinks(path, misses);
-                try self.guardNullTail(holder, misses);
+                if (path.depth == 0 or path.links[path.depth - 1] == 0)
+                    try self.guardNullTail(holder, misses);
             }
             // Leave enrollment and revision invalidation to baseline.
             // Every exit precedes the first write to the receiver.
@@ -1095,7 +1165,7 @@ pub const Assembler = struct {
     pub fn ssaPinReceiver(self: *Assembler, pin: u1) !void {
         std.debug.assert(self.hooks.counters != null);
         try self.emit(&.{ 0x49, 0x89, 0xc2 + @as(u8, pin) }); // mov r10/11,rax
-        try self.emit(&.{ 0x4d, 0x21, 0xf2 + @as(u8, pin) }); // and r10/11,r14
+        try self.emit(&.{ 0x4d, 0x29, 0xf2 + @as(u8, pin) }); // sub r10/11,r14
     }
 
     pub fn ssaUseReceiver(self: *Assembler, pin: u1) !void {
@@ -1819,6 +1889,8 @@ pub const Assembler = struct {
     }
 
     pub fn ssaCheckPrimitive(self: *Assembler, nullish: u32) !void {
+        // Undo the subtracting guard before testing the primitive.
+        if (self.hooks.counters != null) try self.emit(&.{ 0x4c, 0x01, 0xf0 });
         // Unsigned (value - undefined) <= 1 also includes null.
         try self.emit(&.{ 0x49, 0x8d, 0x4d, 2, 0x48, 0x29, 0xc8, 0x48, 0x83, 0xf8, 1 });
         self.patch(try self.branch(&.{ 0x0f, 0x86 }), nullish);
@@ -2357,15 +2429,29 @@ pub const Assembler = struct {
         // Walk directly from the receiver on the first link. Keep rdx
         // intact so a miss can try another path for the same receiver.
         var holder: u8 = 2; // rdx
-        for (path.links[0..path.depth]) |revision| {
-            try self.emit(&.{ 0x66, 0x81 });
-            try self.memSlot(7, holder, @offsetOf(Object, "proto") + 6);
-            try self.imm(u16, @backingInt(@import("value.zig").Tag.object));
-            try misses.append(a, try self.branch(&.{ 0x0f, 0x85 }));
-            try self.emit(&.{ 0x48, 0x8b });
-            try self.memSlot(7, holder, @offsetOf(Object, "proto"));
-            holder = 7; // rdi
-            try self.untag(7);
+        // replacePrototype invalidates the holder's revision before
+        // changing its link. After matching that revision the next
+        // link is still an object, though its own revision may differ.
+        for (path.links[0..path.depth], 0..) |revision, depth| {
+            const needs_tag = depth == 0 or path.links[depth - 1] == 0;
+            if (self.hooks.counters != null) {
+                try self.emit(&.{ 0x48, 0x8b });
+                try self.memSlot(7, holder, @offsetOf(Object, "proto"));
+                holder = 7;
+                try self.emit(&.{ 0x4c, 0x29, 0xf7 });
+                if (needs_tag) try misses.append(a, try self.branch(&.{ 0x0f, 0x82 }));
+            } else {
+                if (needs_tag) {
+                    try self.emit(&.{ 0x66, 0x81 });
+                    try self.memSlot(7, holder, @offsetOf(Object, "proto") + 6);
+                    try self.imm(u16, @backingInt(@import("value.zig").Tag.object));
+                    try misses.append(a, try self.branch(&.{ 0x0f, 0x85 }));
+                }
+                try self.emit(&.{ 0x48, 0x8b });
+                try self.memSlot(7, holder, @offsetOf(Object, "proto"));
+                holder = 7; // rdi
+                try self.untag(7);
+            }
             try self.emit(&.{0x81});
             try self.memSlot(7, holder, rev);
             try self.imm(u32, revision);
@@ -2382,7 +2468,8 @@ pub const Assembler = struct {
         const holder = try self.guardObservedPath(path, misses, own);
         if (path.address == 0) {
             // Replacing a prototype does not change the holder's shape.
-            try self.guardNullTail(holder, misses);
+            if (path.depth == 0 or path.links[path.depth - 1] == 0)
+                try self.guardNullTail(holder, misses);
             try self.emit(&.{ 0x49, 0x8d, 0x45, 2 }); // rax = undefined
             if (self.hooks.missing_hits) |off| try self.count(off);
         } else {
@@ -2474,19 +2561,9 @@ pub const Assembler = struct {
             try self.store(k.dest);
         }
         if (loaded) {
-            // Copy the tagged receiver before shifting out its tag.
-            try self.emit(&.{ 0x48, 0x89, 0xc2, 0x48, 0xc1, 0xe8, 48, 0x66, 0x3d });
-        } else {
-            try self.emit(&.{ 0x66, 0x81 });
-            try self.frameSlot(7, base, 6);
-        }
-        try self.imm(u16, @backingInt(@import("value.zig").Tag.object));
-        try misses.append(self.allocator, try self.branch(&.{ 0x0f, 0x85 }));
-        if (!loaded) {
-            try self.emit(&.{ 0x48, 0x8b });
-            try self.frameSlot(2, base, 0);
-        }
-        try self.untag(2);
+            // A forwarded property result is still tagged in RAX.
+            try self.ssaReceiver(null, true, &misses);
+        } else try self.keyReceiver(base, &misses);
         if (entries.len > 1) {
             try self.emit(&.{0x8b});
             try self.memSlot(1, 2, @offsetOf(Object, "shape"));
@@ -2761,13 +2838,8 @@ pub const Assembler = struct {
         const base = if (write) ins.a else ins.b;
         const a = self.allocator;
         var misses: std.ArrayList(u32) = .empty;
-        try self.emit(&.{ 0x66, 0x81 });
-        try self.frameSlot(7, base, 6);
-        try self.imm(u16, @backingInt(@import("value.zig").Tag.object));
-        try misses.append(a, try self.branch(&.{ 0x0f, 0x85 }));
-        try self.emit(&.{ 0x48, 0x8b });
-        try self.frameSlot(2, base, 0);
-        try self.untag(2);
+        try self.keyReceiver(base, &misses);
+
         try self.emit(&.{0x83});
         try self.memSlot(7, 2, @offsetOf(Object, "shape"));
         try self.emit(&.{@import("shapes.zig").array});
@@ -2915,13 +2987,17 @@ pub const Assembler = struct {
     }
 
     fn keyReceiver(self: *Assembler, base: Index, misses: *std.ArrayList(u32)) !void {
-        try self.emit(&.{ 0x66, 0x81 });
-        try self.frameSlot(7, base, 6);
-        try self.imm(u16, @backingInt(@import("value.zig").Tag.object));
-        try misses.append(self.allocator, try self.branch(&.{ 0x0f, 0x85 }));
-        try self.emit(&.{ 0x48, 0x8b });
-        try self.frameSlot(2, base, 0);
-        try self.untag(2);
+        if (self.hooks.counters != null) {
+            try self.ssaReceiver(.{ .input = base }, true, misses);
+        } else {
+            try self.emit(&.{ 0x66, 0x81 });
+            try self.frameSlot(7, base, 6);
+            try self.imm(u16, @backingInt(@import("value.zig").Tag.object));
+            try misses.append(self.allocator, try self.branch(&.{ 0x0f, 0x85 }));
+            try self.emit(&.{ 0x48, 0x8b });
+            try self.frameSlot(2, base, 0);
+            try self.untag(2);
+        }
     }
 
     // ecx = (key >> key_shift) * scale, before masking. The shift
@@ -3982,7 +4058,7 @@ pub const Assembler = struct {
             state.* = .{ .source = field.reg };
             try self.emit(&.{ 0x4c, 0x8b });
             try self.frameSlot(0, field.reg, 0); // r8 = actual closure
-            try self.emit(&.{ 0x4d, 0x21, 0xf0 }); // and r8,r14
+            try self.emit(&.{ 0x4d, 0x29, 0xf0 }); // sub r8,r14
             try self.emit(&.{ 0x4d, 0x8b, 0x8f }); // r9 = vm.realm
             try self.imm(u32, g.realm);
             try self.emit(&.{ 0x4d, 0x39, 0x88 }); // cmp [r8+realm],r9
@@ -4351,6 +4427,30 @@ pub const Assembler = struct {
                 try proofs.emit(self, slot, &bailouts);
                 continue;
             }
+            // Nested length reads still fall through to fieldGuard for
+            // strings, plain properties and all other receiver kinds.
+            var fast_length: ?u32 = null;
+            if (field.binding and field.parent != 255 and self.hooks.global != null and self.hooks.counters != null and
+                call_ins != null and field.reg == call_ins.?.b and std.mem.eql(u8, field.name, "length"))
+            {
+                // The callee's identity was guarded before any of the fields.
+                try self.load(field.reg);
+                try self.untag(0);
+                try self.sameRealm(0, &bailouts);
+                var length_misses: std.ArrayList(u32) = .empty;
+                defer length_misses.deinit(self.allocator);
+                try self.callObject(field, &length_misses);
+                try self.ssaVariant(@import("shapes.zig").array, &length_misses);
+                try self.emit(&.{0x8b});
+                try self.memSlot(0, 2, Object.lengthOffset());
+                try self.emit(&.{ 0xf2, 0x48, 0x0f, 0x2a, 0xc0 });
+                try self.emit(&.{ 0x49, 0x8d, 0x87 });
+                try self.imm(u32, @offsetOf(@import("vm.zig").Engine, "inline_lengths") + @as(u32, @intCast(slot)) * 8);
+                try self.emit(&.{ 0xf2, 0x0f, 0x11, 0x00 });
+                try self.saveCallField(@intCast(slot), false, &bailouts);
+                fast_length = try self.decisionJump();
+                for (length_misses.items) |miss| self.resolveCall(miss);
+            }
             try self.emit(&.{ 0x4c, 0x89, 0xe7, 0xbe }); // rdi=frame ; esi=receiver
             try self.imm(u32, field.reg);
             try self.emit(&.{0xba});
@@ -4361,6 +4461,7 @@ pub const Assembler = struct {
             try self.emit(&.{ 0xff, 0xd0, 0x85, 0xc0 });
             guards[n] = try self.branch(&.{ 0x0f, 0x85 });
             n += 1;
+            if (fast_length) |at| self.resolveCall(at);
         }
         if (call_ins != null and success != null and self.hooks.predicate_hits != null) {
             if (@import("jit_predicate.zig").analyze(p)) |plan| {
@@ -4632,7 +4733,9 @@ pub const Assembler = struct {
             try self.emit(&.{ 0x48, 0x83, 0xf9, 1, 0x0f, 0x94, 0xc0 });
             done[0] = try self.branch(&.{0xe9});
             self.patch(reference, self.position());
-            try self.emit(&.{ 0x48, 0xc1, 0xe9, 48, 0x83, 0xf9, 2 }); // object tag - primitive
+            const Tag = @import("value.zig").Tag;
+            const delta = @backingInt(Tag.object) - @backingInt(Tag.primitive);
+            try self.emit(&.{ 0x48, 0xc1, 0xe9, 48, 0x83, 0xf9, delta });
             const other = try self.branch(&.{ 0x0f, 0x85 });
             try self.untag(0);
             try self.testFlag(0, "html_dda");
@@ -4952,12 +5055,13 @@ pub const Assembler = struct {
         // stack for calls. A nonzero rsi selects a resume label.
         try as.emit(&.{ 0xf3, 0x0f, 0x1e, 0xfa, 0x53, 0x41, 0x54, 0x41, 0x55, 0x49, 0x89, 0xfc, 0x48, 0x8b, 0x9f });
         try as.imm(u32, as.hooks.regs);
-        // Pin the VM and pointer mask in callee-saved registers.
+        // Pin the VM and tag mask in callee-saved registers.
         if (as.hooks.counters) |offsets| {
             try as.emit(&.{ 0x41, 0x56, 0x41, 0x57, 0x4c, 0x8b, 0xbf }); // push r14,r15; mov r15,[rdi+vm]
             try as.imm(u32, offsets.vm);
-            try as.emit(&.{ 0x49, 0xbe }); // movabs r14,pointer_mask
-            try as.imm(u64, V.pointer_mask);
+            comptime std.debug.assert(@as(u64, @backingInt(@import("value.zig").Tag.object)) << 48 == ~V.pointer_mask);
+            try as.emit(&.{ 0x49, 0xbe }); // movabs r14,tag_mask
+            try as.imm(u64, ~V.pointer_mask);
         }
         try as.emit(&.{ 0x49, 0xbd });
         try as.imm(u64, V.no.bits);
@@ -5231,6 +5335,7 @@ pub const Assembler = struct {
             },
             .sqrt => try self.sse(0xf2, 0x51, dst, x),
             .floor, .ceil, .trunc => {
+                // R14 holds the tag bits. ANDN also clears non-object tags.
                 const cpu = @import("builtin").cpu;
                 if (comptime std.Target.x86.featureSetHas(cpu.features, .sse4_1)) {
                     try self.emit(&.{0x66});

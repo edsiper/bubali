@@ -52,13 +52,20 @@ pub const Path = struct {
 
     pub fn matches(p: *const Path, first: *Object, finish: bool) bool {
         if (first.props.layout != p.layout or (p.layout == null and first.header.revision != p.own)) return false;
-        var obj = first;
-        for (p.links[0..p.depth]) |revision| {
-            if (!obj.proto.isObject()) return false;
+        if (p.depth == 0) return !finish or first.proto.is(V.nil);
+        if (!first.proto.isObject()) return false;
+        var obj = Object.from(first.proto);
+        std.debug.assert(p.links[0] != 0);
+        if (obj.header.revision != p.links[0]) return false;
+        // A live revision also proves that the next link has not
+        // changed. Still verify every subsequent holder and its slot.
+        for (p.links[1..p.depth]) |revision| {
+            std.debug.assert(obj.proto.isObject() and revision != 0);
             obj = Object.from(obj.proto);
             if (obj.header.revision != revision) return false;
         }
-        return !finish or obj.proto.is(V.nil);
+        std.debug.assert(!finish or obj.proto.is(V.nil));
+        return true;
     }
 };
 pub const Cache = struct {

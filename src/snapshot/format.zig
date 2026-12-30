@@ -114,7 +114,7 @@ pub const Writer = struct {
             try w.nodes.append(w.scratch, v);
             entry.value_ptr.* = @intCast(w.nodes.items.len);
         }
-        try w.int(u64, (v.bits & ~V.pointer_mask) | entry.value_ptr.*);
+        try w.int(u64, wireTag(v) | entry.value_ptr.*);
     }
 
     pub fn values(w: *Writer, list: []const V) Error!void {
@@ -196,7 +196,7 @@ pub const Reader = struct {
         const i = bits & V.pointer_mask;
         if (i == 0 or i > r.nodes.len) return error.InvalidSnapshot;
         const v = r.nodes[@intCast(i - 1)];
-        if ((v.bits ^ bits) & ~V.pointer_mask != 0) return error.InvalidSnapshot;
+        if (wireTag(v) != bits & ~V.pointer_mask) return error.InvalidSnapshot;
         return v;
     }
     pub fn values(r: *Reader, a: Allocator) Error![]V {
@@ -233,3 +233,8 @@ pub const Reader = struct {
         }
     }
 };
+
+// Preserve the object reference encoding independent of the live tag.
+fn wireTag(v: V) u64 {
+    return if (v.isObject()) 0xfffb000000000000 else v.bits & ~V.pointer_mask;
+}

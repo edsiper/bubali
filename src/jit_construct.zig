@@ -393,8 +393,18 @@ pub const Program = struct {
         p.layout = site.layout;
         // A multi-field ordinary instance with a custom prototype already
         // shares offsets with sibling classes. It never joins a family.
-        if (count <= 1 or proto.is(vm.proto(.object)))
-            @import("jit_field.zig").constructed(vm, ctor.functionCode().?, instance);
+        if (count <= 1 or proto.is(vm.proto(.object))) {
+            const code = ctor.functionCode().?;
+            const obj = Object.from(instance);
+            // Mixed families accept every value, so their field type
+            // cannot widen and no compiled sites need invalidation.
+            const Family = shapes.Family;
+            if (count == 1 and !p.sparse and shapes.inlineSlots(obj.shape) and code.field_family != null and
+                code.field_family.?.base.sameNames(obj.props.layout.?) and Family.kind(code.field_family.?.current.id) == .mixed)
+            {
+                obj.adoptLayout(code.field_family.?.current);
+            } else @import("jit_field.zig").constructed(vm, code, instance);
+        }
         f.needs_poll = true;
         p.recordHit(vm);
         return instance;
@@ -529,13 +539,19 @@ pub const Inline = struct {
                 const outer = Object.from(parent.callee.read(f, spills));
                 proto = parent.program.validateInline(f.vm, outer) orelse return V.empty.bits;
             }
-            inline for (guard.links) |rev| {
-                if (!proto.isObject()) return V.empty.bits;
-                const obj = Object.from(proto);
-                if (obj.header.revision != rev) return V.empty.bits;
-                proto = obj.proto;
+            const verified = if (site.parents.len != 0) &site.parents[0].program else &site.program.instance;
+            if (verified.pair) {
+                // validateInline just established both links and the null tail.
+                if (@as(u64, @bitCast(verified.revisions[0..2].*)) != @as(u64, @bitCast(guard.links))) return V.empty.bits;
+            } else {
+                inline for (guard.links) |rev| {
+                    if (!proto.isObject()) return V.empty.bits;
+                    const obj = Object.from(proto);
+                    if (obj.header.revision != rev) return V.empty.bits;
+                    proto = obj.proto;
+                }
+                if (!proto.is(V.nil)) return V.empty.bits;
             }
-            if (!proto.is(V.nil)) return V.empty.bits;
             site.program.instance.recordHit(f.vm);
             if (site.parents.len != 0) site.parents[0].program.recordHit(f.vm);
             return V.undef.bits;
@@ -546,12 +562,16 @@ pub const Inline = struct {
     /// Check every permission that could fail before creating the receiver.
     /// A live prototype revision can also authorize an inherited data read.
     pub fn validate(f: *rt.Frame, site: *Inline, spills: [*]const V) callconv(.c) u64 {
-        const bits = check(f, site, spills);
+        const bits = proof(f, site, spills);
         if (bits != V.empty.bits) site.program.instance.recordHit(f.vm);
         return bits;
     }
 
     pub fn check(f: *rt.Frame, site: *Inline, spills: [*]const V) callconv(.c) u64 {
+        return proof(f, site, spills);
+    }
+
+    inline fn proof(f: *rt.Frame, site: *Inline, spills: [*]const V) u64 {
         if (f.vm.needsSafepoint()) return V.empty.bits;
         const ctor = Object.from(site.callee.read(f, spills));
         const proto = site.prototype(f, ctor, spills) orelse return V.empty.bits;
@@ -576,15 +596,77 @@ pub const Inline = struct {
         return receiver.bits;
     }
 
-    /// Contiguous inputs are already in field order in the register
-    /// save area and following stack slots. Resolve the source kinds
-    /// once when lowering, including the location of the live callee.
+    // Check the Array identity and all enclosing constructors before
+    // allocating. Only an allocation error can exit after that point.
+    const Wrap = enum { single, pair, dynamic, wide };
+    fn emptyEntry(comptime kind: Wrap) usize {
+        return @intFromPtr(&struct {
+            fn run(f: *rt.Frame, site: *Inline, spills: [*]const V) callconv(.c) u64 {
+                const vm = f.vm;
+                if (vm.needsSafepoint() or vm.realm.profiler.recording != null or !spills[site.callee.spill].is(vm.realm.array_ctor)) return V.empty.bits;
+                const inner = &site.parents[0];
+                const ctor = Object.from(spills[inner.callee.spill]);
+                const proto = inner.program.validateInline(vm, ctor) orelse return V.empty.bits;
+                const outer = if (kind != .single) &site.parents[1] else {};
+                const parent = if (kind != .single) Object.from(outer.callee.read(f, spills)) else {};
+                const base = if (kind != .single) outer.program.validateInline(vm, parent) orelse return V.empty.bits else {};
+                return (allocate(f, spills, inner, ctor, proto, outer, parent, base) catch |err| {
+                    f.failure = err;
+                    return V.empty.bits;
+                }).bits;
+            }
+            inline fn allocate(f: *rt.Frame, spills: [*]const V, inner: *Parent, ctor: *Object, proto: V, outer: anytype, parent: anytype, base: anytype) rt.Error!V {
+                const empty = comptime arrays.Input.init(&.{}).?;
+                const child = try @call(.always_inline, arrays.Input.allocate, .{ empty, f, true });
+                const result = try inner.program.createFields(f, ctor, proto, &.{child});
+                switch (kind) {
+                    .single => return result,
+                    .pair => return outer.program.createFields(f, parent, base, &.{result}),
+                    .wide => {
+                        const extra = outer.extra.?;
+                        var values: [shapes.record_capacity]V = undefined;
+                        for (extra.fields, 0..) |src, i| values[i] = if (i == extra.child_index) result else src.read(f, spills);
+                        return outer.program.createFields(f, parent, base, &values);
+                    },
+                    .dynamic => return outer.wrap(f, parent, base, result, spills),
+                }
+            }
+        }.run);
+    }
+
+    // A pair of noncontiguous inputs needs only two source reads.
+    fn mappedPair(f: *rt.Frame, site: *Inline, spills: [*]const V) callconv(.c) u64 {
+        if (f.vm.needsSafepoint()) return V.empty.bits;
+        const ctor = Object.from(spills[site.callee.spill]);
+        const proto = site.prototype(f, ctor, spills) orelse return V.empty.bits;
+        const fields = site.fields.mapped;
+        const values = [_]V{ fields[0].read(f, spills), fields[1].read(f, spills) };
+        const result = site.program.instance.createFields(f, ctor, proto, &values) catch |err| {
+            f.failure = err;
+            return V.empty.bits;
+        };
+        return result.bits;
+    }
+
+    /// Resolve the source kinds once when lowering, including the
+    /// location of the live callee and the shape of enclosing calls.
     pub fn entry(site: *const Inline) usize {
+        if (site.program == .instance and site.literal == null and site.callee == .spill and
+            site.parents.len == 0 and site.fields == .mapped and site.program.instance.count == 2)
+            return @intFromPtr(&mappedPair);
+        if (site.program == .array and site.program.array.count == 0 and site.callee == .spill and
+            site.parents.len > 0 and site.parents.len <= 2 and site.parents[0].callee == .spill and site.parents[0].extra == null)
+        {
+            if (site.parents.len == 1) return emptyEntry(.single);
+            if (site.parents[1].extra == null) return emptyEntry(.pair);
+            if (site.parents[1].program.count == shapes.record_capacity) return emptyEntry(.wide);
+            return emptyEntry(.dynamic);
+        }
         if (site.program == .instance and site.literal == null and
             site.callee == .spill and (site.fields == .spills or site.fields == .constants))
         {
             if (site.parents.len == 0) return direct(site.program.instance.count, false);
-            if (site.parents.len == 1 and site.parents[0].callee == .spill and site.parents[0].extra == null)
+            if (site.parents.len == 1 and site.parents[0].extra == null)
                 return direct(site.program.instance.count, true);
         }
         return @intFromPtr(&Inline.commit);
@@ -612,7 +694,7 @@ pub const Inline = struct {
         // Keep both constructor checks before either allocation. The
         // original new expression may only be retried before publication.
         const outer = if (nested) &site.parents[0] else {};
-        const parent = if (nested) Object.from(spills[outer.callee.spill]) else {};
+        const parent = if (nested) Object.from(outer.callee.read(f, spills)) else {};
         const base = if (nested) outer.program.validateInline(f.vm, parent) orelse return V.empty.bits else {};
         const ctor = Object.from(spills[site.callee.spill]);
         const proto = site.prototype(f, ctor, spills) orelse return V.empty.bits;

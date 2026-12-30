@@ -629,6 +629,12 @@ pub fn compile(a: Allocator, code: *const bc.Code, tier: bc.Tier, hooks: *const 
                 specialized += 1;
             }
         }
+        if (builtin.cpu.arch == .x86_64 and tier == .optimized and enable_ssa and ins.op == .next and ins.d == 0 and ins.feedback == .record_keys) {
+            try as.recordKeys(ins, pc);
+            @memset(known, false);
+            specialized += 1;
+            continue;
+        }
         // The next instruction owns the only route out of this factory.
         // Array builders need the full record before checking aliases.
         if (ins.op == .iterator and ins.c == 0 and ins.feedback == .array_values and hooks.iterator_open != null) {

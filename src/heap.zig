@@ -1074,6 +1074,7 @@ pub const Object = struct {
             .large_array => @sizeOf(Indexed),
             .small_array => @sizeOf(ShortArray),
             .function => @sizeOf(FunctionRecord),
+            .record_keys => @sizeOf(IteratorRecord),
             .normal => switch (self.data) {
                 .bound => @sizeOf(BoundRecord),
                 .iterator => @sizeOf(IteratorRecord),
@@ -1404,7 +1405,26 @@ pub const Object = struct {
 
     /// Append a data field after the caller proves the transition is
     /// legal, including agreement with inherited property descriptors.
-    pub fn transition(self: *Object, parent: Allocator, next: *shapes.Layout, value: V) !void {
+    pub inline fn transition(self: *Object, parent: Allocator, next: *shapes.Layout, value: V) !void {
+        const previous = self.props.layout.?;
+        const i = previous.names.len;
+        // No allocation, barrier queue, or invalidation is needed when
+        // the next slot is in the object and the receiver is already dirty.
+        if (self.data == .ordinary and i < previous.inline_capacity and !previous.external and
+            !self.array_flags.fresh_batch and !self.flags.clean and !self.array_flags.watched)
+        {
+            @branchHint(.likely);
+            const selected = next.appendInline(previous, value);
+            self.header.revision = 0;
+            self.props.storage.slots[i] = value;
+            self.props.layout = selected;
+            self.shape = selected.id;
+            return;
+        }
+        return self.transitionSlow(parent, next, value);
+    }
+
+    noinline fn transitionSlow(self: *Object, parent: Allocator, next: *shapes.Layout, value: V) !void {
         const a = self.storageAllocator(parent);
         self.remember();
         self.resetRevision();
@@ -2079,7 +2099,7 @@ pub const Heap = struct {
             .small_array => &(try self.small_arrays.create(&self.pages)).base.object,
             .large_array => &(try self.indexed.create(&self.pages)).object,
             .record => &(try self.objects.create(&self.pages)).object,
-            .function, .interned, .pair => unreachable,
+            .function, .interned, .record_keys, .pair => unreachable,
         };
         const array = storage == .small_array or storage == .large_array;
         o.* = .{
@@ -2724,7 +2744,7 @@ pub const Heap = struct {
                     .normal, .large_array => if (o.data == .ordinary) self.internal.destroy(&self.pages, o.internal()) else self.indexed.destroy(&self.pages, o.indexed()),
                     .record => self.objects.destroy(&self.pages, @fieldParentPtr("object", o)),
                     .pair => self.pairs.destroy(&self.pages, @fieldParentPtr("object", o)),
-                    .function, .interned => unreachable,
+                    .record_keys, .function, .interned => unreachable,
                 }
             },
             .string, .symbol, .substring => {
@@ -3121,7 +3141,7 @@ pub const Heap = struct {
         const bytes = std.math.clamp(self.old_count *| 16, external_limit, 64 * 1024 * 1024);
         return self.target_interval == 0 and self.budget == null and
             self.minors_since_major < minors and
-            (self.old_count >= 16 * 1024 or (self.batch_nursery and self.repeatedBatches())) and
+            (self.old_count >= min_nursery or (self.batch_nursery and self.repeatedBatches())) and
             self.old_count < self.promotion_limit and
             self.external_in_minors +| self.external_since_gc < bytes;
     }
@@ -3139,7 +3159,10 @@ pub const Heap = struct {
     pub fn beginCollection(self: *Heap, set: *Remembered, young_only: bool, age_survivors: bool) !void {
         std.debug.assert(!age_survivors or young_only);
         self.minor = young_only;
-        self.age_survivors = age_survivors or (young_only and self.batch_nursery and self.repeatedBatches());
+        // A small old generation can afford more nursery collections.
+        // Give its short-lived survivors one more cycle before promotion.
+        self.age_survivors = age_survivors or (young_only and self.batch_nursery and self.repeatedBatches()) or
+            (young_only and self.target_interval == 0 and self.budget == null and self.old_count >= min_nursery and self.old_count < max_nursery and self.minors_since_major & 1 != 0);
         if (young_only) {
             try set.traceIndices(self);
             // Only cells written since the last collection are listed.
@@ -3276,6 +3299,7 @@ pub const Heap = struct {
         switch (obj.header.storage) {
             .interned => return false,
             .function => if (obj.data != .function) return false,
+            .record_keys => if (obj.data != .iterator or obj.data.iterator.kind != .enumerate or !obj.data.iterator.next_method.isObject() or !obj.data.iterator.extra.isNumber()) return false,
             .normal => if (obj.data == .array or obj.data == .function) return false,
             .record, .pair => if (obj.data != .ordinary) return false,
             .small_array, .large_array => if (obj.data != .array) return false,

@@ -2329,13 +2329,15 @@ noinline fn inlineCandidate(site: bc.Inst) bool {
     return @import("jit_loop.zig").Plan.function(site) != null or @import("jit_decision.zig").Plan.analyze(site) != null or forwardingCandidate(site);
 }
 
-// After the fixed target set fills, a call to observeExtra could only
-// repeat the same checks and immediately return.
-inline fn saturated(f: *Frame, ins: *const bc.Inst) bool {
+// Skip observation for an already recorded callee or a full set.
+// Both checks mirror the insertion path in rememberTarget.
+inline fn observedTarget(f: *Frame, ins: *const bc.Inst, code: *bc.Code) bool {
     if (ins.extra_targets == 0) return false;
     const owner = f.code.owner orelse return false;
     const set = &owner.extra.items[ins.extra_targets - 1];
-    return set.count == set.targets.len;
+    if (set.count == set.targets.len) return true;
+    if (set.count > 0 and set.targets[0] == code) return true;
+    return set.count > 1 and set.targets[1] == code;
 }
 
 noinline fn observeExtra(f: *Frame, code: *bc.Code) void {
@@ -2620,6 +2622,53 @@ pub fn jobCallback(vm: *VM, callee: V, args: []const V) Error!V {
     return vm.call(callee, V.undef, args);
 }
 
+// Private to one synchronous native sort. A caller holds a traced scope
+// or a collection block for callee and both inputs. Heap state, compiled
+// images and call limits can change while a comparator runs JavaScript.
+pub const Comparator = struct {
+    parent: *Frame,
+    callee: V,
+    code: *bc.Code,
+    range: DirectRegisters,
+
+    pub fn prepare(self: *Comparator, vm: *VM, callee: V) ?*Comparator {
+        const f = vm.frame orelse return null;
+        if (!callee.isObject() or !f.inline_allowed or vm.call_depth >= managed_start or vm.options.parent_interrupt != null) return null;
+        const obj = Object.from(callee);
+        const code = obj.functionCode() orelse return null;
+        if (obj.realm != vm.realm or code.deferred() != null or !jit.CallSite.eligible(code)) return null;
+        self.range = directRegisters(vm, code) orelse return null;
+        if (directReceiver(vm, code, obj, V.undef) == null) return null;
+        self.parent = f;
+        self.code = code;
+        self.callee = callee;
+        return self;
+    }
+
+    pub noinline fn invoke(self: *Comparator, x: V, y: V) Error!V {
+        const parent = self.parent;
+        const vm = parent.vm;
+        const code = self.code;
+        const base = self.range.base;
+        const slots = self.range.slots;
+        const obj = Object.from(self.callee);
+        if (vm.needsSafepoint() or vm.frame != parent or !parent.inline_allowed or vm.register_top != base or
+            vm.register_stack.ptr + base != slots.ptr or code.regs != slots.len or
+            vm.call_depth >= vm.options.max_call_depth or vm.call_depth >= managed_start or obj.realm != vm.realm or
+            !code.tiering.stable() or code.optimized == null or (vm.options.jit != .auto and vm.options.jit != .optimized) or
+            vm.metered() or vm.options.profile or vm.options.parent_interrupt != null or vm.realm.profiler.recording != null)
+        {
+            @branchHint(.unlikely);
+            return nativeCallback(vm, self.callee, &.{ x, y });
+        }
+        const input = directReceiver(vm, code, obj, V.undef) orelse return nativeCallback(vm, self.callee, &.{ x, y });
+        initRegisters(slots, input.receiver, input.target);
+        const status = try enterDirect(vm, parent, code, self.callee, obj.data.function.context.captures.ptr, &.{ x, y }, self.range, null, code.optimized);
+        std.debug.assert(status == .done);
+        return slots[0];
+    }
+};
+
 /// Native array and replacement callers hold a block or have traced
 /// every input. An adapter with a live CallbackScope can collect here,
 /// including between many small comparator calls with no JS backedges.
@@ -2681,6 +2730,7 @@ inline fn finishFastCallWith(vm: *VM, f: *Frame, result: Index, value: V) bc.Sta
     f.registers[result] = value;
     vm.stats.fast_calls += 1;
     if (vm.gc_requested and vm.gc_block == 0) vm.completeCollection() catch |err| {
+        @branchHint(.unlikely);
         f.failure = err;
         return .failed;
     };
@@ -2713,7 +2763,10 @@ inline fn enterKnown(comptime kind: KnownKind, ptr: *anyopaque, bits: u64, expec
     const site: jit.CallSite = @bitCast(bits);
     const callee = V{ .bits = actual };
     const vm = f.vm;
-    if (!f.inline_allowed or !callee.isObject() or vm.needsSafepoint()) return fastCallStub(ptr, site.pc);
+    if (!f.inline_allowed or !callee.isObject() or vm.needsSafepoint()) {
+        @branchHint(.unlikely);
+        return fastCallStub(ptr, site.pc);
+    }
     const obj = Object.from(callee);
     const code = if (polymorphic) obj.functionCode() orelse return fastCallStub(ptr, site.pc) else expected;
     // A pending request uses the ordinary call path, which honors the
@@ -2730,8 +2783,14 @@ inline fn enterKnown(comptime kind: KnownKind, ptr: *anyopaque, bits: u64, expec
     // even for an interpreted target. An earlier entry has already
     // materialized it. Other targets still need ordinary call dispatch.
     const img = code.optimized;
-    if (img == null and (!polymorphic or !code.interpreted_feedback or code.has_tail_calls)) return fastCallStub(ptr, site.pc);
-    const range = directRegisters(vm, code) orelse return fastCallStub(ptr, site.pc);
+    if (img == null and (!polymorphic or !code.interpreted_feedback or code.has_tail_calls)) {
+        @branchHint(.unlikely);
+        return fastCallStub(ptr, site.pc);
+    }
+    const range = directRegisters(vm, code) orelse {
+        @branchHint(.unlikely);
+        return fastCallStub(ptr, site.pc);
+    };
     var receiver = V{ .bits = this };
     var target = V.undef;
     if (kind == .arrow or ((polymorphic or kind == .transferring) and code.kind == .arrow)) {
@@ -2739,22 +2798,35 @@ inline fn enterKnown(comptime kind: KnownKind, ptr: *anyopaque, bits: u64, expec
         // An arrow belonging to a derived constructor follows a mutable
         // this cell. The general entry handles that cell and its TDZ.
         receiver = obj.data.function.context.lexical_this;
-        if (receiver.tag() == .cell) return fastCallStub(ptr, site.pc);
+        if (receiver.tag() == .cell) {
+            @branchHint(.unlikely);
+            return fastCallStub(ptr, site.pc);
+        }
         target = obj.data.function.context.lexical_target;
     } else if (receiver.isObject()) {
-        if (Object.from(receiver).data == .eval_env) return fastCallStub(ptr, site.pc);
+        if (Object.from(receiver).data == .eval_env) {
+            @branchHint(.unlikely);
+            return fastCallStub(ptr, site.pc);
+        }
     } else if (!code.strict) {
-        if (!receiver.nullish()) return fastCallStub(ptr, site.pc);
+        if (!receiver.nullish()) {
+            @branchHint(.unlikely);
+            return fastCallStub(ptr, site.pc);
+        }
         receiver = vm.realm.global;
     }
     f.pc = site.pc;
     if (polymorphic and code != expected) {
-        if (!jit.CallSite.eligible(code)) return fastCallStub(ptr, site.pc);
-        if (!saturated(f, &f.code.insts[site.pc])) observeExtra(f, code);
+        if (!jit.CallSite.eligible(code)) {
+            @branchHint(.unlikely);
+            return fastCallStub(ptr, site.pc);
+        }
+        if (!observedTarget(f, &f.code.insts[site.pc], code)) observeExtra(f, code);
     }
     f.needs_poll = true;
     const regs = range.slots;
     if (polymorphic and img == null) {
+        @branchHint(.unlikely);
         if (callLeaf(f, code, callee, receiver, target, args[0..site.count], regs)) |value| return finishFastCallWith(vm, f, site.result, value);
     }
     initRegisters(regs, receiver, target);
@@ -2769,6 +2841,7 @@ inline fn enterKnown(comptime kind: KnownKind, ptr: *anyopaque, bits: u64, expec
         return .failed;
     };
     if (kind == .transferring and status == .tail) {
+        @branchHint(.unlikely);
         const result = resumeTail(f, &transfer) catch |err| {
             f.failure = err;
             return .failed;

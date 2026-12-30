@@ -177,9 +177,10 @@ const Order = struct {
     vm: *VM,
     callback: V,
     rooted: bool = false,
+    prepared: ?*execution.Comparator = null,
 
     fn compare(self: Order, x: V, y: V) Error!f64 {
-        const result = try execution.nativeCallback(self.vm, self.callback, &.{ x, y });
+        const result = if (self.prepared) |call| try call.invoke(x, y) else try execution.nativeCallback(self.vm, self.callback, &.{ x, y });
         if (result.isNumber()) return result.asNum();
         // Value conversion may call user code with the result held locally.
         self.vm.gc_block += 1;
@@ -443,7 +444,13 @@ pub fn ordinary(vm: *VM, values: []V, cmp: V, destination: ?V) Error!void {
     var scope = rt.CallbackScope{ .roots = .{ .values = &.{ cmp, destination orelse V.undef }, .args = values } };
     if (destination != null) scope.enter(vm);
     defer if (destination != null) scope.leave(vm);
-    const order = Order{ .vm = vm, .callback = cmp, .rooted = destination != null };
+    var prepared: execution.Comparator = undefined;
+    const order = Order{
+        .vm = vm,
+        .callback = cmp,
+        .rooted = destination != null,
+        .prepared = if (values.len >= 8) prepared.prepare(vm, cmp) else null,
+    };
     if (values.len <= insertion_limit) return order.insert(values, 1);
     var sort = Sort{ .order = order, .scratch = scratch };
     try sort.adaptive(values);

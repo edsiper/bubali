@@ -68,9 +68,9 @@ Bubali provides its own embedding API and shell. It has no Node.js library or br
 
 ## Performance
 
-On [15 JavaScript workloads](docs/results/bubali-v8-20261229/README.md), Bubali used **1.43× the CPU time**, **2.20× the elapsed time** and **35.6% of the peak resident memory** of standalone V8 (d8 16.2.68). Peak memory was lower on all 15. Bubali used less CPU on Navier–Stokes and Splay and finished sooner on Navier–Stokes.
+On [15 JavaScript workloads](docs/results/bubali-v8-20261230/README.md), Bubali used **1.38× the CPU time**, **2.13× the elapsed time** and **35.0% of the peak resident memory** of standalone V8 (d8 16.2.68). Peak memory was lower on 15 of 15 workloads. Bubali used less CPU on Splay and Navier–Stokes and finished sooner on Navier–Stokes.
 
-Each engine ran the same fixed work in 11 fresh processes per application, with default JIT settings on an AMD Ryzen 9 9955HX under Linux. The figures are geometric means of ratios of per-application medians. The [report](docs/results/bubali-v8-20261229/README.md) separates startup, short runs and warmed execution.
+Each engine ran the same fixed work in 11 fresh processes per application, with default JIT settings on an AMD Ryzen 9 9955HX under Linux. The figures are geometric means of ratios of per-application medians. The [report](docs/results/bubali-v8-20261230/README.md) separates startup, short runs and warmed execution.
 
 ## Documentation
 

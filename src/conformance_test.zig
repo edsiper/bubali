@@ -150,14 +150,17 @@ test "floating point indexed reads canonicalize raw NaNs and guard changed buffe
         \\a.fill(2);
         \\function sum(v,n){let s=0;for(let i=0;i<n;i++)s+=v[i];return s}
         \\let result=[sum(a,200)];
-        \\new BigUint64Array(b)[122]=0xfffb000000000123n;
-        \\result.push(Number.isNaN(sum(a,200)));
+        \\const bits = new BigUint64Array(b);
+        \\for (const payload of [0xfffb000000000123n, 0xffff000000000123n]) {
+        \\  bits[122]=payload;
+        \\  result.push(Number.isNaN(a[122]),Number.isNaN(sum(a,200)));
+        \\}
         \\b.resize(512);
         \\result.push(sum(a,64),Number.isNaN(sum(a,65)));
         \\b.transfer();
         \\result.push(Number.isNaN(sum(a,4)));
         \\result.join(',')
-    , "400,true,128,true,true");
+    , "400,true,true,true,true,128,true,true");
 }
 
 test "indexed stores and loads specialize every supported numeric layout" {
