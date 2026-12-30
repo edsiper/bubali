@@ -2388,7 +2388,7 @@ test "nested functions allocate property feedback only on their first entry" {
     var engine = try Engine.init(std.testing.allocator, .{ .jit = if (jit_supported) .optimized else .off, .gc_interval = 1 });
     defer engine.deinit();
     const code = try engine.compile(
-        \\function dormant(o) { return o.value + offset }
+        \\function dormant(o,k) { return o.value + offset + (k===undefined ? 0 : o[k]) }
         \\function active(o) { return o.name }
         \\active({name:'ready'})
     , "feedback.js");
@@ -2404,10 +2404,23 @@ test "nested functions allocate property feedback only on their first entry" {
     try engine.collect();
     try std.testing.expectEqual(7.0, (try engine.eval("var offset=3; dormant({value:4})", "wake.js")).asNum());
     try std.testing.expect(code.children[0].globals.len > 0);
+    // Both caches were installed, but only the computed key may refer
+    // to a literal in another program.
+    var cached: usize = 0;
+    for (code.children[0].insts) |ins| cached += @intFromBool(ins.cache() != null);
+    try std.testing.expectEqual(2, cached);
     try std.testing.expectEqual(initial + 1, unit.references.items.len);
+    const dynamic = unit.references.items[initial];
+    try std.testing.expect(dynamic.e == 0 and dynamic.cache() != null);
     try engine.collect();
     try std.testing.expectEqual(8.0, (try engine.eval("dormant({value:5})", "again.js")).asNum());
+    try std.testing.expectEqual(10.0, (try engine.eval("dormant({value:1, extra:6}, 'extra')", "key.js")).asNum());
     try std.testing.expectEqual(initial + 1, unit.references.items.len);
+    const entry = dynamic.cache().?.entries[0];
+    try std.testing.expect(entry.shape != 0);
+    try engine.collect();
+    const foreign = Value{ .bits = entry.key };
+    try std.testing.expectEqualStrings("extra", foreign.bytes());
 }
 
 test "partial inlining returns on pure paths and restarts before any effects" {
@@ -11811,4 +11824,51 @@ test "editing the sole property keeps its descriptor in place and invalidates re
         \\[proto.constructor[0], Reflect.set(re, 'lastIndex', 0), re.extra + proto.extra].join()
     , "single.js");
     try std.testing.expectEqualStrings("3,false,9", result.bytes());
+}
+
+test "cold static property feedback is initialized before a reentrant getter" {
+    var engine = try Engine.init(std.testing.allocator, .{});
+    defer engine.deinit();
+    const prefix =
+        \\let nested=false,calls=0;
+        \\function read(o,b){
+        \\  if (!b) return 0;
+        \\  return o.a+o.b+o.c+o.d+o.e+o.f+o.g+o.h+
+        \\         o.i+o.j+o.k+o.l+o.m+o.n+o.o+o.p+
+        \\         o.q+o.r+o.s+o.t+o.u+o.v+o.w+o.x;
+        \\}
+        \\const v={a:1,b:1,c:1,d:1,e:1,f:1,g:1,h:1,i:1,j:1,k:1,l:1,m:1,n:1,o:1,p:1,q:1,r:1,s:1,t:1,u:1,v:1,w:1,x:1};
+        \\read(v,false)
+    ;
+    // Large source units can defer feedback storage for fixed keys.
+    const source = try std.testing.allocator.alloc(u8, 64 * 1024);
+    defer std.testing.allocator.free(source);
+    @memcpy(source[0..prefix.len], prefix);
+    @memset(source[prefix.len..], ' ');
+    const code = try engine.compile(source, "static-paths.js");
+    defer engine.releaseCode(code);
+    try std.testing.expectEqual(0, (try engine.run(code)).asNum());
+    const child = code.children[0];
+    try std.testing.expect(child.activated);
+    const used = code.owner.?.references.items.len;
+    var cold: usize = 0;
+    for (child.insts) |ins| cold += @intFromBool(ins.slot == .pending_property);
+    try std.testing.expectEqual(24, cold);
+
+    const total = try engine.eval(
+        \\Object.defineProperty(v, "a", {get(){
+        \\  ++calls;
+        \\  if(nested)return 1;
+        \\  nested=true;
+        \\  return read(v,true);
+        \\}});
+        \\read(v,true)
+    , "reenter.js");
+    try std.testing.expectEqual(47, total.asNum());
+    try engine.collect();
+    try std.testing.expectEqual(2, (try engine.eval("calls", "calls.js")).asNum());
+    try std.testing.expectEqual(used, code.owner.?.references.items.len);
+    var filled: usize = 0;
+    for (child.insts) |ins| filled += @intFromBool(ins.cache() != null);
+    try std.testing.expectEqual(24, filled);
 }

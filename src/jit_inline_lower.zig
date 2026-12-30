@@ -822,7 +822,87 @@ fn shareRealmGuard(as: anytype, g: *const ir.Graph, steps: []const ir.Step) bool
     return false;
 }
 
-pub fn lower(as: anytype, g: *const ir.Graph, dest: bc.Index, storage: *recovery.Storage, success: *std.ArrayList(u32), loaded: bool) !void {
+// Hoist a prefix of capture reads only on a wrapper that cannot run
+// user code without leaving the region. Ordinary callers execute all
+// of their original guards. A target check may follow a field check,
+// but each captured function comes solely from a verified closure.
+const Comparison = struct {
+    first: usize,
+    end: usize,
+    slot: u8,
+    skip: ?u32 = null,
+
+    fn plan(caller: *const bc.Code, g: *const ir.Graph, steps: []const ir.Step, storage: *recovery.Storage) !?Comparison {
+        const call = caller.insts[g.pc];
+        const regs = caller.regs;
+        if (g.method != null or regs >= std.math.maxInt(bc.Index) - 8) return null;
+        var checks: [16]recovery.ComparisonCheck = undefined;
+        var values: [8]ir.Id = undefined;
+        var count: usize = 0;
+        var captures: u8 = 0;
+        var first: usize = 0;
+        var start_slot: u8 = 0;
+        var best: ?Comparison = null;
+        var needed: usize = 0;
+        for (steps, 0..) |s, i| {
+            if (count == checks.len or s.branch != null or s.insertion != null or s.alternate != null) break;
+            switch (s.op) {
+                .field, .dense_guard, .elided => {
+                    first = i + 1;
+                    start_slot = captures;
+                    continue;
+                },
+                .target, .captured => {},
+                else => break,
+            }
+            const src = g.sources.items[s.x];
+            const input: bc.Index = switch (src) {
+                .input => |r| if (r == call.b or (r > call.d + 1 and r < call.d + call.e)) r else break,
+                .spill => if (std.mem.findScalar(ir.Id, values[0..captures], s.x)) |n| regs + @as(u32, @intCast(n)) else break,
+                else => break,
+            };
+            if (s.op == .target) {
+                checks[count] = .{ .input = input, .target = s.op.target };
+            } else {
+                // Read a cell only after checking the enclosing function.
+                if (captures == values.len or s.result == 0 or g.sources.items[s.result] != .spill) break;
+                for (checks[0..count]) |c| {
+                    if (c.input == input and c.target != null) break;
+                } else break;
+                checks[count] = .{ .input = input, .cell = s.op.captured };
+                values[captures] = s.result;
+                captures += 1;
+            }
+            count += 1;
+            const width = i + 1 - first;
+            if (s.op == .target and width >= 3 and (best == null or width > best.?.end - best.?.first)) {
+                best = .{ .first = first, .end = i + 1, .slot = start_slot };
+                needed = count;
+            }
+        }
+        if (best != null) storage.comparison_checks = try storage.arena.allocator().dupe(recovery.ComparisonCheck, checks[0..needed]);
+        return best;
+    }
+
+    fn lower(self: *Comparison, as: anytype, g: *const ir.Graph, steps: []const ir.Step, i: usize) !void {
+        if (i == self.end) as.resolveCall(self.skip.?);
+        if (i != self.first) return;
+        const ordinary = try as.ssaOrdinaryComparator();
+        var n = self.slot;
+        for (steps[self.first..self.end]) |s| {
+            if (s.op == .target) {
+                if (as.hooks.inline_counters) try as.ssaCount(as.hooks.inline_hits.?);
+            } else {
+                try as.ssaComparatorValue(n, g.sources.items[s.result].spill);
+                n += 1;
+            }
+        }
+        self.skip = try as.decisionJump();
+        as.resolveCall(ordinary);
+    }
+};
+
+pub fn lower(as: anytype, g: *const ir.Graph, dest: bc.Index, storage: *recovery.Storage, success: *std.ArrayList(u32), loaded: bool, wrapper: ?*const bc.Code) !void {
     const comparator = storage.comparator_call != bc.none and storage.comparator_call == g.pc;
     std.debug.assert(!as.ssa_pins);
     as.ssa_pins = g.receivers[0] != 0 or g.entry_slots != null;
@@ -879,8 +959,10 @@ pub fn lower(as: anytype, g: *const ir.Graph, dest: bc.Index, storage: *recovery
     // Bitwise arithmetic leaves the low word in EAX or W0, even after
     // copying its numeric result to an SSA register or spill. Only the
     // next operation can reuse it. Reset at every other instruction.
+    var comparison = if (wrapper) |c| try Comparison.plan(c, g, steps, storage) else null;
     var word: ir.Id = 0;
     for (steps, 0..) |s, step_index| {
+        if (comparison) |*group| try group.lower(as, g, steps, step_index);
         const previous_word = word;
         word = 0;
         if (step_index < switch_end) continue;
@@ -1125,7 +1207,7 @@ pub fn lower(as: anytype, g: *const ir.Graph, dest: bc.Index, storage: *recovery
             } else if (alloc.discard) |discard| {
                 const check = try storage.arena.allocator().create(Inline.CheckDiscard);
                 check.* = .{ .site = plan, .links = discard.links };
-                try as.ssaLeaf(s.live_regs, @intFromPtr(check), @intFromPtr(&Inline.CheckDiscard.validate), failures);
+                if (@hasDecl(@TypeOf(as.*), "ssaVirtual")) try as.ssaVirtual(s.live_regs, plan, check, @intFromPtr(&Inline.CheckDiscard.validate), failures) else try as.ssaLeaf(s.live_regs, @intFromPtr(check), @intFromPtr(&Inline.CheckDiscard.validate), failures);
             } else {
                 const entry_point = if (g.construction_receiver == s.result)
                     @intFromPtr(&Inline.begin)
@@ -1135,7 +1217,12 @@ pub fn lower(as: anytype, g: *const ir.Graph, dest: bc.Index, storage: *recovery
                     @intFromPtr(&Inline.validate)
                 else
                     plan.entry();
-                try as.ssaLeaf(s.live_regs, @intFromPtr(plan), entry_point, failures);
+                if (@hasDecl(@TypeOf(as.*), "ssaVirtual") and alloc.prototype_guard != null and g.construction_receiver != s.result)
+                    try as.ssaVirtual(s.live_regs, plan, null, entry_point, failures)
+                else if (@hasDecl(@TypeOf(as.*), "ssaRecord") and alloc.prototype_guard == null and g.construction_receiver != s.result)
+                    try as.ssaRecord(s.live_regs, plan, entry_point, failures)
+                else
+                    try as.ssaLeaf(s.live_regs, @intFromPtr(plan), entry_point, failures);
                 try as.ssaSave(v[s.result].spill, false);
             }
         } else if (s.op == .metadata) {
@@ -1436,6 +1523,7 @@ pub fn lower(as: anytype, g: *const ir.Graph, dest: bc.Index, storage: *recovery
             try exits.append(g.a, .{ .state = s.before.?, .end = misses.items.len, .receiver = receiver });
         }
     }
+    if (comparison) |*group| try group.lower(as, g, steps, steps.len);
     std.debug.assert(nesting == 0 and element_guard == null and nullish_arm == null);
     std.debug.assert(method.current == method.arms and method.repeated == null);
     if (reusable) |pair| {

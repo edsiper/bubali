@@ -62,3 +62,50 @@ pub fn after(code: *const bc.Code, pc: Index, prior: live.Mask, locals: @import(
     }
     return .{ .pc = i, .load = load, .method = method, .forwarded = forwarded, .written = written };
 }
+
+// The intermediate result can live in an unboxed local across
+// additional calls. Only follow a bounded sequence that leaves exactly
+// one result live, so a failed guard can still run the original call.
+pub fn throughLocals(code: *const bc.Code, start: Index, locals: @import("jit_locals.zig"), slots: live.Slots, limit: usize) ?Index {
+    if (start == 0 or start >= code.insts.len or code.insts[start].op != .write_local or code.insts[start].b != code.insts[start - 1].a) return null;
+    if (code.eval_mode or code.async_fn or code.generator) return null;
+    var dependent = live.bit(code.insts[start - 1].a);
+    var changed = dependent;
+    var used = false;
+    var best: ?Index = null;
+    const end = @min(code.insts.len - 1, start + limit);
+    for (code.insts[start..end], start..) |ins, i| {
+        if (ins.handler != bc.none) break;
+        const a = live.bit(ins.a);
+        var from: live.Mask = 0;
+        switch (ins.op) {
+            .constant => if (code.constants[ins.b].is(bc.Value.empty)) break,
+            .read_global => if (ins.c != bc.none or code.globals[ins.b].epoch == 0) break,
+            .move => from = live.bit(ins.b),
+            .write_local, .read_local => {
+                const reg = if (ins.op == .read_local) ins.b else ins.a;
+                if (code.isBoxed(reg) or !locals.ready(i, reg)) break;
+                if (ins.op == .write_local and reg < 3) break;
+                from = live.bit(ins.b);
+                if (ins.op == .read_local and from & dependent != 0) used = true;
+            },
+            .get => {
+                if (ins.e == 0 or ins.d != bc.none or ins.cache() == null) break;
+                const previous = code.insts[i - 1];
+                if (previous.op != .constant or previous.c != 1 or previous.a != ins.c or previous.b + 1 != ins.e) break;
+                from = live.bit(ins.b);
+            },
+            .call => {
+                if (ins.tail or ins.callTarget() == null or ins.evalScope() != null or ins.extra_targets != 0 or ins.d == bc.none or ins.e > @import("jit_resume.zig").max_regs) break;
+                from = live.bit(ins.b) | live.bit(ins.c);
+                for (ins.d..ins.d + ins.e) |r| from |= live.bit(r);
+                if (used and from & dependent != 0 and changed & ~a & slots.get(@intCast(i + 1)) == 0) best = @intCast(i);
+            },
+            else => break,
+        }
+        dependent = (dependent & ~a) | if (from & dependent != 0) a else 0;
+        changed |= a;
+        if (dependent == 0) break;
+    }
+    return best;
+}

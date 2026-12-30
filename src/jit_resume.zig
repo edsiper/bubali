@@ -164,6 +164,12 @@ pub const State = struct {
     }
 };
 
+pub const ComparisonCheck = struct {
+    input: bc.Index,
+    target: ?*bc.Code = null,
+    cell: bc.Index = 0,
+};
+
 // The key index of a nested writer belongs to the callee. Keep its
 // actual cache and binding name alongside the caller's recovery data.
 pub const GlobalWrite = struct { cache: *bc.GlobalCache, name: []const u8 };
@@ -174,6 +180,7 @@ pub const Storage = struct {
     arena: std.heap.ArenaAllocator,
     stats: Statistics = .{},
     comparator_call: bc.Index = bc.none,
+    comparison_checks: []const ComparisonCheck = &.{},
     writers: std.ArrayList(GlobalWrite) = .empty,
     series: std.ArrayList(*@import("jit_series.zig").Program) = .empty,
 

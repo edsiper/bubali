@@ -55,7 +55,7 @@ pub fn compare(a: std.mem.Allocator, x: *const bc.Code, y: *const bc.Code, outer
     try same("patterns", x, x.tables().patterns.len == y.tables().patterns.len);
     try same("plans", x, x.tables().class_plans.len == y.tables().class_plans.len);
     try same("literals", x, x.tables().literals.len == y.tables().literals.len);
-    try same("positions", x, std.mem.eql(u8, x.positions.changes, y.positions.changes));
+    try same("positions", x, std.mem.eql(u8, x.positions.compiled.changes(), y.positions.compiled.changes()));
     try same("instruction count", x, x.insts.len == y.insts.len);
     for (x.insts, y.insts) |i, j| {
         var want = i;
@@ -492,4 +492,58 @@ test "the first direct job entry can transfer from a deferred strict body" {
     , "first-caller.js");
     try testing.expect(caller.is(V.yes));
     try testing.expectEqual(before + 2, vm.stats.tail_calls);
+}
+
+test "deferred siblings share the placeholder and keep independent source positions" {
+    const source =
+        \\function first(x) {
+        \\    const scaled = x * 2; return scaled + x * 3 + 1;
+        \\}
+        \\function second(x) {
+        \\    const shifted = x + 9; return shifted + x * 5 + 2;
+        \\}
+    ;
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var diag: lex.Diagnostic = .{};
+    const root = try compiler.compileIn(a, a, source, "siblings.js", &diag, false, .{});
+    const first = root.children[0];
+    const second = root.children[1];
+    const origin = second.deferred().?;
+    try testing.expect(first.deferred().? != origin);
+    try testing.expect(first.insts.ptr == second.insts.ptr);
+    const placeholder = first.insts.ptr;
+    try compiler.materialize(a, a, first, &diag, .{});
+    try testing.expect(first.deferred() == null and first.insts.ptr != placeholder);
+    try testing.expect(second.deferred() == origin and second.insts.ptr == placeholder);
+    const first_loc = first.positions.at(0);
+    try compiler.materialize(a, a, second, &diag, .{});
+    try testing.expect(second.deferred() == null and second.insts.ptr != placeholder);
+    try testing.expectEqual(first_loc, first.positions.at(0));
+    try testing.expect(first_loc.line < second.positions.at(0).line);
+}
+
+test "a transient shape miss still reads the right slot before a bounded refresh" {
+    if (!bubali.jit_supported) return error.SkipZigTest;
+    const source =
+        "const first={x:17}, second={y:1,x:29}; function read(o){return o.x} read;" ++
+        @as([8192]u8, @splat(' '));
+    var vm = try Engine.init(testing.allocator, .{});
+    defer vm.deinit();
+    const fun = try vm.eval(source, "two-shapes.js");
+    const code = Object.from(fun).functionCode().?;
+    const first = try vm.eval("first", "a.js");
+    const second = try vm.eval("second", "b.js");
+    for (0..64) |_| try testing.expectEqual(17, (try vm.call(fun, V.undef, &.{first})).asNum());
+    try testing.expect(code.interpreted_feedback and code.optimized != null);
+
+    const compiled = vm.stats.optimized_compilations;
+    try testing.expectEqual(29, (try vm.call(fun, V.undef, &.{second})).asNum());
+    try testing.expectEqual(17, (try vm.call(fun, V.undef, &.{first})).asNum());
+    try testing.expectEqual(compiled, vm.stats.optimized_compilations);
+    for (0..16) |_| try testing.expectEqual(29, (try vm.call(fun, V.undef, &.{second})).asNum());
+    try testing.expectEqual(compiled + 1, vm.stats.optimized_compilations);
+    try testing.expectEqual(17, (try vm.call(fun, V.undef, &.{first})).asNum());
+    try testing.expectEqual(0, vm.stats.fallbacks);
 }

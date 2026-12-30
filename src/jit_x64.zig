@@ -32,6 +32,9 @@ pub const Assembler = struct {
     // A linked list of unresolved rel32 calls per floating-point source.
     // The placeholder holds the previous offset until finish().
     word_overflow: [16]u32 = @splat(0),
+    records: [2]u32 = @splat(0),
+    proofs: [2]u32 = @splat(0),
+    forwarded_offset: u32 = 0,
     cold: @import("jit_slow.zig") = .{},
     barriers: lowering.Barriers = .{},
     ssa_pins: bool = false,
@@ -56,7 +59,7 @@ pub const Assembler = struct {
         self.bytes.appendSliceAssumeCapacity(data);
     }
 
-    fn imm(self: *Assembler, comptime T: type, val: T) !void {
+    noinline fn imm(self: *Assembler, comptime T: type, val: T) !void {
         var buf: [@sizeOf(T)]u8 = undefined;
         std.mem.writeInt(T, &buf, val, .little);
         try self.emit(&buf);
@@ -96,6 +99,16 @@ pub const Assembler = struct {
         }
     }
 
+    // The physical Frame lives in r12. Its SIB has no index.
+    fn callFrame(self: *Assembler, field: u8, displacement: u32) !void {
+        const rm = (field << 3) | 4;
+        if (displacement <= 127) {
+            try self.emit(&.{ 0x40 | rm, 0x24, @intCast(displacement) });
+        } else {
+            try self.emit(&.{ 0x80 | rm, 0x24 });
+            try self.imm(u32, displacement);
+        }
+    }
     fn load(self: *Assembler, reg: Index) !void {
         try self.emit(&.{ 0x48, 0x8b });
         try self.frameSlot(0, reg, 0);
@@ -500,12 +513,12 @@ pub const Assembler = struct {
 
     pub fn copyParameters(self: *Assembler, count_: Index) !u32 {
         const offset = self.hooks.args_offset.?;
-        try self.emit(&.{ 0x49, 0x83, 0xbc, 0x24 }); // cmp [r12+args.len], count
-        try self.imm(u32, offset + sliceOffset([]const V, "len"));
+        try self.emit(&.{ 0x49, 0x83 }); // cmp [r12+args.len], count
+        try self.callFrame(7, offset + sliceOffset([]const V, "len"));
         try self.emit(&.{@intCast(count_)});
         const missing = try self.branch(&.{ 0x0f, 0x82 }); // jb
-        try self.emit(&.{ 0x49, 0x8b, 0x8c, 0x24 }); // mov rcx,[r12+args.ptr]
-        try self.imm(u32, offset + sliceOffset([]const V, "ptr"));
+        try self.emit(&.{ 0x49, 0x8b }); // mov rcx,[r12+args.ptr]
+        try self.callFrame(1, offset + sliceOffset([]const V, "ptr"));
         var i: Index = 0;
         while (i + 1 < count_) : (i += 2) {
             try self.emit(&.{ 0xf3, 0x0f, 0x6f }); // movdqu xmm0,[rcx+i*8]
@@ -558,18 +571,18 @@ pub const Assembler = struct {
         try self.frameSlot(0, ins.b, 0);
         const materialized = try self.branch(&.{ 0x0f, 0x85 });
         if (length) {
-            try self.emit(&.{ 0x66, 0x0f, 0xef, 0xc0, 0xf2, 0x49, 0x0f, 0x2a, 0x84, 0x24 }); // cvtsi2sd xmm0,[r12+args.len]
-            try self.imm(u32, offset + sliceOffset([]const V, "len"));
+            try self.emit(&.{ 0x66, 0x0f, 0xef, 0xc0, 0xf2, 0x49, 0x0f, 0x2a }); // cvtsi2sd xmm0,[r12+args.len]
+            try self.callFrame(0, offset + sliceOffset([]const V, "len"));
             try self.xmmMemory(0x11, 0, ins.a);
             try self.cold.add(self, &.{materialized}, ins.op, pc, .{});
             return;
         }
         const generic, const outside, const fraction = try self.exactIndex(ins.c);
-        try self.emit(&.{ 0x49, 0x3b, 0x8c, 0x24 }); // cmp rcx,[r12+args.len]
-        try self.imm(u32, offset + sliceOffset([]const V, "len"));
+        try self.emit(&.{ 0x49, 0x3b }); // cmp rcx,[r12+args.len]
+        try self.callFrame(1, offset + sliceOffset([]const V, "len"));
         const missing = try self.branch(&.{ 0x0f, 0x83 });
-        try self.emit(&.{ 0x49, 0x8b, 0x84, 0x24 });
-        try self.imm(u32, offset + sliceOffset([]const V, "ptr"));
+        try self.emit(&.{ 0x49, 0x8b });
+        try self.callFrame(0, offset + sliceOffset([]const V, "ptr"));
         try self.emit(&.{ 0x48, 0x8b, 0x04, 0xc8 }); // mov rax,[rax+8*rcx]
         try self.store(ins.a);
         try self.cold.add(self, &.{ materialized, generic, outside, fraction, missing }, ins.op, pc, .{});
@@ -577,12 +590,12 @@ pub const Assembler = struct {
 
     pub fn argument(self: *Assembler, ins: bc.Inst) !void {
         const offset = self.hooks.args_offset.?;
-        try self.emit(&.{ 0x49, 0x81, 0xbc, 0x24 }); // cmp [r12+args.len], index
-        try self.imm(u32, offset + sliceOffset([]const V, "len"));
+        try self.emit(&.{ 0x49, 0x81 }); // cmp [r12+args.len], index
+        try self.callFrame(7, offset + sliceOffset([]const V, "len"));
         try self.imm(u32, ins.b);
         const missing = try self.branch(&.{ 0x0f, 0x86 });
-        try self.emit(&.{ 0x49, 0x8b, 0x84, 0x24 });
-        try self.imm(u32, offset + sliceOffset([]const V, "ptr"));
+        try self.emit(&.{ 0x49, 0x8b });
+        try self.callFrame(0, offset + sliceOffset([]const V, "ptr"));
         try self.emit(&.{ 0x48, 0x8b, 0x80 }); // mov rax, [args.ptr+8*index]
         try self.imm(u32, ins.b * 8);
         const done = try self.branch(&.{0xe9});
@@ -730,8 +743,8 @@ pub const Assembler = struct {
     }
 
     pub fn invalidateCaller(self: *Assembler) !void {
-        try self.emit(&.{ 0x49, 0x8b, 0x8c, 0x24 }); // mov rcx,[r12+Frame.code]
-        try self.imm(u32, @offsetOf(@import("vm.zig").Frame, "code"));
+        try self.emit(&.{ 0x49, 0x8b }); // mov rcx,[r12+Frame.code]
+        try self.callFrame(1, @offsetOf(@import("vm.zig").Frame, "code"));
         try self.emit(&.{ 0x80, 0x89 }); // or byte [rcx+tiering],invalidated
         try self.imm(u32, @offsetOf(bc.Code, "tiering"));
         try self.emit(&.{@bitCast(bc.TierState{ .invalidated = true })});
@@ -1469,8 +1482,8 @@ pub const Assembler = struct {
                 // In a straight-line expression the capture belongs to
                 // the physical frame. An inlined call names its closure.
                 if (s.x == 0) {
-                    try self.emit(&.{ 0x49, 0x8b, 0x84, 0x24 });
-                    try self.imm(u32, self.hooks.captures_offset.?);
+                    try self.emit(&.{ 0x49, 0x8b });
+                    try self.callFrame(0, self.hooks.captures_offset.?);
                 } else {
                     try self.ssaLoad(x);
                     try self.untag(0);
@@ -1960,9 +1973,23 @@ pub const Assembler = struct {
         try self.jump(&.{ 0x0f, 0x85 }, bc.none);
     }
 
+    pub fn ssaOrdinaryComparator(self: *Assembler) !u32 {
+        try self.emit(&.{ 0x41, 0x80 });
+        try self.callFrame(7, @offsetOf(@import("vm.zig").Frame, "reusable_comparator"));
+        try self.emit(&.{0});
+        return self.branch(&.{ 0x0f, 0x84 });
+    }
+
+    pub fn ssaComparatorValue(self: *Assembler, n: u8, dst: u16) !void {
+        const off = @import("vm.zig").Frame.scratchOffset("field_slots") + @as(u32, n) * 8;
+        try self.emit(&.{ 0x49, 0x8b, 0x84, 0x24 });
+        try self.imm(u32, off);
+        try self.ssaSave(dst, false);
+    }
+
     pub fn ssaCancelComparator(self: *Assembler) !void {
-        try self.emit(&.{ 0x41, 0xc6, 0x84, 0x24 });
-        try self.imm(u32, @offsetOf(@import("vm.zig").Frame, "reusable_comparator"));
+        try self.emit(&.{ 0x41, 0xc6 });
+        try self.callFrame(0, @offsetOf(@import("vm.zig").Frame, "reusable_comparator"));
         try self.emit(&.{0});
     }
 
@@ -2085,6 +2112,335 @@ pub const Assembler = struct {
         try self.imm(u64, @intFromPtr(slot));
     }
 
+    const constructs = @import("jit_construct.zig");
+
+    // RSI points to the cached constructor plan. A guarded address
+    // belongs to a live owner only after its nonzero revision matches.
+    fn cacheLoad(self: *Assembler, reg: u8, offset: u32) !void {
+        try self.emit(&.{ 0x48, 0x8b });
+        try self.memSlot(reg, 6, offset);
+    }
+
+    fn missIf(self: *Assembler, local: *std.ArrayList(u32), cc: u8) !void {
+        try local.append(self.allocator, try self.branch(&.{ 0x0f, cc }));
+    }
+
+    fn guardRevision(self: *Assembler, base: u8, offset: u32, local: *std.ArrayList(u32)) !void {
+        const rev = @offsetOf(Object, "header") + @offsetOf(@import("value.zig").Header, "revision");
+        try self.emit(&.{0x8b});
+        try self.memSlot(1, base, rev);
+        try self.emit(&.{0x3b});
+        try self.memSlot(1, 6, offset);
+        try self.missIf(local, 0x85);
+    }
+
+    noinline fn pendingCollection(self: *Assembler, local: *std.ArrayList(u32)) !void {
+        const vm = @import("vm.zig").Engine;
+        const heap = memory_layout.Heap;
+        inline for (.{ "gc_requested", "scratch_used" }) |flag| {
+            try self.emit(&.{ 0x41, 0x80, 0xbf });
+            try self.imm(u32, @offsetOf(vm, flag));
+            try self.imm(u8, 0);
+            try self.missIf(local, 0x85);
+        }
+        try self.emit(&.{ 0x49, 0x83, 0xbf });
+        try self.imm(u32, @offsetOf(vm, "heap") + @offsetOf(heap, "budget"));
+        try self.imm(u8, 0);
+        try self.missIf(local, 0x85);
+        inline for (.{ "external_since_gc", "live" }, .{ "byte_threshold", "threshold" }) |what, limit| {
+            try self.emit(&.{ 0x49, 0x8b, 0x8f });
+            try self.imm(u32, @offsetOf(vm, "heap") + @offsetOf(heap, what));
+            try self.emit(&.{ 0x49, 0x3b, 0x8f });
+            try self.imm(u32, @offsetOf(vm, "heap") + @offsetOf(heap, limit));
+            try self.missIf(local, 0x83);
+        }
+    }
+
+    // This leaf receives the tagged constructor in RAX. The SSA target
+    // guard has already verified the active realm and reserved call depth.
+    // On success RAX and RDX hold the tagged prototype. Carry transfers
+    // the caller to the ordinary helper to refresh missing feedback.
+    noinline fn checkPrototype(self: *Assembler, forwarded: bool) !void {
+        var failures: std.ArrayList(u32) = .empty;
+        defer failures.deinit(self.allocator);
+        const local = &failures;
+        try self.untag(0);
+        try self.pendingCollection(local);
+        try self.emit(&.{0x80});
+        try self.memSlot(7, 6, @offsetOf(constructs.Program, "pair"));
+        try self.imm(u8, 0);
+        try self.missIf(local, 0x84);
+        try self.emit(&.{ 0x48, 0x83 });
+        try self.memSlot(7, 0, Object.items_offset + @offsetOf(std.ArrayList(V), "items") + sliceOffset([]V, "len"));
+        try self.imm(u8, 0);
+        try self.missIf(local, 0x85);
+        try self.guardRevision(0, @offsetOf(constructs.Program, "prototype") + @offsetOf(constructs.Slot, "revision"), local);
+        try self.cacheLoad(1, @offsetOf(constructs.Program, "prototype") + @offsetOf(constructs.Slot, "address"));
+        try self.emit(&.{ 0x48, 0x8b, 0x01, 0x48, 0x89, 0xc2 });
+        try self.objectResult(local);
+        try self.guardRevision(0, @offsetOf(constructs.Program, "revisions"), local);
+        try self.emit(&.{ 0x48, 0x8b });
+        try self.memSlot(0, 0, @offsetOf(Object, "proto"));
+        try self.untag(0);
+        try self.guardRevision(0, @offsetOf(constructs.Program, "revisions") + 4, local);
+        if (forwarded) {
+            const disp = self.forwarded_offset;
+            try self.cacheLoad(1, disp + @offsetOf(constructs.Forward, "method") + @offsetOf(constructs.Slot, "address"));
+            try self.emit(&.{ 0x48, 0x8b, 0x01 });
+            try self.objectResult(local);
+            try self.guardRevision(0, disp + @offsetOf(constructs.Forward, "method_revision"), local);
+            try self.cacheLoad(1, disp + @offsetOf(constructs.Forward, "code"));
+            try self.emit(&.{ 0xf6, 0x81 });
+            try self.imm(u32, @offsetOf(bc.Code, "tiering"));
+            comptime std.debug.assert(@backingInt(@as(@FieldType(bc.TierState, "request"), .normal)) == 0);
+            try self.imm(u8, std.math.maxInt(@Int(.unsigned, @bitSizeOf(@FieldType(bc.TierState, "request")))) << @bitOffsetOf(bc.TierState, "request"));
+            try self.missIf(local, 0x85);
+            try self.emit(&.{ 0x49, 0x8b, 0x87 });
+            try self.imm(u32, @offsetOf(@import("vm.zig").Engine, "protectors"));
+            try self.emit(&.{0x80});
+            try self.memSlot(7, 0, @offsetOf(@import("protectors.zig").State, "function_apply"));
+            try self.imm(u8, 0);
+            try self.missIf(local, 0x84);
+        }
+
+        try self.emit(&.{ 0x48, 0x89, 0xd0, 0xf8, 0xc3 }); // mov rax,rdx, clc, ret
+        for (failures.items) |at| self.patch(at, self.position());
+        try self.emit(&.{ 0xf9, 0xc3 });
+    }
+
+    fn checkConstructor(self: *Assembler, value: recovery.Source, p: *const constructs.Program, expected: u32, tail: u32, local: *std.ArrayList(u32)) !void {
+        try self.ssaLoad(value);
+        try self.ssaPoint(p);
+        const i = @intFromBool(p.forwarded != null);
+        if (p.forwarded) |*forward| self.forwarded_offset = @intCast(@intFromPtr(forward) - @intFromPtr(p));
+        try self.emit(&.{0xe8});
+        const at = self.position();
+        try self.imm(u32, self.proofs[i]);
+        self.proofs[i] = at;
+        try self.missIf(local, 0x82);
+        if (tail != 0) {
+            try self.emit(&.{ 0x48, 0xb9 });
+            try self.imm(u64, (@as(u64, tail) << 32) | expected);
+            try self.emit(&.{ 0x48, 0x3b });
+            try self.memSlot(1, 6, @offsetOf(constructs.Program, "revisions"));
+            try self.missIf(local, 0x85);
+        } else if (expected != 0) {
+            try self.emit(&.{0x81});
+            try self.memSlot(7, 6, @offsetOf(constructs.Program, "revisions"));
+            try self.imm(u32, expected);
+            try self.missIf(local, 0x85);
+        }
+    }
+    // The equivalent Zig helper records these events independent
+    // of the optional inline counters. Update only after all checks.
+    fn countInstance(self: *Assembler, p: *const constructs.Program) !void {
+        const Stats = @import("vm.zig").Stats;
+        try self.emit(&.{ 0x49, 0xff, 0x87 });
+        try self.counterOffset(@offsetOf(Stats, "constructor_hits"));
+        if (p.forwarded != null) {
+            try self.emit(&.{ 0x49, 0xff, 0x87 });
+            try self.counterOffset(@offsetOf(Stats, "forwarded_constructors"));
+        }
+    }
+
+    pub fn ssaVirtual(self: *Assembler, live: u16, site: *constructs.Inline, check: ?*constructs.Inline.CheckDiscard, address: usize, misses: *std.ArrayList(u32)) !void {
+        const plan = if (check) |task_check| @intFromPtr(task_check) else @intFromPtr(site);
+        if (self.hooks.counters == null or site.prior_result != null or self.hooks.tier_controls)
+            return self.ssaLeaf(live, plan, address, misses);
+        var local: std.ArrayList(u32) = .empty;
+        defer local.deinit(self.allocator);
+        const links = if (check) |task_check| task_check.links else [2]u32{ site.expected_revision, 0 };
+        const nested = site.parents.len != 0;
+        try self.checkConstructor(site.callee, &site.program.instance, if (nested) 0 else links[0], if (nested) 0 else links[1], &local);
+        if (nested) {
+            std.debug.assert(check != null and site.parents.len == 1);
+            try self.checkConstructor(site.parents[0].callee, &site.parents[0].program, links[0], links[1], &local);
+        }
+        if (check != null or address == @intFromPtr(&constructs.Inline.validate)) {
+            try self.countInstance(&site.program.instance);
+            if (nested) try self.countInstance(&site.parents[0].program);
+        }
+        const end = try self.branch(&.{0xe9});
+        for (local.items) |at| self.patch(at, self.position());
+        try self.ssaLeaf(live, plan, address, misses);
+        self.patch(end, self.position());
+    }
+
+    const record_vm = @import("vm.zig");
+    const RecordHeap = memory_layout.Heap;
+    const RecordEngine = record_vm.Engine;
+    const RecordLayout = @import("shapes.zig").Layout;
+
+    fn vmPlace(self: *Assembler, op: []const u8, comptime name: []const u8) !void {
+        try self.emit(op);
+        try self.imm(u32, @offsetOf(RecordEngine, name));
+    }
+
+    fn heapPlace(self: *Assembler, op: []const u8, comptime name: []const u8) !void {
+        try self.emit(op);
+        try self.imm(u32, @offsetOf(RecordEngine, "heap") + @offsetOf(RecordHeap, name));
+    }
+
+    // RDX = tagged prototype, RSI = instance plan. Return RAX = receiver
+    // with CF clear. Bail out before taking storage on all cold paths.
+    noinline fn allocateRecord(self: *Assembler) !void {
+        var failures: std.ArrayList(u32) = .empty;
+        defer failures.deinit(self.allocator);
+        const fail = &failures;
+        // Only an earlier construction can leave a pending poll.
+        // A fresh prototype check has just tested the same conditions,
+        // with no intervening allocation or runtime call.
+        if (self.records[0] != 0) {
+            self.bindChain(self.records[0]);
+            try self.pendingCollection(fail);
+        }
+        self.bindChain(self.records[1]);
+        const pool = @FieldType(RecordHeap, "objects");
+        // Keep layout feedback changes, heap pressure and budgets on the
+        // normal path.
+        try self.emit(&.{0x80});
+        try self.memSlot(7, 6, @offsetOf(constructs.Program, "inline_record"));
+        try self.imm(u8, 0);
+        try self.missIf(fail, 0x84);
+        try self.cacheLoad(1, @offsetOf(constructs.Program, "layout"));
+        try self.emit(&.{ 0x48, 0x83 });
+        try self.memSlot(7, 1, @offsetOf(RecordLayout, "wider"));
+        try self.imm(u8, 0);
+        try self.missIf(fail, 0x85);
+        try self.vmPlace(&.{ 0x49, 0x8b, 0xbf }, "realm");
+        try self.heapPlace(&.{ 0x49, 0x3b, 0xbf }, "realm");
+        try self.missIf(fail, 0x85);
+        try self.emit(&.{ 0x48, 0x3b });
+        try self.memSlot(2, 7, @offsetOf(record_vm.Realm, "prototypes") + @as(u32, @backingInt(record_vm.Proto.object)) * @sizeOf(V));
+        try self.missIf(fail, 0x84);
+
+        try self.heapPlace(&.{ 0x49, 0x8b, 0x87 }, "live");
+        const members = @offsetOf(RecordEngine, "heap") + @offsetOf(RecordHeap, "members");
+        try self.emit(&.{ 0x49, 0x3b, 0x87 });
+        try self.imm(u32, members + sliceOffset(@FieldType(RecordHeap, "members"), "len"));
+        try self.missIf(fail, 0x83);
+        // Leave the first and final slot in a page to the normal allocator
+        // so the available and spare page lists never need a native edit.
+        try self.emit(&.{ 0x4d, 0x8b, 0x87 });
+        try self.imm(u32, @offsetOf(RecordEngine, "heap") + @offsetOf(RecordHeap, "objects") + @offsetOf(pool, "available"));
+        try self.emit(&.{ 0x4d, 0x85, 0xc0 });
+        try self.missIf(fail, 0x84);
+        try self.emit(&.{ 0x49, 0x8b });
+        try self.memSlot(1, 0, pool.pageField("used"));
+        try self.emit(&.{ 0x48, 0xff, 0xc9, 0x48, 0x81, 0xf9 });
+        try self.imm(u32, pool.slots_per_page - 2);
+        try self.missIf(fail, 0x83);
+        try self.emit(&.{ 0x49, 0xff });
+        try self.memSlot(0, 0, pool.pageField("used"));
+        try self.emit(&.{ 0x49, 0x8b });
+        try self.memSlot(0, 0, pool.pageField("free"));
+        try self.emit(&.{ 0x48, 0x85, 0xc0 });
+        const bump = try self.branch(&.{ 0x0f, 0x84 });
+        try self.emit(&.{ 0x48, 0x8b, 0x08, 0x49, 0x89 });
+        try self.memSlot(1, 0, pool.pageField("free"));
+        try self.emit(&.{ 0x49, 0xff });
+        try self.memSlot(1, 0, pool.pageField("holes")); // decq [r8+holes]
+        const taken = try self.branch(&.{0xe9});
+        self.resolveCall(bump);
+        // No free slots to recycle. RCX still holds used - 1 from
+        // the page boundary check. The old count is the next index.
+        try self.emit(&.{ 0x48, 0x8d, 0x41, 0x01 }); // lea rax,[rcx+1]
+        try self.emit(&.{ 0x48, 0x69, 0xc0 });
+        try self.imm(u32, pool.slot_bytes);
+        try self.emit(&.{ 0x4c, 0x01, 0xc0 });
+        self.resolveCall(taken);
+        const model = Object{ .header = .{ .kind = .object, .storage = .record }, .proto = V.nil, .data = .{ .ordinary = undefined } };
+        const h = @offsetOf(Object, "header");
+        const a = @offsetOf(Object, "array_flags");
+        comptime {
+            std.debug.assert(h == 0 and @sizeOf(@import("value.zig").Header) == 8);
+            std.debug.assert(@offsetOf(Object, "flags") == a + 2 and @offsetOf(Object, "data") == a + 3);
+        }
+        try self.emit(&.{ 0x48, 0xb9 });
+        try self.emit(std.mem.asBytes(&model.header));
+        try self.emit(&.{ 0x48, 0x89, 0x08 });
+        try self.emit(&.{ 0x48, 0x89 });
+        try self.memSlot(7, 0, @offsetOf(Object, "realm"));
+        try self.emit(&.{ 0x48, 0x89 });
+        try self.memSlot(2, 0, @offsetOf(Object, "proto"));
+        try self.cacheLoad(1, @offsetOf(constructs.Program, "layout"));
+        try self.emit(&.{ 0x48, 0x89 });
+        try self.memSlot(1, 0, @offsetOf(Object, "props") + @offsetOf(memory_layout.Properties, "layout"));
+        try self.emit(&.{ 0x48, 0x8d });
+        try self.memSlot(2, 0, Object.payloadOffset(.ordinary));
+        try self.emit(&.{ 0x48, 0x89 });
+        try self.memSlot(2, 0, @offsetOf(Object, "props") + @offsetOf(memory_layout.Properties, "storage"));
+        try self.emit(&.{0x8b});
+        try self.memSlot(1, 1, @offsetOf(RecordLayout, "id"));
+        try self.emit(&.{0x89});
+        try self.memSlot(1, 0, @offsetOf(Object, "shape"));
+        try self.emit(&.{0xc7});
+        try self.memSlot(0, 0, a);
+        try self.emit(std.mem.asBytes(&model)[a .. a + 4]);
+        try self.emit(&.{ 0x49, 0x8b, 0xbf });
+        try self.imm(u32, members + sliceOffset(@FieldType(RecordHeap, "members"), "ptr"));
+        try self.heapPlace(&.{ 0x49, 0x8b, 0x8f }, "live");
+        try self.emit(&.{ 0x48, 0x89, 0x04, 0xcf });
+        try self.heapPlace(&.{ 0x49, 0xff, 0x87 }, "live");
+        try self.emit(&.{ 0x41, 0xc6, 0x84, 0x24 });
+        try self.imm(u32, @offsetOf(record_vm.Frame, "needs_poll"));
+        try self.imm(u8, 1);
+        try self.emit(&.{ 0xf8, 0xc3 });
+        for (failures.items) |at| self.resolveCall(at);
+        try self.emit(&.{ 0xf9, 0xc3 });
+    }
+
+    // Keep the bump allocation, index insertion and field stores in one
+    // region. After taking a slot no guard, call or collection may
+    // intervene before the last field has been initialized.
+    pub fn ssaRecord(self: *Assembler, live: u16, plan: *constructs.Inline, address: usize, misses: *std.ArrayList(u32)) !void {
+        if (self.hooks.counters == null or self.hooks.tier_controls or plan.program != .instance or
+            plan.parents.len != 0 or plan.literal != null or plan.program.instance.sparse or
+            plan.program.instance.count < 2 or plan.program.instance.count > @import("shapes.zig").record_capacity)
+            return self.ssaLeaf(live, @intFromPtr(plan), address, misses);
+        const p = &plan.program.instance;
+        var local: std.ArrayList(u32) = .empty;
+        defer local.deinit(self.allocator);
+        if (plan.prior_result) |prior| {
+            try self.ssaLoad(prior);
+            if (!plan.prior_is_prototype) {
+                try self.untag(0);
+                try self.emit(&.{ 0x48, 0x8b });
+                try self.memSlot(0, 0, @offsetOf(Object, "proto"));
+            }
+            try self.ssaPoint(p);
+        } else try self.checkConstructor(plan.callee, p, 0, 0, &local);
+        try self.emit(&.{ 0x48, 0x89, 0xc2, 0xe8 });
+        const at = self.position();
+        const chain = @intFromBool(plan.prior_result == null);
+        try self.imm(u32, self.records[chain]);
+        self.records[chain] = at;
+        try self.missIf(&local, 0x82);
+        try self.emit(&.{ 0x48, 0x89, 0xc7 });
+        for (0..p.count) |i| {
+            const source: recovery.Source = switch (plan.fields) {
+                .registers => |reg| .{ .input = reg + @as(bc.Index, @intCast(i)) },
+                .constants => |v| .{ .literal = v[i] },
+                .mapped => |v| v[i],
+                .spills => |slot| .{ .spill = slot + @as(u16, @intCast(i)) },
+            };
+            const off = Object.payloadOffset(.ordinary) + @as(u32, @intCast(i)) * 8;
+            if (source == .spill and source.spill < lowering.registers)
+                try self.fieldRegister(@intCast(source.spill), 7, off, true)
+            else {
+                try self.ssaLoad(source);
+                try self.emit(&.{ 0x48, 0x89 });
+                try self.memSlot(0, 7, off);
+            }
+        }
+        try self.immRax((@as(u64, @backingInt(@import("value.zig").Tag.object)) << 48));
+        try self.emit(&.{ 0x48, 0x09, 0xf8 });
+        try self.countInstance(p);
+        const end = try self.branch(&.{0xe9});
+        for (local.items) |fix| self.resolveCall(fix);
+        try self.ssaLeaf(live, @intFromPtr(plan), address, misses);
+        self.resolveCall(end);
+    }
     pub fn ssaLeaf(self: *Assembler, live: u16, plan: usize, address: usize, misses: *std.ArrayList(u32)) !void {
         try self.emit(&.{ 0x48, 0xbe }); // mov rsi,plan
         try self.imm(u64, plan);
@@ -3308,8 +3664,8 @@ pub const Assembler = struct {
         const slot = if (read) ins.b else ins.a;
         const value = @offsetOf(@import("value.zig").Cell, "value");
         if (up) {
-            try self.emit(&.{ 0x49, 0x8b, 0x8c, 0x24 }); // rcx = frame.captures
-            try self.imm(u32, self.hooks.captures_offset.?);
+            try self.emit(&.{ 0x49, 0x8b }); // rcx = frame.captures
+            try self.callFrame(1, self.hooks.captures_offset.?);
             try self.emit(&.{ 0x48, 0x8b, 0x89 });
             try self.imm(u32, slot * 8);
         } else {
@@ -3398,12 +3754,12 @@ pub const Assembler = struct {
             if (slot < 3) {
                 try self.emit(&.{ 0x5a, 0x41, 0x59 + slot });
             } else {
-                try self.emit(&.{ 0x5a, 0x58, 0x49, 0x89, 0x84, 0x24 }); // pop rdx,rax ; spill base
-                try self.imm(u32, self.hooks.region_bases.? + 8 * (slot - 3));
+                try self.emit(&.{ 0x5a, 0x58, 0x49, 0x89 }); // pop rdx,rax ; spill base
+                try self.callFrame(0, self.hooks.region_bases.? + 8 * (slot - 3));
             }
             if (p.regions[slot].dynamic) {
-                try self.emit(&.{ 0x49, 0x89, 0x94, 0x24 }); // mov [r12+offset],rdx
-                try self.imm(u32, self.hooks.region_lengths.? + @as(u32, slot) * 8);
+                try self.emit(&.{ 0x49, 0x89 }); // mov [r12+offset],rdx
+                try self.callFrame(2, self.hooks.region_lengths.? + @as(u32, slot) * 8);
                 continue;
             }
             try self.emit(&.{ 0x49, 0x39, 0xd0, 0x4c, 0x0f, 0x47, 0xc2 });
@@ -3603,8 +3959,8 @@ pub const Assembler = struct {
     const SumPlan = @import("jit_reduction.zig").Plan;
 
     pub fn wideCharacters(self: *Assembler) !u32 {
-        try self.emit(&.{ 0x41, 0x80, 0xbc, 0x24 });
-        try self.imm(u32, self.hooks.region_kinds.?);
+        try self.emit(&.{ 0x41, 0x80 });
+        try self.callFrame(7, self.hooks.region_kinds.?);
         try self.imm(u8, @backingInt(bc.Indexed.ascii));
         return self.branch(&.{ 0x0f, 0x85 });
     }
@@ -3938,8 +4294,8 @@ pub const Assembler = struct {
 
     fn regionAddress(self: *Assembler, kind: bc.Indexed, base: Index) !u8 {
         if (base >= 3) {
-            try self.emit(&.{ 0x4d, 0x8b, 0x84, 0x24 }); // r8 is free after the bounds check
-            try self.imm(u32, self.hooks.region_bases.? + 8 * (base - 3));
+            try self.emit(&.{ 0x4d, 0x8b }); // r8 is free after the bounds check
+            try self.callFrame(0, self.hooks.region_bases.? + 8 * (base - 3));
         }
         if (kind == .map_value) {
             try self.emit(&.{ 0x48, 0x8d, 0x04, 0x36 }); // lea rax,[rsi+rsi], key/value pairs
@@ -4011,8 +4367,8 @@ pub const Assembler = struct {
     pub fn elementMember(self: *Assembler, p: *const LoopPlan, node: loop.Node, bailouts: *std.ArrayList(u32)) !void {
         try self.memberAddress(p, node, bailouts);
         if (node.member_next != 255) {
-            try self.emit(&.{ 0x48, 0x8d, 0x04, 0x0a, 0x49, 0x89, 0x84, 0x24 }); // save rdx+rcx
-            try self.imm(u32, self.hooks.field_slots.? + @as(u32, node.member_slot) * 8);
+            try self.emit(&.{ 0x48, 0x8d, 0x04, 0x0a, 0x49, 0x89 }); // save rdx+rcx
+            try self.callFrame(0, self.hooks.field_slots.? + @as(u32, node.member_slot) * 8);
         }
         if (node.last == 0) return;
         const xmm = node.slot;
@@ -4041,8 +4397,8 @@ pub const Assembler = struct {
             // Convert a Number to rcx. The unsigned bound also rejects
             // negatives and the CVTTSD2SI sentinel. Round-trip fractions.
             try self.emit(&.{ 0xf2, if (src >= 8) 0x49 else 0x48, 0x0f, 0x2c, 0xc8 | (src & 7) });
-            try self.emit(&.{ 0x49, 0x3b, 0x8c, 0x24 });
-            try self.imm(u32, self.hooks.region_lengths.? + base * 8);
+            try self.emit(&.{ 0x49, 0x3b });
+            try self.callFrame(1, self.hooks.region_lengths.? + base * 8);
             try bailouts.append(self.allocator, try self.branch(&.{ 0x0f, 0x83 }));
             try self.emit(&.{ 0xf2, 0x4c, 0x0f, 0x2a, 0xf9 });
             try self.sse(0x66, 0x2e, 15, src);
@@ -4094,8 +4450,8 @@ pub const Assembler = struct {
     }
 
     fn fieldValue(self: *Assembler, slot: u32, xmm: u8, write: bool) !void {
-        try self.emit(&.{ 0x49, 0x8b, 0x84, 0x24 }); // mov rax,[r12+offset]
-        try self.imm(u32, self.hooks.field_slots.? + slot * 8);
+        try self.emit(&.{ 0x49, 0x8b }); // mov rax,[r12+offset]
+        try self.callFrame(0, self.hooks.field_slots.? + slot * 8);
         try self.emit(&.{0xf2});
         try self.rex(xmm, 0);
         try self.emit(&.{ 0x0f, if (write) 0x11 else 0x10, (xmm & 7) << 3 });
@@ -4231,8 +4587,8 @@ pub const Assembler = struct {
             try self.emit(&.{ 0x49, 0x8d, 0x55, 4, 0x48, 0x39, 0x10 }); // cmp [rax],empty
             try misses.append(a, try self.branch(&.{ 0x0f, 0x84 }));
         }
-        try self.emit(&.{ 0x49, 0x89, 0x84, 0x24 });
-        try self.imm(u32, self.hooks.field_slots.? + slot * 8);
+        try self.emit(&.{ 0x49, 0x89 });
+        try self.callFrame(0, self.hooks.field_slots.? + slot * 8);
         if (self.hooks.binding_hits) |off| try self.count(off);
         return true;
     }
@@ -4240,8 +4596,8 @@ pub const Assembler = struct {
     fn callObject(self: *Assembler, field: loop.Field, misses: *std.ArrayList(u32)) !void {
         const a = self.allocator;
         if (field.parent != 255) {
-            try self.emit(&.{ 0x49, 0x8b, 0x84, 0x24 });
-            try self.imm(u32, self.hooks.field_slots.? + @as(u32, field.parent) * 8);
+            try self.emit(&.{ 0x49, 0x8b });
+            try self.callFrame(0, self.hooks.field_slots.? + @as(u32, field.parent) * 8);
             try self.emit(&.{ 0x66, 0x81, 0x78, 6 });
             try self.imm(u16, @backingInt(@import("value.zig").Tag.object));
             try misses.append(a, try self.branch(&.{ 0x0f, 0x85 }));
@@ -4320,8 +4676,8 @@ pub const Assembler = struct {
             try self.imm(u16, @intCast(V.boundary >> 48));
             try misses.append(a, try self.branch(&.{ 0x0f, 0x83 }));
         }
-        try self.emit(&.{ 0x49, 0x89, 0x84, 0x24 });
-        try self.imm(u32, self.hooks.field_slots.? + slot * 8);
+        try self.emit(&.{ 0x49, 0x89 });
+        try self.callFrame(0, self.hooks.field_slots.? + slot * 8);
     }
 
     pub fn resolveCall(self: *Assembler, done: u32) void {
@@ -4354,8 +4710,8 @@ pub const Assembler = struct {
         }
         try self.decisionResult(result);
         for (writes.slots[0..writes.count], 0..) |slot, i| {
-            try self.emit(&.{ 0x49, 0x8b, 0x94, 0x24 });
-            try self.imm(u32, self.hooks.field_slots.? + @as(u32, slot) * 8);
+            try self.emit(&.{ 0x49, 0x8b });
+            try self.callFrame(2, self.hooks.field_slots.? + @as(u32, slot) * 8);
             try self.emit(&.{ 0x4c, 0x89, 0x02 | (@as(u8, @intCast(i)) << 3) }); // mov [rdx],r8+i
         }
         if (writes.count > 1) if (self.hooks.grouped_stores) |hits| try self.count(hits);
@@ -4366,12 +4722,12 @@ pub const Assembler = struct {
             .literal => try self.constant(input.value),
             .argument => try self.load(input.reg),
             .computed => {
-                try self.emit(&.{ 0x49, 0x8b, 0x84, 0x24 });
-                try self.imm(u32, self.hooks.region_lengths.? + input.reg * 8);
+                try self.emit(&.{ 0x49, 0x8b });
+                try self.callFrame(0, self.hooks.region_lengths.? + input.reg * 8);
             },
             .field => {
-                try self.emit(&.{ 0x49, 0x8b, 0x84, 0x24 });
-                try self.imm(u32, self.hooks.field_slots.? + input.reg * 8);
+                try self.emit(&.{ 0x49, 0x8b });
+                try self.callFrame(0, self.hooks.field_slots.? + input.reg * 8);
                 try self.emit(&.{ 0x48, 0x8b, 0x00 });
             },
             .receiver => unreachable,
@@ -4400,8 +4756,8 @@ pub const Assembler = struct {
     }
 
     pub fn saveDecision(self: *Assembler, index: u32) !void {
-        try self.emit(&.{ 0xf2, 0x41, 0x0f, 0x11, 0x84, 0x24 });
-        try self.imm(u32, self.hooks.region_lengths.? + 8 * index);
+        try self.emit(&.{ 0xf2, 0x41, 0x0f, 0x11 });
+        try self.callFrame(0, self.hooks.region_lengths.? + 8 * index);
     }
 
     pub fn decisionBoolean(self: *Assembler, reg: Index, expected: bool, exits: *std.ArrayList(u32)) !void {
@@ -4460,8 +4816,8 @@ pub const Assembler = struct {
     }
     pub fn planGuards(self: *Assembler, call_ins: ?bc.Inst, inlining: bool, guards: []u32) !usize {
         var n: usize = 0;
-        try self.emit(&.{ 0x41, 0x80, 0xbc, 0x24 });
-        try self.imm(u32, if (inlining) self.hooks.inline_allowed.? else self.hooks.limited_offset.?);
+        try self.emit(&.{ 0x41, 0x80 });
+        try self.callFrame(7, if (inlining) self.hooks.inline_allowed.? else self.hooks.limited_offset.?);
         try self.emit(&.{0});
         guards[n] = try self.branch(&.{ 0x0f, if (inlining) 0x84 else 0x85 });
         n += 1;
@@ -4711,8 +5067,8 @@ pub const Assembler = struct {
                         const last = std.math.isPowerOfTwo(kinds);
                         var next: u32 = undefined;
                         if (!last) {
-                            try self.emit(&.{ 0x41, 0x80, 0xbc, 0x24 });
-                            try self.imm(u32, self.hooks.region_kinds.? + node.reg);
+                            try self.emit(&.{ 0x41, 0x80 });
+                            try self.callFrame(7, self.hooks.region_kinds.? + node.reg);
                             try self.emit(&.{k});
                             next = try self.branch(&.{ 0x0f, 0x85 });
                         }
@@ -5185,12 +5541,12 @@ pub const Assembler = struct {
     pub fn begin(as: *Assembler) !void {
         // rbx = registers, r12 = frame, r13 = false. An odd push count aligns the
         // stack for calls. A nonzero rsi selects a resume label.
-        try as.emit(&.{ 0xf3, 0x0f, 0x1e, 0xfa, 0x53, 0x41, 0x54, 0x41, 0x55, 0x49, 0x89, 0xfc, 0x48, 0x8b, 0x9f });
-        try as.imm(u32, as.hooks.regs);
+        try as.emit(&.{ 0xf3, 0x0f, 0x1e, 0xfa, 0x53, 0x41, 0x54, 0x41, 0x55, 0x49, 0x89, 0xfc, 0x48, 0x8b });
+        try as.memSlot(3, 7, as.hooks.regs);
         // Pin the VM and tag mask in callee-saved registers.
         if (as.hooks.counters) |offsets| {
-            try as.emit(&.{ 0x41, 0x56, 0x41, 0x57, 0x4c, 0x8b, 0xbf }); // push r14,r15; mov r15,[rdi+vm]
-            try as.imm(u32, offsets.vm);
+            try as.emit(&.{ 0x41, 0x56, 0x41, 0x57, 0x4c, 0x8b }); // push r14,r15; mov r15,[rdi+vm]
+            try as.memSlot(7, 7, offsets.vm);
             comptime std.debug.assert(@as(u64, @backingInt(@import("value.zig").Tag.object)) << 48 == ~V.pointer_mask);
             try as.emit(&.{ 0x49, 0xbe }); // movabs r14,tag_mask
             try as.imm(u64, ~V.pointer_mask);
@@ -5200,20 +5556,31 @@ pub const Assembler = struct {
         try as.emit(&.{ 0x48, 0x85, 0xf6, 0x74, 3 }); // test rsi,rsi; jz first
         try as.emit(&.{ 0x3e, 0xff, 0xe6 }); // notrack jmp rsi
     }
+    // Calls to each late stub form a list in their displacement words.
+    fn bindChain(as: *Assembler, head: u32) void {
+        var at = head;
+        while (at != 0) {
+            const previous = std.mem.readInt(u32, as.bytes.items[at..][0..4], .little);
+            as.patch(at, as.position());
+            at = previous;
+        }
+    }
+
     pub fn finish(as: *Assembler, offsets: []const u32) !void {
         const epilogue = as.position();
         if (as.hooks.counters != null) try as.emit(&.{ 0x41, 0x5f, 0x41, 0x5e });
         try as.emit(&.{ 0x41, 0x5d, 0x41, 0x5c, 0x5b, 0xc3 });
         try as.cold.emit(as);
         try as.barriers.emit(as);
+        for (as.proofs, 0..) |head, i| {
+            if (head == 0) continue;
+            as.bindChain(head);
+            try as.checkPrototype(i == 1);
+        }
+        if (as.records[0] != 0 or as.records[1] != 0) try as.allocateRecord();
         for (as.word_overflow, 0..) |head, src| {
             if (head == 0) continue;
-            var at = head;
-            while (at != 0) {
-                const previous = std.mem.readInt(u32, as.bytes.items[at..][0..4], .little);
-                as.patch(at, as.position());
-                at = previous;
-            }
+            as.bindChain(head);
             try as.wordOverflow(@intCast(src));
         }
         for (as.patches.items) |fixup| as.patch(fixup.at, if (fixup.target == bc.none) epilogue else offsets[fixup.target]);
@@ -5294,12 +5661,12 @@ pub const Assembler = struct {
         try guards.append(a, try self.branch(&.{ 0x0f, 0x84 }));
         try self.emit(&.{ 0x41, 0x89, 0xc1, 0x45, 0x31, 0xd2 }); // r9d=eax ; r10d=0
         const offset = self.hooks.args_offset.?;
-        try self.emit(&.{ 0x49, 0x83, 0xbc, 0x24 });
-        try self.imm(u32, offset + sliceOffset([]const V, "len"));
+        try self.emit(&.{ 0x49, 0x83 });
+        try self.callFrame(7, offset + sliceOffset([]const V, "len"));
         try self.emit(&.{p.params});
         try guards.append(a, try self.branch(&.{ 0x0f, 0x82 }));
-        try self.emit(&.{ 0x49, 0x8b, 0xb4, 0x24 });
-        try self.imm(u32, offset + sliceOffset([]const V, "ptr"));
+        try self.emit(&.{ 0x49, 0x8b });
+        try self.callFrame(6, offset + sliceOffset([]const V, "ptr"));
         for (0..p.params) |i| {
             const arg: u8 = @intCast(i);
             try self.emit(&.{ 0x66, 0x81, 0x7e, arg * 8 + 6 });
@@ -6037,8 +6404,8 @@ pub const Assembler = struct {
     }
 
     pub fn integerStart(self: *Assembler, guards: *std.ArrayList(u32)) !void {
-        try self.emit(&.{ 0x41, 0x80, 0xbc, 0x24 });
-        try self.imm(u32, self.hooks.limited_offset.?);
+        try self.emit(&.{ 0x41, 0x80 });
+        try self.callFrame(7, self.hooks.limited_offset.?);
         try self.emit(&.{0});
         try guards.append(self.allocator, try self.branch(&.{ 0x0f, 0x85 }));
     }

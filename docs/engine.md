@@ -348,7 +348,11 @@ Some [integer offsets](../tests/word-offsets.js) fit in 32 bits only after cance
 
 In strict mode a [numeric tail call](../tests/tail-cycles.js) can also branch to the start of the same body or to a second body in the same compiled source unit. The two bodies must use the same number of numeric parameters. The entry guard checks both live closure bindings, including the return edge to the original closure. The branches keep a single return address. Fuel, interrupts, profiling, pending collection or a failed guard keep the ordinary transfer path. The d8 dialect disables proper tail calls.
 
-A compiled source unit uses a compact [position table](../src/positions.zig) with periodic checkpoints. Call and property caches are allocated when code becomes active. [Profiling](../src/main.zig) is available with `--profile`, `--jit-stats` and `--gc-stats`.
+[Source positions](../src/positions.zig) use one allocation for checkpoints and byte deltas. Deferred siblings share a placeholder instruction. Each function keeps its own parse origin until its body and position table are ready.
+
+[Activation](../src/bytecode.zig) reserves storage for calls and computed property keys. A computed key can keep a literal from another program alive. A fixed name already belongs to the current program, so a collection can skip that site when tracing program references. In automatic mode, source units of 64 KiB or more allocate fixed property caches on first access when there is no heap budget or native syntax. The first access publishes the cache before lookup so a getter that reenters the same code sees the same site.
+
+[Profiling](../src/main.zig) is available with `--profile`, `--jit-stats` and `--gc-stats`.
 
 The standalone shell emits fine-grained hit counters for `--jit-stats`, `--trace-jit` or `--profile`. The embedding API enables them by default. Set `Options.inline_counters` to false to omit these instructions. Both configurations keep native entry counts, fallback detection, compilation counts and side-exit counts.
 

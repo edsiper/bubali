@@ -19,7 +19,7 @@ const field_bit: bc.Index = 1 << 31;
 // Only numeric values are carried across an iteration. Distinguish
 // guarded addresses from ordinary register indices in the final stores.
 fn address(f: *Frame, reg: bc.Index) *V {
-    return if (reg & field_bit != 0) f.scratch.field_slots[reg & ~field_bit] else &f.registers[reg];
+    return if (reg & field_bit != 0) f.scratch.field_slots.fields[reg & ~field_bit] else &f.registers[reg];
 }
 
 const max_exact = 9007199254740991;

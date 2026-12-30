@@ -179,6 +179,7 @@ pub const Stats = struct {
     ssa_virtual_constructors: u64 = 0,
     ssa_discarded: u64 = 0,
     ssa_reused_arrays: u64 = 0,
+    ssa_reused_closures: u64 = 0,
     ssa_literals: u64 = 0,
     ssa_enumerations: u64 = 0,
     ssa_transitions: u64 = 0,
@@ -568,9 +569,17 @@ pub const Frame = struct {
     // Keep temporary native state together and apart from initialized
     // fields. Ordinary calls need no field or region storage cleared.
     // The JIT writes each entry before use. Nothing here is a GC root.
-    scratch: Scratch align(16) = undefined,
+    // Keep the frequently accessed call state first in the frame.
+    // Lowering this field's declared alignment puts scratch after the
+    // single-byte flags. Pad back to the natural boundary required by
+    // native loads and check the resulting layout below.
+    scratch_padding: u8 = undefined,
+    scratch: Scratch align(1) = undefined,
     const Scratch = struct {
-        field_slots: [@max(@import("jit_loop.zig").max_fields, @import("jit_decision.zig").max_fields)]*V,
+        field_slots: extern union {
+            fields: [@max(@import("jit_loop.zig").max_fields, @import("jit_decision.zig").max_fields)]*V,
+            captures: [8]V,
+        },
         region_bases: [@import("jit_loop.zig").max_regions - 3]usize,
         region_lengths: [@import("jit_loop.zig").max_regions]usize,
         region_kinds: [@import("jit_loop.zig").max_regions]bc.Indexed,
@@ -585,6 +594,13 @@ pub const Frame = struct {
         }
     }
 
+    comptime {
+        if (@sizeOf(usize) == 8) {
+            std.debug.assert(@alignOf(Frame) >= @alignOf(Scratch));
+            std.debug.assert(@offsetOf(Frame, "scratch") % @alignOf(Scratch) == 0);
+        }
+    }
+
     pub fn scratchOffset(comptime name: []const u8) u32 {
         return @offsetOf(Frame, "scratch") + @offsetOf(Scratch, name);
     }
@@ -596,6 +612,22 @@ pub const Frame = struct {
         try heap.markAll(frame.regs());
         try heap.markAll(frame.args);
         try heap.mark(frame.pending_value);
+    }
+
+    // A new shape can make a replacement faster. The current image
+    // is still correct after the miss runs the ordinary fallback. Give
+    // related misses a chance to train one replacement together. This
+    // policy never delays a required invalidation or a tier request.
+    pub fn postponeShapeRefresh(frame: *const Frame) bool {
+        const code = frame.code;
+        const options = &frame.vm.options;
+        if (!code.interpreted_feedback or !code.tiering.stable() or options.jit != .auto or
+            !options.adaptive_osr or options.threshold != default_threshold or
+            options.dialect.native_syntax or options.profile or options.baseline_first) return false;
+        const img = code.optimized orelse return false;
+        const capacity: u8 = 3;
+        img.refresh_pressure +|= 1;
+        return img.refresh_pressure < capacity;
     }
 
     pub fn regs(frame: *Frame) []V {

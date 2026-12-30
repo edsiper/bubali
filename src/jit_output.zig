@@ -105,7 +105,7 @@ pub fn prepare(ptr: *anyopaque, plan: *const Output) callconv(.c) bc.Status {
     const bound: usize = switch (plan.limit) {
         .constant => |v| @intCast(index(v) orelse return .failed),
         .local => |reg| @intCast(index(f.registers[reg]) orelse return .failed),
-        .field => |slot| @intCast(index(f.scratch.field_slots[slot].*) orelse return .failed),
+        .field => |slot| @intCast(index(f.scratch.field_slots.fields[slot].*) orelse return .failed),
         .region => |reg| length(if (reg == plan.iterator) source else load(f, reg) orelse return .failed) orelse return .failed,
     };
     const end = bound + @as(usize, @intFromBool(plan.inclusive));

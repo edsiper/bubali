@@ -101,3 +101,67 @@ pub fn candidate(g: *const ir.Graph, steps: []const ir.Step) ?usize {
     }
     return null;
 }
+
+// An argument closure gets a private slot only if the following call
+// consumes it entirely in a non-reentrant inlined region.
+pub const Callback = struct {
+    const bc = @import("bytecode.zig");
+    const V = bc.Value;
+    const rt = @import("vm.zig");
+    const Object = @import("heap.zig").Object;
+    pc: bc.Index,
+    make: @import("jit.zig").Stub,
+    spare: V = V.undef,
+    epoch: u64 = 0,
+
+    pub fn acquire(f: *rt.Frame, slot: *Callback) callconv(.c) bc.Status {
+        const vm = f.vm;
+        const old = slot.spare;
+        slot.spare = V.undef;
+        const current = slot.epoch == vm.heap.collections;
+        slot.epoch = vm.heap.collections;
+        if (!current or !old.isObject() or !f.inline_allowed or f.deopt_requested or
+            vm.heap.budget != null or vm.needsSafepoint() or !vm.canSkipBuiltin() or vm.options.parent_interrupt != null)
+            return slot.make(f, slot.pc);
+        const obj = Object.from(old);
+        const make = f.code.insts[slot.pc];
+        const child = f.code.children[make.b];
+        if (obj.realm != vm.realm or obj.header.old or obj.functionCode() != child) return slot.make(f, slot.pc);
+        std.debug.assert(child.kind == .function and !child.async_fn and !child.generator);
+        const captures = obj.data.function.context.captures;
+        for (child.captures, 0..) |cap, i| {
+            captures[i] = if (cap.local) f.registers[cap.index] else Object.from(f.callee).data.function.context.captures[cap.index];
+            std.debug.assert(captures[i].tag() == .cell);
+        }
+        if (vm.options.inline_counters) vm.stats.ssa_reused_closures += 1;
+        f.pc = slot.pc;
+        f.needs_poll = true;
+        f.registers[make.a] = old;
+        return .done;
+    }
+
+    pub fn allowed(g: *const ir.Graph, reg: bc.Index) bool {
+        if (g.reflect_arguments or g.next_pc != bc.none or g.callback == null or g.callback.?.reg != reg) return false;
+        var owned = Set.empty;
+        for (g.sources.items, 0..) |source, i| if (source == .input and source.input == reg) {
+            owned.set(i);
+        };
+        if (owned.count() == 0 or !aliases(g, &owned, null)) return false;
+        if (owned.isSet(g.result) or owned.isSet(g.construction_receiver)) return false;
+        var inputs: [ir.max_values]Id = @splat(0);
+        var used = false;
+        for (g.steps.items) |*s| {
+            if (s.op == .tail_invoke or owned.isSet(s.y) or owned.isSet(s.z)) return false;
+            s.keepInputs(&inputs, 1);
+            if (!owned.isSet(s.x)) continue;
+            switch (s.op) {
+                .target => used = true,
+                .captured, .copy, .object => {},
+                else => return false,
+            }
+        }
+        var ids = owned.iterator(.{});
+        while (ids.next()) |id| if (inputs[id] != 0) return false;
+        return used;
+    }
+};

@@ -451,6 +451,7 @@ pub fn ordinary(vm: *VM, values: []V, cmp: V, destination: ?V) Error!void {
         .rooted = destination != null,
         .prepared = if (values.len >= 8) prepared.prepare(vm, cmp) else null,
     };
+    defer if (order.prepared) |active| active.finish();
     if (values.len <= insertion_limit) return order.insert(values, 1);
     var sort = Sort{ .order = order, .scratch = scratch };
     try sort.adaptive(values);

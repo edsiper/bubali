@@ -1937,3 +1937,90 @@ test "SSA sort wrappers stop reusing captures on an inline exit" {
     try std.testing.expect(vm.stats.inline_bailouts > before);
     try std.testing.expectEqual(0, vm.stats.fallbacks);
 }
+
+test "SSA reuses a private callback across calls and refreshes its captured cells" {
+    if (!bc.supported) return error.SkipZigTest;
+    var vm = try rt.Engine.init(std.testing.allocator, .{ .threshold = 4 });
+    defer vm.deinit();
+    const warm = try vm.eval(
+        \\function dispatch(x,fn){return fn(x)}
+        \\function use(k,n){return dispatch(n,function(v){return k+v})}
+        \\function run(k,n){
+        \\  let total=0;
+        \\  for(let i=0;i<n;i++)total+=use(i+k,7);
+        \\  return total;
+        \\}
+        \\run(3,1024)
+    , "private-callback.js");
+    try std.testing.expectEqual(@as(f64, 1024 * (10 + 511.5)), warm.asNum());
+    const reused = vm.stats.ssa_reused_closures;
+    try std.testing.expect(reused > 0);
+    try vm.collect();
+    const fresh = try vm.eval("run(7,1024)", "after-gc.js");
+    try std.testing.expectEqual(@as(f64, 1024 * (14 + 511.5)), fresh.asNum());
+    try std.testing.expect(vm.stats.ssa_reused_closures > reused);
+
+    // The old target no longer matches. Each miss must expose a distinct
+    // function and retain the binding from the invocation that created it.
+    const count = try vm.eval(
+        \\const saved=[];
+        \\dispatch=function(x,fn){saved.push(fn);return fn(x)};
+        \\run(5,100);
+        \\new Set(saved).size
+    , "expose-callback.js");
+    try std.testing.expectEqual(100, count.asNum());
+    try vm.collect();
+    const ok = try vm.eval("saved.every((fn,i)=>fn(9)===14+i)", "retained-cells.js");
+    try std.testing.expect(ok.is(bc.Value.yes));
+    try std.testing.expectEqual(0, vm.stats.fallbacks);
+}
+
+test "SSA sort wrappers release the comparison frame on success and exception" {
+    if (!bc.supported) return error.SkipZigTest;
+    var vm = try rt.Engine.init(std.testing.allocator, .{});
+    defer vm.deinit();
+    const wrapper = try vm.eval(
+        \\const rows=Array.from({length:113},(_,i)=>({keys:[i*43%113]}));
+        \\const sort=(function(){
+        \\  let sign=[1];
+        \\  let fn=function(a,b,order){
+        \\    const left=a.keys, right=b.keys;
+        \\    for(let i=0;i<left.length;++i){
+        \\      if(left[i]<right[i])return -order[i];
+        \\      if(left[i]>right[i])return order[i];
+        \\    }
+        \\    return 0;
+        \\  };
+        \\  function compare(a,b){return fn(a,b,sign)}
+        \\  function sorted(input){return input.sort(compare)}
+        \\  for(let i=0;i<48;i++)sorted(rows.slice());
+        \\  compare.sort=sorted;
+        \\  return compare;
+        \\})();
+        \\sort
+    , "sort-pair.js");
+    const code = @import("heap.zig").Object.from(wrapper).functionCode().?;
+    const image = code.optimized orelse return error.TestUnexpectedResult;
+    const storage = image.inline_data orelse return error.TestUnexpectedResult;
+    try std.testing.expect(storage.comparator_call != bc.none);
+    try std.testing.expectEqual(0, code.optimized_depth);
+    try vm.collect();
+    const ok = try vm.eval(
+        \\let calls=0;
+        \\const input=rows.slice();
+        \\input[47]={get keys(){
+        \\  ++calls;
+        \\  if(sort.sort(rows.slice())[0].keys[0]!==0)throw Error("nested sort");
+        \\  throw 17;
+        \\}};
+        \\let caught;
+        \\try{sort.sort(input)}catch(e){caught=e;}
+        \\caught===17 && calls===1 && sort.sort(rows.slice()).every((x,i)=>x.keys[0]===i)
+    , "sort-unwind.js");
+    try std.testing.expect(ok.is(bc.Value.yes));
+    try std.testing.expect(vm.frame == null);
+    try std.testing.expectEqual(0, vm.call_depth);
+    try std.testing.expectEqual(0, vm.register_top);
+    try std.testing.expectEqual(0, code.optimized_depth);
+    try std.testing.expectEqual(0, vm.stats.fallbacks);
+}

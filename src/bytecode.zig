@@ -799,8 +799,8 @@ pub const Inst = struct {
         // Maximum sign and biased exponent seen on the left of '&'.
         // All negative encodings exceed every finite positive exponent.
         mask_exponent: u16,
-        deferred: *const @import("lazy.zig").Deferred,
         property: *PropertyCache,
+        pending_property: usize,
         // A constant array and its enclosing object share this literal site.
         literal_store: *@import("heap.zig").Properties.Store,
         binding: [*]const u8,
@@ -909,6 +909,7 @@ pub const Program = struct {
     pinned: bool = true,
     coverage_pending: bool = false,
     accounted_size: usize = 0,
+    spare_caches: []PropertyCache = &.{},
     references: std.ArrayList(*Inst) = .empty,
     templates: std.AutoHashMapUnmanaged(struct { site: *const Inst, realm: *const anyopaque }, Value) = .empty,
 
@@ -1037,7 +1038,7 @@ pub const Code = struct {
     length: Index = 0,
     regs: Index,
     insts: []Inst,
-    positions: @import("positions.zig").Positions = .{},
+    positions: Locations = .{ .compiled = .{} },
     constants: []const Value = &.{},
     keys: []const []const u8 = &.{},
     globals: []GlobalCache = &.{},
@@ -1072,18 +1073,46 @@ pub const Code = struct {
     jit_failed: bool = false,
     interpreted_feedback: bool = false,
 
-    /// A deferred function has a single placeholder instruction. Its
-    /// payload belongs to the program arena. Successful materialization
-    /// replaces the entire instruction slice, dropping the placeholder.
+    /// Deferred functions have a parse origin in place of an emitted
+    /// line table. No per-body instruction needs to own the origin.
+    pub const Locations = union(enum) {
+        const Positions = @import("positions.zig").Positions;
+        pending: *const @import("lazy.zig").Deferred,
+        compiled: Positions,
+
+        pub fn at(self: *const Locations, pc: usize) @import("lexer.zig").Loc {
+            if (self.* == .pending) return .{};
+            return self.compiled.at(pc);
+        }
+    };
+
     pub fn deferred(code: *const Code) ?*const @import("lazy.zig").Deferred {
-        if (code.insts.len != 1 or code.insts[0].slot != .deferred) return null;
-        return code.insts[0].payload.deferred;
+        if (code.positions == .pending) return code.positions.pending;
+        return null;
     }
 
     /// The interpreter can collect the same feedback as baseline code
     /// before automatic optimization of a large script.
     pub fn hasFeedback(code: *const Code) bool {
         return code.interpreted_feedback or code.baseline != null;
+    }
+
+    // A fixed property has no cache-owned root. Missing feedback is
+    // treated as cold by native compilation until an access first runs.
+    // Do all fallible work before installing the stable program address.
+    pub noinline fn initProperty(code: *Code, vm: *@import("vm.zig").Engine, pc: Index) error{OutOfMemory}!Inst {
+        const unit = code.owner.?;
+        const ins = &code.insts[pc];
+        std.debug.assert(code.activated and ins.slot == .pending_property and ins.e != 0 and (ins.op == .get or ins.op == .set));
+        if (unit.spare_caches.len == 0) {
+            defer unit.account(vm);
+            unit.spare_caches = try unit.arena.allocator().alloc(PropertyCache, 16);
+        }
+        const site = &unit.spare_caches[0];
+        unit.spare_caches = unit.spare_caches[1..];
+        site.* = .{};
+        ins.record(.property, site);
+        return ins.*;
     }
 
     /// Inline caches have stable addresses for the lifetime of native code.
@@ -1095,10 +1124,14 @@ pub const Code = struct {
         const unit = code.owner orelse return;
         try code.prepare(vm);
         var properties: usize = 0;
+        var computed: usize = 0;
         var calls: usize = 0;
         var globals_needed = false;
         for (code.insts) |ins| switch (ins.op) {
-            .get, .set => properties += @intFromBool(ins.cacheableProperty()),
+            .get, .set => if (ins.cacheableProperty()) {
+                properties += 1;
+                computed += @intFromBool(ins.e == 0);
+            },
             .call, .construct => calls += 1,
             .iterator => calls += @intFromBool(ins.c == 0),
             .read_global, .typeof_global, .write_global, .resolve_global => globals_needed = true,
@@ -1111,8 +1144,11 @@ pub const Code = struct {
         }
         defer unit.account(vm);
         const a = unit.arena.allocator();
-        try unit.references.ensureUnusedCapacity(vm.heap.programAllocator(), properties + calls);
-        const caches = try a.alloc(PropertyCache, properties);
+        try unit.references.ensureUnusedCapacity(vm.heap.programAllocator(), computed + calls);
+        const lazy_sites = vm.options.jit == .auto and vm.heap.budget == null and
+            !vm.options.dialect.native_syntax and unit.script.source.len >= 64 * 1024 and properties > computed;
+
+        const caches = try a.alloc(PropertyCache, if (lazy_sites) computed else properties);
         if (globals_needed) {
             code.globals = try a.alloc(GlobalCache, code.keys.len);
             @memset(code.globals, .{});
@@ -1122,10 +1158,20 @@ pub const Code = struct {
         var i: usize = 0;
         for (code.insts) |*ins| switch (ins.op) {
             .get, .set => if (ins.cacheableProperty()) {
+                if (lazy_sites and ins.e != 0) {
+                    ins.record(.pending_property, 0);
+                    continue;
+                }
                 if (ins.e == 0) caches[i].key = .{ .computed = Value.undef };
                 ins.record(.property, &caches[i]);
                 i += 1;
-                unit.references.appendAssumeCapacity(ins);
+                // A fixed name is always code.constants[e - 1]. Program.attach
+                // already assigned that literal to this unit. Computed sites
+                // may receive a literal belonging to a different program.
+                if (ins.e == 0) unit.references.appendAssumeCapacity(ins) else if (std.debug.runtime_safety) {
+                    const key = code.constants[ins.e - 1];
+                    std.debug.assert(key.isString() and key.ptr(@import("value.zig").String).storage.large.source.owner == unit);
+                }
             },
             .call, .construct => unit.references.appendAssumeCapacity(ins),
             .iterator => if (ins.c == 0) {
@@ -1200,6 +1246,8 @@ pub const Code = struct {
 
 pub const supported = (builtin.cpu.arch == .x86_64 or builtin.cpu.arch == .aarch64) and builtin.os.tag == .linux;
 pub const Image = struct {
+    // Feedback belongs to this image. Its replacement starts at zero.
+    refresh_pressure: u8 = 0,
     memory: []align(std.heap.page_size_min) u8,
     offsets: []u32,
     specializations: u32,

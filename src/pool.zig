@@ -120,6 +120,12 @@ pub fn PoolWithMetadata(comptime T: type, comptime Metadata: type) type {
             }
         };
         const capacity = (bytes - @sizeOf(Header)) / @sizeOf(T);
+        pub const slots_per_page = capacity;
+        pub const slot_bytes = @sizeOf(T);
+        pub fn pageField(comptime name: []const u8) u32 {
+            comptime std.debug.assert(@offsetOf(Page, "slots") == 0);
+            return @offsetOf(Page, "info") + @offsetOf(Header, name);
+        }
         const Page = struct {
             slots: [capacity]T align(bytes),
             info: Header,

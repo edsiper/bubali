@@ -509,6 +509,8 @@ pub fn compile(a: Allocator, code: *const bc.Code, tier: bc.Tier, hooks: *const 
     else
         null;
     const Expression = @import("jit_expression.zig");
+    var fused_closure: Index = bc.none;
+    var chain_end: Index = 0;
     var expression_live: ?[]const u64 = null;
     const use_expressions = tier == .optimized and enable_ssa and hooks.captures_offset != null and
         !hooks.tier_controls and !hooks.engine.?.metered() and hooks.engine.?.options.parent_interrupt == null and
@@ -658,6 +660,46 @@ pub fn compile(a: Allocator, code: *const bc.Code, tier: bc.Tier, hooks: *const 
             }
         }
         const previous: ?bc.Inst = if (tier == .optimized and i > 0 and !joins[i]) code.insts[i - 1] else null;
+        if (tier == .optimized and enable_ssa and !hooks.tier_controls and ins.op == .closure and
+            ins.handler == bc.none and !code.generator and !code.async_fn and !code.eval_mode and !code.has_tail_calls and
+            code.regs <= 64 and pc + 2 < code.insts.len and hooks.engine.?.heap.budget == null and
+            hooks.engine.?.canSkipBuiltin() and hooks.engine.?.options.parent_interrupt == null)
+        {
+            const child = code.children[ins.b];
+            const call = code.insts[pc + 1];
+            const Callback = @import("jit_array_reuse.zig").Callback;
+            if (child.kind == .function and !child.async_fn and !child.generator and call.op == .call and !call.tail and
+                call.extra_targets == 0 and call.callTarget() != null and call.d != bc.none and call.a != ins.a and call.b != ins.a and call.c != ins.a and
+                call.handler == bc.none and ins.a >= call.d and ins.a - call.d < call.e)
+            attempt: {
+                if (expression_live == null) expression_live = try @import("jit_inline_live.zig").expressions(temp, code);
+                if (expression_live.?[pc + 2] & (@as(u64, 1) << @intCast(ins.a)) != 0) break :attempt;
+                _ = inline_arena.reset(.retain_capacity);
+                const graph = try @import("jit_inline.zig").Graph.analyzeWithLocals(inline_arena.allocator(), code, pc + 1, call, hooks.engine.?, locals) orelse break :attempt;
+                if (!Callback.allowed(&graph, ins.a)) break :attempt;
+                const storage = try @import("jit_resume.zig").Storage.ensure(a, &inline_data);
+                const slot = try storage.arena.allocator().create(Callback);
+                slot.* = .{ .pc = pc, .make = hooks.stubs[@backingInt(bc.Op.closure)] };
+                try as.programCall(slot, &Callback.acquire);
+                var complete: std.ArrayList(u32) = .empty;
+                try @import("jit_inline_lower.zig").lower(&as, &graph, call.a, storage, &complete, false, null);
+                // A missed entry can use the real closure at the original
+                // call instruction. Recovery after effects exits the JIT.
+                try as.jumpTo(pc + 1);
+                std.debug.assert(complete.items.len == 1);
+                for (complete.items) |done| as.resolveCall(done);
+                try as.ssaLoad(.{ .input = ins.a });
+                try as.ssaReturnPrivate(&slot.spare);
+                try as.jumpTo(pc + 2);
+                joins[pc + 1] = true;
+                joins[pc + 2] = true;
+                fused_closure = pc + 1;
+                inline_sites += graph.calls;
+                specialized += 1;
+                @memset(known, false);
+                continue;
+            }
+        }
         if (enable_ssa and tier == .optimized and ins.op == .regexp) {
             const Replace = @import("regexp.zig").LiteralReplace;
             if (Replace.plan(code, pc, joins)) |replacement| {
@@ -815,7 +857,7 @@ pub fn compile(a: Allocator, code: *const bc.Code, tier: bc.Tier, hooks: *const 
                             _ = inline_arena.reset(.retain_capacity);
                             const graph = try @import("jit_inline.zig").Graph.analyzeForward(inline_arena.allocator(), code, pc, target, hooks.engine.?) orelse continue;
                             const storage = try @import("jit_resume.zig").Storage.ensure(a, &inline_data);
-                            try @import("jit_inline_lower.zig").lower(&as, &graph, ins.a, storage, &success, false);
+                            try @import("jit_inline_lower.zig").lower(&as, &graph, ins.a, storage, &success, false, null);
                             inline_sites += graph.calls;
                         }
                         try as.guardedBuiltin(hooks.builtin_stub.?(.function_call), pc);
@@ -920,7 +962,7 @@ pub fn compile(a: Allocator, code: *const bc.Code, tier: bc.Tier, hooks: *const 
                             const nested = ins.op == .construct and
                                 (construction.composed(candidate, if (delegate) extra[0] else null) or construction.resumable(candidate));
                             const partial = if (decision) |*tree| !backedge and tree.partial(candidate.callTarget().?) else false;
-                            if ((decision == null or backedge or partial) and (ins.op == .call or nested) and enable_ssa) {
+                            if ((decision == null or backedge or partial) and (ins.op == .call or nested) and enable_ssa and pc != fused_closure and pc >= chain_end) {
                                 _ = inline_arena.reset(.retain_capacity);
                                 // A missed outer target falls through to the
                                 // next candidate before executing any effects.
@@ -930,11 +972,14 @@ pub fn compile(a: Allocator, code: *const bc.Code, tier: bc.Tier, hooks: *const 
                                     const storage = try @import("jit_resume.zig").Storage.ensure(a, &inline_data);
                                     const loaded = success.items.len == 0 and try as.cold.forward(&as, code, pc, ins.b, offsets);
                                     chained = graph.next_pc != bc.none;
-                                    if (chained) joins[graph.next_pc] = true;
+                                    if (chained) {
+                                        joins[graph.next_pc] = true;
+                                        if (graph.next_pc - pc > 18) chain_end = graph.next_pc;
+                                    }
                                     const dest = if (chained) code.insts[graph.next_pc - 1].a else ins.a;
                                     if (!loaded and !chained and !hooks.tier_controls and success.items.len == 0 and parameters != null and offsets[pc] == as.position() and
                                         reusableComparator(code, parameters.?, pc, graph)) storage.comparator_call = pc;
-                                    try @import("jit_inline_lower.zig").lower(&as, graph, dest, storage, &success, loaded);
+                                    try @import("jit_inline_lower.zig").lower(&as, graph, dest, storage, &success, loaded, if (storage.comparator_call == pc and success.items.len == 0) code else null);
                                     composed = nested;
                                     inline_sites += graph.calls;
                                     continue;

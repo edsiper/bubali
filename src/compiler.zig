@@ -272,6 +272,9 @@ const Compiler = struct {
     handler: Reg = none,
     /// Set instead of a parent while compiling a deferred function.
     outer: ?*const lazy.Deferred = null,
+    // Deferred siblings never execute or collect feedback on this
+    // instruction. Materialization replaces the whole slice before use.
+    placeholder: ?[]Inst = null,
     /// A function expression that is called where it appears, and the
     /// arguments of that call. Deferring these would only parse them twice.
     immediate: ?*const ast.Call = null,
@@ -353,7 +356,7 @@ const Compiler = struct {
             .source = try self.keep(source),
             .regs = if (self.track_smi) self.max_reg * 2 else self.max_reg,
             .insts = insts,
-            .positions = try self.positions.finish(a),
+            .positions = .{ .compiled = try self.positions.finish(a) },
             .constants = try a.dupe(V, self.constants.items),
             .keys = keys,
             .children = try a.dupe(*bc.Code, self.children.items),
@@ -1260,6 +1263,7 @@ const Compiler = struct {
                 .named_fn = ref.named_fn,
             });
         }
+        if (self.placeholder == null) self.placeholder = try self.out.dupe(Inst, &.{.{ .op = .reference_error }});
         const site = try self.out.create(lazy.Deferred);
         site.* = .{
             .start = f.start,
@@ -1272,8 +1276,6 @@ const Compiler = struct {
             .outer = try self.out.dupe(lazy.Outer, outer.items),
         };
         const code = try self.out.create(bc.Code);
-        var placeholder = Inst{ .op = .reference_error };
-        placeholder.record(.deferred, site);
         code.* = .{
             .register_layout = self.layout,
             .kind = f.kind,
@@ -1295,7 +1297,8 @@ const Compiler = struct {
             .captures = try self.out.dupe(bc.Capture, captures.items),
             .has_templates = analyzer.templates,
             .regs = 3,
-            .insts = try self.out.dupe(Inst, &.{placeholder}),
+            .positions = .{ .pending = site },
+            .insts = self.placeholder.?,
         };
         return code;
     }

@@ -122,3 +122,37 @@
     delete Wide.prototype.j;
     print(JSON.stringify(make(-13)));
 })();
+
+// Retain some records through several collections. A replaced prototype,
+// an inherited setter and a changed initializer must all be observed.
+(function () {
+    function Pixel(x, y, z) { this.x = x; this.y = y; this.z = z; }
+    function make(x) { return new Pixel(x, x + 1, x + 2); }
+    const old = Pixel.prototype;
+    const keep = [];
+    for (let i = 0; i < 2048; ++i) {
+        const p = make(i);
+        if (!(i % 127)) keep.push(p);
+    }
+    if (globalThis.gc) gc();
+    let writes = 0;
+    Pixel.prototype = {
+        set y(v) { ++writes; this.saved = v; },
+        get y() { return this.saved + 10; }
+    };
+    const q = make(7);
+    if (Object.getPrototypeOf(q) !== Pixel.prototype || q.y !== 18 || writes !== 1)
+        throw Error("stale constructor layout");
+    if (!keep.every((p, i) => Object.getPrototypeOf(p) === old &&
+        p.x === i * 127 && p.y === p.x + 1 && p.z === p.x + 2))
+        throw Error("retained record");
+
+    function Point() { this.init.apply(this, arguments); }
+    Point.prototype.init = function (x, y) { this.x = x; this.y = y; };
+    function sum(x) { const p = new Point(x, x + 1); return p.x + p.y; }
+    for (let i = 0; i < 1000; ++i)
+        if (sum(i) !== i + i + 1) throw Error("forwarded fields");
+    Point.prototype.init = function (x, y) { ++writes; this.x = x; this.y = -y; };
+    if (globalThis.gc) gc();
+    print(keep.length, q.x, q.y, q.z, sum(18), writes);
+})();

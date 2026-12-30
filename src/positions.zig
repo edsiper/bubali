@@ -10,28 +10,38 @@ const stride = 128;
 const Block = struct { first: Loc, start: u32 };
 
 pub const Positions = struct {
-    blocks: []const Block = &.{},
-    changes: []const u8 = &.{},
+    // One program-arena allocation holds the checkpoints followed by
+    // their byte-encoded deltas. The table retains a single base pointer.
+    base: [*]const Block = &.{},
+    count: u32 = 0,
+    bytes: u32 = 0,
+
+    pub fn changes(self: Positions) []const u8 {
+        if (self.bytes == 0) return &.{};
+        const start: [*]const u8 = @ptrCast(self.base + self.count);
+        return start[0..self.bytes];
+    }
 
     pub fn at(self: Positions, pc: usize) Loc {
         const slot = pc / stride;
-        if (slot >= self.blocks.len) return .{};
-        const block = self.blocks[slot];
-        const limit = if (slot + 1 == self.blocks.len) self.changes.len else self.blocks[slot + 1].start;
+        if (slot >= self.count) return .{};
+        const delta = self.changes();
+        const block = self.base[slot];
+        const limit = if (slot + 1 == self.count) self.bytes else self.base[slot + 1].start;
         var cursor: usize = block.start;
         var loc = block.first;
         const index = pc % stride;
         while (cursor < limit) {
-            const tag = self.changes[cursor];
+            const tag = delta[cursor];
             if ((tag & 0x7f) > index) break;
             cursor += 1;
-            const offset = readDelta(self.changes, &cursor);
+            const offset = readDelta(delta, &cursor);
             loc.offset +%= offset;
             if (tag & 0x80 == 0) {
                 loc.column +%= offset;
             } else {
-                loc.line +%= readDelta(self.changes, &cursor);
-                loc.column +%= readDelta(self.changes, &cursor);
+                loc.line +%= readDelta(delta, &cursor);
+                loc.column +%= readDelta(delta, &cursor);
             }
         }
         return loc;
@@ -84,7 +94,16 @@ pub const Builder = struct {
     }
 
     pub fn finish(self: *const Builder, a: Allocator) !Positions {
-        return .{ .blocks = try a.dupe(Block, self.blocks.items), .changes = try a.dupe(u8, self.changes.items) };
+        const n = self.blocks.items.len;
+        const bytes = self.changes.items.len;
+        if (n == 0) return .{};
+        if (n > std.math.maxInt(u32) or bytes > std.math.maxInt(u32)) return error.OutOfMemory;
+        if (n > (std.math.maxInt(usize) - bytes) / @sizeOf(Block)) return error.OutOfMemory;
+        const data = try a.alignedAlloc(u8, .of(Block), n * @sizeOf(Block) + bytes);
+        const ptr: [*]Block = @ptrCast(data.ptr);
+        @memcpy(ptr[0..n], self.blocks.items);
+        @memcpy(data[n * @sizeOf(Block) ..], self.changes.items);
+        return .{ .base = ptr, .count = @intCast(n), .bytes = @intCast(bytes) };
     }
 };
 

@@ -2842,6 +2842,7 @@ pub const Heap = struct {
             if (site.callTarget()) |code| self.markProgram(code.owner);
             if (site.evalScope()) |scope| if (scope.cached) |code| self.markProgram(code.owner);
             if (site.cache()) |cache| {
+                std.debug.assert(site.e == 0);
                 for (cache.entries) |entry| {
                     if (entry.shape == 0) break;
                     try self.mark(.{ .bits = entry.key });
@@ -2850,7 +2851,7 @@ pub const Heap = struct {
                 // follow weak key bits left by a dead holder after a minor GC.
                 const key = V{ .bits = cache.prototype.key };
                 if (cache.prototype.revision != 0 and key.isString()) try self.mark(key);
-                if (site.e == 0 and cache.key.computed.isString()) try self.mark(cache.key.computed);
+                if (cache.key.computed.isString()) try self.mark(cache.key.computed);
                 if (cache.paths) |paths| try self.mark(.{ .bits = paths.key });
             }
         }

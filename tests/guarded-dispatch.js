@@ -225,3 +225,28 @@ print(writes.length, writes[9][0] === fresh, writes[9][2],
     delete first.cost;
     print(total, hits, read(item), read(new Item()));
 })();
+
+// An unexpected branch can publish the callback that was passed into
+// this call. Repeated successful calls must not change saved closures.
+(function () {
+    const saved = [];
+    function apply(n, callback) {
+        if (n < 0) {
+            saved.push(callback);
+            return 0;
+        }
+        return callback(n);
+    }
+    function use(x, n) {
+        return apply(n, function (v) { return x + v; });
+    }
+    let sum = 0;
+    for (let i = 0; i < 8; ++i) {
+        for (let j = 0; j < 500; ++j) sum += use(i + j, j);
+        use(i, -1);
+        if (globalThis.gc) gc();
+    }
+    if (new Set(saved).size !== 8 || !saved.every((fn, i) => fn(3) === i + 3))
+        throw Error("escaped callback");
+    print(sum, saved.map(fn => fn(9)).join());
+})();

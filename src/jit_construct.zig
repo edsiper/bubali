@@ -71,7 +71,7 @@ pub fn member(code: *const bc.Code) ?mem.Name {
 /// descriptor storage moves. Updating the value in place need not change
 /// it, so every invocation must still load the slot. The weak address is
 /// never followed on a revision mismatch, including after address reuse.
-const Slot = struct {
+pub const Slot = struct {
     revision: u32 = 0,
     address: usize = 0,
 
@@ -95,7 +95,7 @@ const Slot = struct {
     }
 };
 
-const Forward = struct {
+pub const Forward = struct {
     key: mem.Name,
     code: *bc.Code,
     method: Slot = .{},
@@ -257,6 +257,9 @@ pub const Program = struct {
     numbers: u8 = 0,
     sparse: bool = false,
     pair: bool = false,
+    // Eligibility for publishing an inline record with the cached layout.
+    // The allocator still checks for later widening before using a slot.
+    inline_record: bool = false,
     layout: ?*@import("shapes.zig").Layout = null,
     revisions: [6]u32 = @splat(0),
 
@@ -282,8 +285,11 @@ pub const Program = struct {
                 // Publish only after every check succeeded. A partial
                 // refresh may leave usable slots but cannot prove the
                 // length of the chain or the initializer's identity.
-                p.pair = i == 2 and p.revisions[0] != 0 and p.revisions[1] != 0 and
-                    (p.forwarded == null or p.forwarded.?.method_revision != 0);
+                // Native checks may only follow a cached slot after a
+                // nonzero identity match. An unstamped constructor can
+                // share a pair of previously stamped prototype objects.
+                p.pair = i == 2 and p.prototype.revision != 0 and p.revisions[0] != 0 and p.revisions[1] != 0 and
+                    (p.forwarded == null or (p.forwarded.?.method_revision != 0 and p.forwarded.?.builtin_revision != 0));
                 return true;
             }
             if (!proto.isObject()) return false;
@@ -425,6 +431,12 @@ pub const Program = struct {
         // the ordinary receiver path, with its usual GC publication.
         const instance = try vm.heap.createRecord(proto, &site, values, .constructor, p.numbers);
         p.layout = site.layout;
+        p.inline_record = if (site.layout) |layout|
+            count >= 2 and count <= shapes.record_capacity and shapes.inlineSlots(layout.id) and
+                layout.inline_capacity == shapes.record_capacity and !shapes.Family.profiled(layout.id) and
+                layout.acceptsInline(count, p.numbers)
+        else
+            false;
         // A multi-field ordinary instance with a custom prototype already
         // shares offsets with sibling classes. It never joins a family.
         if (count <= 1 or proto.is(vm.proto(.object))) {
@@ -857,4 +869,17 @@ test "SSA constructor link proof is discarded after a partial refresh and renewe
     _ = try vm.eval("Object.setPrototypeOf(proto,null)", "ctor-short.js");
     try std.testing.expect(site.validateInline(&vm, ctor) != null);
     try std.testing.expect(!site.pair);
+    // A fresh constructor may inherit a fully stamped prototype chain
+    // even after the heap can no longer issue a stamp for its own slot.
+    _ = try vm.eval("Object.setPrototypeOf(proto,base)", "ctor-restore.js");
+    try std.testing.expect(site.validateInline(&vm, ctor) != null);
+    try std.testing.expect(site.pair);
+    vm.heap.last_revision = std.math.maxInt(u32);
+    const fresh = Object.from(try vm.eval("function Fresh(x){this.x=x} Fresh.prototype=proto; Fresh", "ctor-fresh.js"));
+    try std.testing.expectEqual(0, fresh.header.revision);
+    try std.testing.expect(site.validateInline(&vm, fresh) != null);
+    try std.testing.expectEqual(0, site.prototype.revision);
+    try std.testing.expect(!site.pair);
+    _ = try vm.eval("Fresh.prototype={set x(v){throw v}}", "ctor-replace.js");
+    try std.testing.expect(site.validateInline(&vm, fresh) == null);
 }

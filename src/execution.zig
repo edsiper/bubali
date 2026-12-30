@@ -138,7 +138,7 @@ fn inlineField(f: *Frame, reg: Index, pc: Index, flags: u32) ?*V {
         .read_up => return &fn_data.context.captures[ins.b].ptr(Cell).value,
         .read_global => return Leaf.globalSlot(f.vm, code, ins.b),
         .get => {
-            const value = f.scratch.field_slots[flags >> 16].*;
+            const value = f.scratch.field_slots.fields[flags >> 16].*;
             const name = code.constants[code.insts[pc - 1].b].bytes();
             if (text.eq(name, "length")) {
                 const len: ?usize = if (value.isString()) value.ptr(@import("value.zig").String).length else if (value.isObject() and Object.from(value).data == .array) Object.from(value).indexedLength() else null;
@@ -163,14 +163,14 @@ pub fn fieldGuard(ptr: *anyopaque, reg: Index, key: Index, flags: u32) callconv(
         const ptr_value = inlineField(f, reg, key, flags) orelse return .failed;
         const v = ptr_value.*;
         if (v.is(V.empty) or (flags & 1024 != 0 and !v.isNumber())) return .failed;
-        f.scratch.field_slots[flags & 255] = ptr_value;
+        f.scratch.field_slots.fields[flags & 255] = ptr_value;
         return .done;
     }
     const value = fieldPointer(f, reg, key, flags & 256 != 0) orelse return .failed;
     if (!value.isNumber()) return .failed;
     const slot = flags & 255;
-    for (f.scratch.field_slots[0..slot]) |earlier| if (earlier == value) return .failed;
-    f.scratch.field_slots[slot] = value;
+    for (f.scratch.field_slots.fields[0..slot]) |earlier| if (earlier == value) return .failed;
+    f.scratch.field_slots.fields[slot] = value;
     return .done;
 }
 
@@ -181,7 +181,7 @@ pub fn regionStart(f: *Frame, flags: @import("jit_loop.zig").RegionFlags) ?i64 {
     }
     const value = switch (flags.shift) {
         .add_local, .sub_local => f.registers[flags.secondary],
-        .add_field, .sub_field => f.scratch.field_slots[flags.secondary].*,
+        .add_field, .sub_field => f.scratch.field_slots.fields[flags.secondary].*,
         .none => unreachable,
     };
     if (!value.isNumber()) return null;
@@ -397,6 +397,7 @@ fn refreshShapes(f: *Frame, ins: bc.Inst) void {
     const count = paths + @as(u8, @intFromBool(cache.prototype.revision != 0));
     // Recompile only as the number of observed alternatives grows.
     if (count > cache.compiled_paths or (n != 0 and n < cache.entries.len and cache.entries[n].shape != 0)) {
+        if (f.postponeShapeRefresh()) return;
         f.code.tiering.invalidated = true;
     }
 }
@@ -2641,6 +2642,31 @@ pub const Comparator = struct {
     entry: Index = bc.none,
     argument: Index = undefined,
 
+    // In a reusable frame the wrapper cannot switch realms, write a
+    // binding or enter a field loop. Its closure roots the cells until
+    // a side exit cancels reuse. Cache their values in unused scratch.
+    noinline fn checkComparison(self: *Comparator, vm: *VM, checks: []const @import("jit_resume.zig").ComparisonCheck) bool {
+        const regs = self.range.slots;
+        const saved = &self.child.scratch.field_slots.captures;
+        var n: usize = 0;
+        for (checks) |check| {
+            const value = if (check.input < regs.len) regs[check.input] else saved[check.input - regs.len];
+            if (!value.isObject()) return false;
+            const fn_obj = Object.from(value);
+            if (check.target) |expected| {
+                if (fn_obj.realm != vm.realm or fn_obj.functionCode() != expected) return false;
+            } else {
+                const cells = fn_obj.data.function.context.captures;
+                if (check.cell >= cells.len) return false;
+                const v = cells[check.cell].ptr(Cell).value;
+                if (v.is(V.empty)) return false;
+                saved[n] = v;
+                n += 1;
+            }
+        }
+        return true;
+    }
+
     noinline fn prepareWrapper(self: *Comparator, vm: *VM, obj: *Object, receiver: DirectReceiver) void {
         const code = self.code;
         if (vm.options.gc_interval != 0 or self.parent.deopt_requested or !vm.canSkipBuiltin() or
@@ -2664,6 +2690,7 @@ pub const Comparator = struct {
                 slots[op.a] = value;
             }
         }
+        if (data.comparison_checks.len != 0 and !self.checkComparison(vm, data.comparison_checks)) return;
         self.argument = call.d;
         self.entry = pc;
         self.child.initCall(.{
@@ -2689,31 +2716,49 @@ pub const Comparator = struct {
         const code = self.code;
         const slots = self.range.slots;
         const img = code.optimized.?;
-        std.debug.assert(vm.frame == self.parent and vm.register_top == self.range.base and code.tiering.stable());
-        std.debug.assert(slots.ptr == vm.register_stack.ptr + vm.register_top and slots.len == code.regs);
+        std.debug.assert(vm.frame == f and vm.register_top == self.range.base + slots.len and code.tiering.stable());
+        std.debug.assert(slots.ptr == vm.register_stack.ptr + self.range.base and slots.len == code.regs);
         slots[3] = x;
         slots[4] = y;
         slots[self.argument] = x;
         slots[self.argument + 1] = y;
-        vm.call_depth += 1;
-        vm.register_top += slots.len;
-        vm.frame = f;
-        defer {
-            vm.frame = self.parent;
-            vm.register_top = self.range.base;
-            vm.call_depth -= 1;
-        }
         code.heat +|= 1;
         vm.stats.direct_calls += 1;
-        const status = try enterOptimized(vm, code, f, img, self.entry);
-        std.debug.assert(status == .done);
+        vm.stats.native_entries += 1;
+        vm.stats.optimized_entries += 1;
+        const status = img.enter(f, self.entry);
+        if (status != .done) {
+            @branchHint(.unlikely);
+            leaveOptimized(vm, code);
+            defer self.unlink();
+            f.reusable_comparator = false;
+            std.debug.assert(status != .tail and status != .call_child and status != .suspended);
+            const resumed = try resumeFrame(f, status);
+            std.debug.assert(resumed == .done);
+            return slots[0];
+        }
         // Converting a non-number can run arbitrary user code between
         // comparisons, including replacing one of the captured values.
         if (!f.reusable_comparator or !slots[0].isNumber()) {
             @branchHint(.unlikely);
-            self.entry = bc.none;
+            self.finish();
         }
         return slots[0];
+    }
+
+    pub fn finish(self: *Comparator) void {
+        if (self.entry == bc.none) return;
+        leaveOptimized(self.child.vm, self.code);
+        self.unlink();
+    }
+
+    inline fn unlink(self: *Comparator) void {
+        const vm = self.child.vm;
+        std.debug.assert(vm.frame == &self.child);
+        self.entry = bc.none;
+        vm.frame = self.parent;
+        vm.register_top = self.range.base;
+        vm.call_depth -= 1;
     }
 
     pub fn prepare(self: *Comparator, vm: *VM, callee: V) ?*Comparator {
@@ -2729,6 +2774,15 @@ pub const Comparator = struct {
         self.callee = callee;
         self.entry = bc.none;
         self.prepareWrapper(vm, obj, receiver);
+        if (self.entry != bc.none) {
+            // Between two successful numeric comparisons, sorting only
+            // moves rooted values. Keep the verified child linked until
+            // the first exit or the end of the synchronous sort.
+            vm.call_depth += 1;
+            vm.register_top += self.range.slots.len;
+            vm.frame = &self.child;
+            code.optimized_depth += 1;
+        }
         return self;
     }
 
@@ -2736,7 +2790,7 @@ pub const Comparator = struct {
         const parent = self.parent;
         const vm = parent.vm;
         if (self.entry != bc.none and !vm.needsSafepoint() and self.code.tiering.stable() and self.code.optimized != null) return self.wrapper(x, y);
-        self.entry = bc.none;
+        self.finish();
         return self.ordinaryInvoke(x, y);
     }
 
@@ -3338,20 +3392,22 @@ fn execute(f: *Frame, comptime hint: ?bc.Op) Error!bc.Status {
         },
         .name_function => try setFunctionName(vm, regs[a], regs[b], @fromBackingInt(@as(u8, @intCast(c)))),
         .get => {
+            const site = if (ins.slot == .pending_property) try code.initProperty(vm, f.pc) else ins;
             const key = if (ins.e != 0) code.constants[ins.e - 1] else regs[c];
             if (ins.e == 0) observeIndex(f, ins, regs[b], key);
             if (ins.e != 0 and ins.d == none and ins.feedback == .cold and regs[b].isObject() and
                 Object.from(regs[b]).data == .view) @import("jit_view.zig").observeAccessor(f, regs[b], key);
-            const primitive = if (ins.e != 0 and !regs[b].isObject()) property.primitiveRead(f, ins, regs[b], key) else null;
-            regs[a] = primitive orelse try property.get(f, regs[b], key, if (ins.d == none) regs[b] else regs[ins.d], ins.cache());
+            const primitive = if (ins.e != 0 and !regs[b].isObject()) property.primitiveRead(f, site, regs[b], key) else null;
+            regs[a] = primitive orelse try property.get(f, regs[b], key, if (ins.d == none) regs[b] else regs[ins.d], site.cache());
             if (code.insts[f.pc].indexed == .uint32) @import("jit_view.zig").observeWord(&code.insts[f.pc], regs[a]);
-            refreshShapes(f, ins);
+            refreshShapes(f, site);
         },
         .set => {
+            const site = if (ins.slot == .pending_property) try code.initProperty(vm, f.pc) else ins;
             const key = if (ins.e != 0) code.constants[ins.e - 1] else regs[b];
             if (ins.e == 0) observeIndex(f, ins, regs[a], key);
-            try property.set(f, regs[a], key, regs[c], if (ins.d == none) regs[a] else regs[ins.d], ins.flags.strict, ins.cache());
-            refreshShapes(f, ins);
+            try property.set(f, regs[a], key, regs[c], if (ins.d == none) regs[a] else regs[ins.d], ins.flags.strict, site.cache());
+            refreshShapes(f, site);
         },
         .define => try define(f, ins),
         .remove => {

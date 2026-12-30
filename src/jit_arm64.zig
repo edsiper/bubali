@@ -1943,6 +1943,17 @@ pub const Assembler = struct {
         try self.jump(.ne, bc.none);
     }
 
+    pub fn ssaOrdinaryComparator(self: *Assembler) !u32 {
+        try self.memory(.ldrb, 9, 19, @offsetOf(@import("vm.zig").Frame, "reusable_comparator"));
+        try self.word(0x7100013f);
+        return self.branch(.eq);
+    }
+    pub fn ssaComparatorValue(self: *Assembler, n: u8, dst: u16) !void {
+        const off = @import("vm.zig").Frame.scratchOffset("field_slots") + @as(u32, n) * 8;
+        try self.memory(.ldr, 0, 19, off);
+        try self.ssaSave(dst, false);
+    }
+
     pub fn ssaCancelComparator(self: *Assembler) !void {
         try self.memory(.strb, 31, 19, @offsetOf(@import("vm.zig").Frame, "reusable_comparator"));
     }

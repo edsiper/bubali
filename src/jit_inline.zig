@@ -716,6 +716,7 @@ const Frame = struct {
 };
 
 pub const Graph = struct {
+    callback: ?struct { reg: Index, code: *bc.Code } = null,
     a: Allocator,
     owner: *bc.Program,
     pc: Index,
@@ -805,6 +806,15 @@ pub const Graph = struct {
         // A constructor may index the caller's own extra target set.
         const owner = if (site.op == .call) root.owner else caller.owner;
         var seed = Graph{ .a = a, .owner = owner orelse return null, .pc = pc, .root = root, .reflect_arguments = vm.options.dialect.d8, .tier_controls = vm.options.dialect.native_syntax, .widen_numbers = policy == .widen, .protectors = vm.protectors };
+        // A callback created for this invocation can select an arm at
+        // a polymorphic call in the shared callee. This is a hint only.
+        // Keep the ordinary code and realm guard at the nested call.
+        if (site.op == .call and forwarded == null and pc > 0 and pc <= caller.insts.len and site.e > 0 and caller.owner == owner) {
+            const prev = caller.insts[pc - 1];
+            if (prev.op == .closure and prev.a >= site.d and prev.a - site.d < site.e and prev.b < caller.children.len) {
+                seed.callback = .{ .reg = prev.a, .code = caller.children[prev.b] };
+            }
+        }
         if (policy == .widen) seed.absence = recovery.Retry.absenceAt(caller, pc, root);
         // Reject ineligible roots even when no analysis memory is available.
         // This applies to both attempts, including the partial-call retry.
@@ -841,7 +851,21 @@ pub const Graph = struct {
             error.OutOfMemory => return error.OutOfMemory,
         };
         if (forwarded == null) if (g.nextCall(caller, site, locals)) |consumer| {
-            g.followCalls(caller, consumer, locals) catch |err| switch (err) {
+            // A longer chain may run out of budget after modifying the
+            // first call. Retry the ordinary adjacent call from scratch.
+            if (consumer.pc + 1 < caller.insts.len and caller.insts[consumer.pc + 1].op == .write_local) {
+                g.followCalls(caller, consumer, locals, true) catch |err| switch (err) {
+                    error.OutOfMemory => return error.OutOfMemory,
+                    error.Unsupported => {
+                        g = seed;
+                        g.build(site, null) catch |again| switch (again) {
+                            error.Unsupported => return null,
+                            error.OutOfMemory => return error.OutOfMemory,
+                        };
+                    },
+                };
+            }
+            if (g.next_pc == bc.none) g.followCalls(caller, consumer, locals, false) catch |err| switch (err) {
                 // The attempt can change field definitions and guards.
                 // Rebuild the first call in the original bounded buffers.
                 error.Unsupported => {
@@ -2844,7 +2868,36 @@ pub const Graph = struct {
     // method load on a fresh receiver must be justified by the constructor's
     // live prototype revision. The ordinary field forwarding pass then
     // supplies the arguments without publishing an intermediate object.
-    fn followCalls(g: *Graph, caller: *const bc.Code, first: Consumer, locals: LocalFacts) Error!void {
+    fn followLocals(g: *Graph, caller: *const bc.Code, end: Index, facts: live.Analysis) Error!void {
+        const prior = g.finalConstructor() orelse return error.Unsupported;
+        var f = Frame{ .code = @constCast(caller), .parent = g.steps.items[prior].before orelse return error.Unsupported, .callee = undef, .needed = facts.slots, .projection = true };
+        for (f.slots[0..caller.regs], 0..) |*slot, r| slot.* = try g.initialInput(@intCast(r));
+        f.slots[caller.insts[g.next_pc - 1].a] = g.result;
+        for (caller.insts[g.next_pc .. end + 1], g.next_pc..) |ins, pc| {
+            f.pc = @intCast(pc);
+            f.saved = null;
+            switch (ins.op) {
+                .constant => f.slots[ins.a] = try g.literal(caller.constants[ins.b]),
+                .read_local, .move, .write_local => f.slots[ins.a] = f.slots[ins.b],
+                .read_global => f.slots[ins.a] = try g.readGlobal(&f, ins),
+                .get => g.named(&f, ins, 1) catch |err| switch (err) {
+                    error.OutOfMemory => return error.OutOfMemory,
+                    else => return error.Unsupported,
+                },
+                .call => {
+                    const target = ins.callTarget() orelse return error.Unsupported;
+                    if (!g.eligible(target)) return error.Unsupported;
+                    const receiver = if (ins.c == bc.none) undef else f.slots[ins.c];
+                    f.slots[ins.a] = try g.enter(ins, f.slots[ins.b], receiver, f.slots[ins.d .. ins.d + ins.e], null, 1, false);
+                },
+                else => unreachable,
+            }
+        }
+        if (g.loops != 0 or g.partial_site != null) return error.Unsupported;
+        g.next_pc = end + 1;
+        g.result = f.slots[caller.insts[end].a];
+    }
+    fn followCalls(g: *Graph, caller: *const bc.Code, first: Consumer, locals: LocalFacts, extend: bool) Error!void {
         const original = g.finalConstructor() orelse return error.Unsupported;
         var consumer = first;
         var prior = original;
@@ -2871,6 +2924,10 @@ pub const Graph = struct {
         const facts = try live.analyze(g.a, caller, false);
         const result = caller.insts[consumer.pc].a;
         if (consumer.written & ~live.bit(result) & facts.slots.get(g.next_pc) != 0) return error.Unsupported;
+
+        if (extend and g.finalConstructor() != null) if (Consumer.throughLocals(caller, g.next_pc, locals, facts.slots, 112)) |end| {
+            try g.followLocals(caller, end, facts);
+        };
 
         // Every failing guard reruns the first call. Exclude effects,
         // callbacks, loops, and all allocations except the final result.
@@ -4362,6 +4419,21 @@ pub const Graph = struct {
     fn truth(g: *Graph, id: Id, invert: bool) Error!Id {
         const kind = g.known(id);
         if (kind == .boolean and !invert) return id;
+        // A newly allocated record or array is always detectable. Its
+        // truth test need not keep the allocation alive, even if a host
+        // supplies an undetectable object as the constructor's prototype.
+        if (kind == .object and id != undef) {
+            var cursor = g.cursor;
+            while (cursor != none) : (cursor = g.steps.items[cursor].prev) {
+                const def = g.steps.items[cursor];
+                if (def.result != id) continue;
+                if (def.op == .construct or def.op == .new_literal) {
+                    g.expressions_removed += 1;
+                    return g.literal(V.boolean(!invert));
+                }
+                break;
+            }
+        }
         return g.define(.{
             .op = if (kind == .number) .number_truth else .{ .test_value = .truthy },
             .x = id,
@@ -5122,7 +5194,9 @@ pub const Graph = struct {
             .read_global => ins.c == bc.none and code.globals[ins.b].epoch == 0,
             .call, .construct => ins.slot == .empty,
             .get, .set => blk: {
-                const site = ins.cache() orelse break :blk false;
+                // A fixed site with no storage has not run yet. Treat
+                // its first access like an empty feedback table.
+                const site = ins.cache() orelse break :blk ins.slot == .pending_property;
                 if (ins.op == .set and site.dictionary_hint != 0) break :blk false;
                 break :blk ins.e != 0 and !ins.feedback.viewAccessor() and ins.feedback != .view_method and site.entries[0].shape == 0 and site.paths == null and site.prototype.revision == 0 and site.primitive.kind == .unseen;
             },
@@ -5240,6 +5314,15 @@ pub const Graph = struct {
         const callee = f.slots[site.b];
         const self = if (site.c == bc.none) undef else f.slots[site.c];
         const args = f.slots[site.d..][0..site.e];
+        if (extra.len != 0) if (g.callback) |callback| {
+            const actual_source = g.sources.items[callee];
+            if (actual_source == .input and actual_source.input == callback.reg and
+                (site.callTarget() == callback.code or std.mem.findScalar(*bc.Code, extra, callback.code) != null))
+            {
+                site.record(.target, callback.code);
+                extra = &.{};
+            }
+        };
         // A shared helper may have seen several codes, while the
         // caller has already selected one on this control-flow path.
         if (extra.len != 0) if (g.calleeProof(g.cursor, callee)) |prior| {
