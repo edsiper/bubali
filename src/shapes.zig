@@ -195,9 +195,16 @@ pub const Layout = struct {
         for (fields, 0..) |value, i| {
             std.debug.assert(numbers & (@as(u8, 1) << @intCast(i)) == 0 or value.isNumber());
         }
-        const mask = (@as(u32, 1) << @intCast(fields.len)) - 1;
-        if (self.wider == null and (self.generic | (self.doubles & numbers)) & mask == mask) return self;
+        if (self.acceptsInline(fields.len, numbers)) return self;
         return self.observeRecord(fields);
+    }
+
+    /// A constructor can use the current layout directly if every
+    /// field either accepts any value or is a proven double store.
+    pub inline fn acceptsInline(self: *const Layout, count: usize, numbers: u8) bool {
+        std.debug.assert(count <= record_capacity and count == self.names.len);
+        const mask = (@as(u32, 1) << @intCast(count)) - 1;
+        return self.wider == null and (self.generic | (self.doubles & numbers)) & mask == mask;
     }
 
     pub fn observeRecord(self: *Layout, fields: []const V) *Layout {

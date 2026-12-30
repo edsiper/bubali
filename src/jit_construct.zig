@@ -333,13 +333,13 @@ pub const Program = struct {
         if (!proto.isObject()) return null;
         const parent = Object.from(proto);
         if (parent.header.revision != p.revisions[0]) return null;
+        if (p.forwarded) |*f| if (!f.matches(vm, parent)) return null;
         // replacePrototype retires the revision before changing a link.
         // The exact revisions prove both the tags and the null tail.
         std.debug.assert(parent.proto.isObject());
         const last = Object.from(parent.proto);
         if (last.header.revision != p.revisions[1]) return null;
         std.debug.assert(last.proto.is(V.nil));
-        if (p.forwarded) |*f| if (!f.matches(vm, parent)) return null;
         return proto;
     }
 
@@ -355,7 +355,7 @@ pub const Program = struct {
     inline fn validateInline(p: *Program, vm: *rt.Engine, ctor: *Object) ?V {
         std.debug.assert(ctor.realm == vm.realm);
         std.debug.assert(p.forwarded == null or vm.options.max_call_depth -| vm.call_depth >= 3);
-        if (ctor.itemSlice().len != 0) return null;
+        if (ctor.hasPrivateSlots()) return null;
         return p.cached(vm, ctor) orelse blk: {
             @branchHint(.unlikely);
             break :blk p.refresh(vm, ctor);
@@ -382,7 +382,41 @@ pub const Program = struct {
         return p.createFields(f, ctor, proto, values[0..p.count]);
     }
 
+    // Bypass layout observation only if neither widening nor a
+    // constructor family change can be required. A custom prototype
+    // keeps multi-field instances on the shared layout.
+    inline fn fixedRecord(p: *const Program, vm: *rt.Engine, ctor: *Object, proto: V, values: []const V) ?*shapes.Layout {
+        const layout = p.layout orelse return null;
+        if (values.len == 0 or values.len > shapes.record_capacity or !shapes.inlineSlots(layout.id) or layout.inline_capacity != shapes.record_capacity) return null;
+        if (!layout.acceptsInline(values.len, p.numbers)) return null;
+        if (values.len > 1) return if (proto.is(vm.proto(.object))) null else layout;
+        const family = ctor.functionCode().?.field_family orelse return null;
+        if (!family.base.sameNames(layout)) return layout;
+        if (p.sparse) return null;
+        // Only a stable nonnumeric or mixed slot is handled here.
+        // Let constructed() profile numeric fields and retire old guards.
+        const active = family.current;
+        switch (shapes.Family.kind(active.id)) {
+            .other => if (!values[0].isNumber()) return active,
+            .mixed => return active,
+            else => {},
+        }
+        return null;
+    }
+
     inline fn createFields(p: *Program, f: *rt.Frame, ctor: *Object, proto: V, values: []const V) rt.Error!V {
+        const vm = f.vm;
+        std.debug.assert(values.len == p.count);
+        if (p.fixedRecord(vm, ctor, proto, values)) |layout| {
+            const value = try vm.heap.fixedWideRecord(proto, layout, values, p.sparse);
+            f.needs_poll = true;
+            p.recordHit(vm);
+            return value;
+        }
+        return p.createSlow(f, ctor, proto, values);
+    }
+
+    noinline fn createSlow(p: *Program, f: *rt.Frame, ctor: *Object, proto: V, values: []const V) rt.Error!V {
         const count = values.len;
         std.debug.assert(count == p.count);
         const vm = f.vm;

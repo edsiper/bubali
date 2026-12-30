@@ -32,7 +32,7 @@ zig build -Doptimize=fast
 
 Run `./zig-out/bin/bubali` in a terminal for an interactive session. The [user guide](docs/guide.md) covers installation, scripts, modules, the sandbox and common errors.
 
-The default automatic mode gathers early feedback in the interpreter for scripts of at least 64 KiB, shell worker scripts, code created by `eval` or `Function`, and new entries while the engine holds at least 128 programs. Hot functions and loops can still compile to native code. Use `--baseline-first` to start in the baseline JIT on supported CPUs. See [execution tiers](docs/engine.md#the-jit).
+The default automatic mode gathers early feedback in the interpreter for scripts of at least 8 KiB, shell worker scripts, code created by `eval` or `Function`, and new entries while the engine holds at least 128 programs. Hot functions and loops can still compile to native code. Use `--baseline-first` to start in the baseline JIT on supported CPUs. See [execution tiers](docs/engine.md#the-jit).
 
 ## Untrusted scripts
 
@@ -68,9 +68,9 @@ Bubali provides its own embedding API and shell. It has no Node.js library or br
 
 ## Performance
 
-On [15 JavaScript workloads](docs/results/bubali-v8-20261230/README.md), Bubali used **1.38× the CPU time**, **2.13× the elapsed time** and **35.0% of the peak resident memory** of standalone V8 (d8 16.2.68). Peak memory was lower on 15 of 15 workloads. Bubali used less CPU on Splay and Navier–Stokes and finished sooner on Navier–Stokes.
+On [15 JavaScript workloads](docs/results/bubali-v8-20261230-2/README.md), Bubali used **1.35× the CPU time**, **2.07× the elapsed time** and **34.7% of the peak resident memory** of standalone V8 (d8 16.2.68). Peak memory was lower on 15 of 15 workloads. Bubali used less CPU on Splay and Navier–Stokes and finished sooner on Navier–Stokes.
 
-Each engine ran the same fixed work in 11 fresh processes per application, with default JIT settings on an AMD Ryzen 9 9955HX under Linux. The figures are geometric means of ratios of per-application medians. The [report](docs/results/bubali-v8-20261230/README.md) separates startup, short runs and warmed execution.
+Each engine ran the same fixed work in 11 fresh processes per application, with default JIT settings on an AMD Ryzen 9 9955HX under Linux. The figures are geometric means of ratios of per-application medians. The [report](docs/results/bubali-v8-20261230-2/README.md) separates startup, short runs and warmed execution.
 
 ## Documentation
 

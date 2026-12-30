@@ -1,8 +1,10 @@
 # Measurements and past verification
 
-The [current comparison with V8](bubali-v8-20261230/README.md) measures 15 applications against standalone d8 and Bubali at `e51f553aac42`. It includes CPU time, elapsed time, peak resident memory and links to the offline verifier.
+The [current comparison with V8](bubali-v8-20261230-2/README.md) measures 15 applications against standalone d8 and Bubali at `97e4bbcfcbe4`. It includes CPU time, elapsed time, peak resident memory and links to the offline verifier.
 
-The [previous comparison with V8](bubali-v8-20261229/README.md) measures 15 applications against both standalone d8 and Bubali at `36d7b8170b6d`. It includes the harness, results and offline checks.
+The [previous comparison with V8](bubali-v8-20261230/README.md) measures 15 applications against standalone d8 and Bubali at `e51f553aac42`. It includes CPU time, elapsed time, peak resident memory and links to the offline verifier.
+
+The [December 29 comparison with V8](bubali-v8-20261229/README.md) measures 15 applications against both standalone d8 and Bubali at `36d7b8170b6d`. It includes the harness, results and offline checks.
 
 The [earlier comparison of Bubali and V8](bubali-v8-20261227/README.md) measures time, memory and warmup on the same programs. The numbered builds below predate the first public commit and the later work on limits and sandboxing. "Bump Rust" is a separate engine that served as a reference.
 

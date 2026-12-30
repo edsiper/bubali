@@ -198,7 +198,7 @@ pub fn observeMath(f: *rt.Frame, site: *bc.Inst) void {
     site.feedback = .number;
 }
 
-const max_push = 8;
+pub const max_push = 8;
 
 pub fn observePush(f: *rt.Frame, site: *bc.Inst) void {
     const receiver = f.registers[site.c];
@@ -206,6 +206,24 @@ pub fn observePush(f: *rt.Frame, site: *bc.Inst) void {
     if (!receiver.isObject() or Object.from(receiver).data != .array) return;
     for (f.registers[site.d..][0..site.e]) |v| if (!v.isNumber()) return;
     site.feedback = .number;
+}
+
+// This path only writes to existing tagged storage. Guard the original
+// builtin, its realm, the receiver and the entire argument range before
+// writing. Any miss can retry the complete operation in the builtin stub.
+pub fn sparePush(as: anytype, ins: bc.Inst, pc: bc.Index, stub_fn: jit.Stub) !void {
+    var guards: [4]u32 = undefined;
+    var failed: std.ArrayList(u32) = .empty;
+    const guard_count = try as.planGuards(ins, true, &guards);
+    try as.builtinRealm(&failed);
+    try as.pushSpare(.{ .input = ins.c }, .{ .input = ins.d }, false, &failed, @intCast(ins.e));
+    try as.store(ins.a);
+    if (as.hooks.inline_counters) try as.nestedHits(1, 0);
+    const end = try as.decisionJump();
+    for (guards[0..guard_count]) |offset| as.resolveCall(offset);
+    for (failed.items) |offset| as.resolveCall(offset);
+    try as.guardedBuiltin(stub_fn, pc);
+    as.resolveCall(end);
 }
 
 // A numeric append cannot introduce pointers into a previously clean

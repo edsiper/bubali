@@ -3427,7 +3427,7 @@ pub const Graph = struct {
         std.debug.assert(key.is(V.empty) == (index != undef));
         if (!transition_plan.Plan.accepts(cache, key)) return error.Unsupported;
         var check: transition_plan.Check = .full;
-        var stable = !key.is(V.empty) and cache.count == 1 and g.sources.items[base] == .spill;
+        var stable = !key.is(V.empty) and g.sources.items[base] == .spill;
         var at = g.cursor;
         while (at != none) : (at = g.steps.items[at].prev) {
             const s = g.steps.items[at];
@@ -3444,7 +3444,7 @@ pub const Graph = struct {
             // A mixed arm may have overwritten an own slot on a
             // non-extensible receiver without validating its prototype.
             if (stable and s.op == .transition and s.x == base and s.op.transition.own == null)
-                check = if (transition_plan.Plan.sameChain(cache, s.op.transition.cache)) .layout else .path;
+                check = transition_plan.Plan.afterAddition(cache, s.op.transition.cache);
             if (s.changesLayout()) stable = false;
         }
         if (check != .full) g.guards_removed += 1;

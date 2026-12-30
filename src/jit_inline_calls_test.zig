@@ -1859,3 +1859,38 @@ test "strict numeric tail cycles use constant depth and preserve metering" {
         }
     }
 }
+
+test "SSA entry handles a first realm switch inside a getter and subsequent calls" {
+    if (!bc.supported) return error.SkipZigTest;
+    const io = std.testing.io;
+    var vm = try rt.Engine.init(std.testing.allocator, .{ .io = io, .dialect = .{ .d8 = true } });
+    defer vm.deinit();
+    var shell = @import("shell.zig").Shell{ .started = std.Io.Clock.awake.now(io) };
+    defer shell.deinit(&vm);
+    try shell.install(&vm);
+    const warm = try vm.eval(
+        \\function inc(x){return x + 1}
+        \\function add(t, x){return t.fn(x) + t.fn(x+1)}
+        \\function use(t, x){return add(t, x) + add(t, x+2)}
+        \\function run(t, n){let s=0; for(let i=0;i<n;i++)s+=use(t,i); return s}
+        \\const local={fn:inc}, holder={fn:inc};
+        \\String(run(holder,400))
+    , "realm-entry.js");
+    try std.testing.expectEqualStrings("323200", warm.bytes());
+    try std.testing.expect(vm.stats.ssa_hits > 100);
+    try std.testing.expect(!vm.switched_realm);
+    const late = try vm.eval(
+        \\let reads=0, nested, other;
+        \\Object.defineProperty(holder,"fn",{get(){
+        \\    if(++reads===1){
+        \\        const id=Realm.createAllowCrossRealmAccess();
+        \\        other=Realm.eval(id,"({fn(x){return x+10}})");
+        \\        nested=use(other,3)+use(local,3);
+        \\    }
+        \\    return reads%2 ? inc : other.fn;
+        \\}});
+        \\[use(holder,1),reads,nested,run(local,400),run(other,400)].join()
+    , "realm-change.js");
+    try std.testing.expect(vm.switched_realm);
+    try std.testing.expectEqualStrings("32,4,80,323200,337600", late.bytes());
+}

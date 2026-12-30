@@ -790,6 +790,11 @@ pub fn compile(a: Allocator, code: *const bc.Code, tier: bc.Tier, hooks: *const 
                             data_written += 1;
                             if (guard != null) view_sites += 1;
                         }
+                    } else if (ins.builtinCall().intrinsic == .push and ins.feedback == .generic and
+                        enable_ssa and !hooks.tier_controls and ins.c != bc.none and ins.d != bc.none and
+                        ins.e > 0 and ins.e <= @import("jit_builtin.zig").max_push)
+                    {
+                        try @import("jit_builtin.zig").sparePush(&as, ins, pc, hooks.builtin_stub.?(.push));
                     } else if (ins.builtinCall().intrinsic == .push and ins.feedback == .number) {
                         try @import("jit_builtin.zig").numericPush(&as, ins, pc, known, hooks.builtin_stub.?(.push));
                     } else if (ins.feedback == .generic and (ins.builtinCall().intrinsic == .math_call or ins.builtinCall().intrinsic == .math_bound or ins.builtinCall().intrinsic.arrayMath() or ins.builtinCall().intrinsic == .array_sort or ins.builtinCall().intrinsic == .array_for_each or ins.builtinCall().intrinsic.arraySearch() or ins.builtinCall().intrinsic.stringSearch())) {

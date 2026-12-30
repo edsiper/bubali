@@ -592,7 +592,7 @@ noinline fn image(vm: *VM, code: *bc.Code, tier: bc.Tier) Error!?*const bc.Image
     if (tier == .baseline and code.optimized == null and options.jit == .auto and
         options.threshold == rt.default_threshold and options.adaptive_osr and
         !options.baseline_first and !options.profile and !options.dialect.native_syntax and
-        code.owner != null and (vm.worker_thread or code.owner.?.script.source.len >= 64 * 1024 or
+        code.owner != null and (vm.worker_thread or code.owner.?.script.source.len >= 8 * 1024 or
         vm.programs.items.len >= 128 or code.owner.?.script.origin != null))
     {
         code.interpreted_feedback = true;

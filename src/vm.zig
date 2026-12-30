@@ -719,6 +719,8 @@ pub const Engine = struct {
     diagnostic_text: std.ArrayList(u8) = .empty,
     realm: *Realm,
     realms: *Realm,
+    // Monotonic. A single-realm inline region tests this on entry.
+    switched_realm: bool = false,
     protectors: *Protectors,
     symbols: [std.meta.tags(Symbol).len]V = @splat(V.undef),
     symbol_registry: std.StringHashMapUnmanaged(V) = .empty,
@@ -993,6 +995,7 @@ pub const Engine = struct {
 
     pub fn enterRealm(vm: *Engine, next: *Realm) *Realm {
         const previous = vm.realm;
+        if (previous != next) vm.switched_realm = true;
         vm.realm = next;
         vm.heap.realm = next;
         return previous;

@@ -73,6 +73,7 @@ pub const Assembler = struct {
     cold: @import("jit_slow.zig") = .{},
     barriers: lowering.Barriers = .{},
     ssa_pins: bool = false,
+    single_realm: bool = false,
     hooks: *const Hooks,
 
     pub fn position(self: *const Assembler) u32 {
@@ -867,7 +868,23 @@ pub const Assembler = struct {
         try misses.append(self.allocator, try self.branch(.ne));
     }
 
+    // X0 can hold the callee from an adjacent property read.
+    pub fn guardSingleRealm(self: *Assembler) !u32 {
+        try self.memory(.ldrb, 1, 23, @offsetOf(@import("vm.zig").Engine, "switched_realm"));
+        try self.cmpImm(1, 0);
+        return self.branch(.ne);
+    }
+
+    pub fn invalidateCaller(self: *Assembler) !void {
+        try self.memory(.ldr, 1, 19, @offsetOf(@import("vm.zig").Frame, "code"));
+        try self.memory(.ldrb, 2, 1, @offsetOf(bc.Code, "tiering"));
+        try self.loadImm(3, @as(u8, @bitCast(bc.TierState{ .invalidated = true })));
+        try self.word(0x2a030042); // orr w2,w2,w3
+        try self.memory(.strb, 2, 1, @offsetOf(bc.Code, "tiering"));
+    }
+
     fn sameRealm(self: *Assembler, misses: *std.ArrayList(u32)) !void {
+        if (self.single_realm) return;
         try self.memory(.ldr, 2, 0, @offsetOf(Object, "realm"));
         try self.memory(.ldr, 1, 23, self.hooks.global.?.realm);
         try self.cmp(1, 2);
@@ -1295,8 +1312,14 @@ pub const Assembler = struct {
         }
         try self.inspectLayout(write != null, entry.offset, misses);
         if (slot) |id| {
-            std.debug.assert(write == null or field.barrier == .none);
+            if (write != null and field.barrier != .none) {
+                try self.word(0xaa0003e3); // mov x3,x0
+                try self.objectFlag(5, 3, "clean");
+                try self.cmpImm(5, 0);
+                try self.barriers.add(self, try self.branch(.ne), id);
+            }
             const embedded = entry.embedded();
+            if (write != null and field.barrier != .none) try self.word(0xaa0303e0); // mov x0,x3
             if (embedded == null) try self.memory(.ldr, 0, 0, Object.values_offset);
             if (capture) try self.word(0xaa0003ef); // mov x15,x0
             return self.memory(if (write != null) .strd else .ldrd, 16 + @as(u32, id), 0, embedded orelse entry.offset);
@@ -1308,7 +1331,7 @@ pub const Assembler = struct {
             if (field.barrier != .none) {
                 try self.objectFlag(5, 3, "clean");
                 try self.cmpImm(5, 0);
-                try self.barriers.add(self, try self.branch(.ne));
+                try self.barriers.add(self, try self.branch(.ne), null);
             }
             if (direct == null) try self.memory(.ldr, 3, 3, Object.values_offset);
             try self.memory(.str, 0, 3, direct orelse entry.offset);
@@ -1963,10 +1986,12 @@ pub const Assembler = struct {
         try misses.append(a, try self.branch(.hi));
     }
 
-    // The method load checked the array layout and realm. Recheck the
-    // current prototype, indexed protector, writability and capacity
-    // before committing the element and both lengths in one leaf.
-    pub fn ssaPushSpare(self: *Assembler, receiver: recovery.Source, input: recovery.Source, validated: bool, misses: *std.ArrayList(u32)) !void {
+    // A dominating method lookup can prove the layout and realm.
+    // Always recheck the prototype, protector, writability and capacity
+    // before committing the elements and both lengths.
+    pub fn pushSpare(self: *Assembler, receiver: recovery.Source, input: recovery.Source, validated: bool, misses: *std.ArrayList(u32), push_count: u8) !void {
+        std.debug.assert(push_count != 0 and push_count <= @import("jit_builtin.zig").max_push);
+        std.debug.assert(push_count == 1 or input == .input);
         const items = Object.items_offset + @offsetOf(std.ArrayList(V), "items");
         const a = self.allocator;
         if (validated) try self.ssaReceiver(receiver, false, misses) else {
@@ -1975,19 +2000,26 @@ pub const Assembler = struct {
         }
         try self.arrayWritable(misses);
         try self.memory(.ldrw, 2, 0, Object.lengthOffset());
-        try self.cmpImm(2, std.math.maxInt(u32));
-        try misses.append(a, try self.branch(.eq));
+        try self.cmpImm(2, std.math.maxInt(u32) - @as(u32, push_count - 1));
+        try misses.append(a, try self.branch(.hs));
         try self.memory(.ldr, 1, 0, items + sliceOffset([]V, "len"));
         try self.cmp(1, 2);
         try misses.append(a, try self.branch(.ne));
         try self.memory(.ldr, 1, 0, Object.items_offset + @offsetOf(std.ArrayList(V), "capacity"));
-        try self.cmp(1, 2);
+        if (push_count > 1) try self.word(0x91000043 | (@as(u32, push_count - 1) << 10)); // add x3,x2,#push_count-1
+        try self.cmp(1, if (push_count == 1) 2 else 3);
         try misses.append(a, try self.branch(.ls));
         try self.memory(.ldr, 3, 0, items + sliceOffset([]V, "ptr"));
         try self.word(0xaa0003e4); // mov x4,x0
         try self.ssaLoad(input);
         try self.word(0xf8227860); // str x0,[x3,x2,lsl #3]
         try self.word(0x11000442); // add w2,w2,#1
+        for (1..push_count) |k| {
+            try self.load(0, input.input + @as(u32, @intCast(k)));
+            try self.word(0xf8227860); // str x0,[x3,x2,lsl #3]
+            try self.word(0x11000442); // add w2,w2,#1
+        }
+
         try self.memory(.strw, 2, 4, Object.lengthOffset());
         try self.memory(.str, 2, 4, items + sliceOffset([]V, "len"));
         try self.word(0x1e630040); // ucvtf d0,w2
@@ -4150,6 +4182,9 @@ pub const Assembler = struct {
         return self.branch(.eq);
     }
 
+    pub fn builtinRealm(self: *Assembler, misses: *std.ArrayList(u32)) !void {
+        try self.sameRealm(misses);
+    }
     pub fn planGuards(self: *Assembler, call_ins: ?bc.Inst, inlining: bool, guards: []u32) !usize {
         var n: usize = 0;
         try self.memory(.ldrb, 0, 19, if (inlining) self.hooks.inline_allowed.? else self.hooks.limited_offset.?);

@@ -35,6 +35,7 @@ pub const Assembler = struct {
     cold: @import("jit_slow.zig") = .{},
     barriers: lowering.Barriers = .{},
     ssa_pins: bool = false,
+    single_realm: bool = false,
     hooks: *const Hooks,
 
     pub fn position(self: *const Assembler) u32 {
@@ -710,7 +711,24 @@ pub const Assembler = struct {
         return primitive;
     }
 
+    // RAX can hold the callee from an adjacent property read.
+    pub fn guardSingleRealm(self: *Assembler) !u32 {
+        try self.emit(&.{ 0x41, 0x80, 0xbf });
+        try self.imm(u32, @offsetOf(@import("vm.zig").Engine, "switched_realm"));
+        try self.emit(&.{0});
+        return self.branch(&.{ 0x0f, 0x85 });
+    }
+
+    pub fn invalidateCaller(self: *Assembler) !void {
+        try self.emit(&.{ 0x49, 0x8b, 0x8c, 0x24 }); // mov rcx,[r12+Frame.code]
+        try self.imm(u32, @offsetOf(@import("vm.zig").Frame, "code"));
+        try self.emit(&.{ 0x80, 0x89 }); // or byte [rcx+tiering],invalidated
+        try self.imm(u32, @offsetOf(bc.Code, "tiering"));
+        try self.emit(&.{@bitCast(bc.TierState{ .invalidated = true })});
+    }
+
     fn sameRealm(self: *Assembler, comptime base: u8, misses: *std.ArrayList(u32)) !void {
+        if (self.single_realm) return;
         try self.emit(&.{ 0x49, 0x8b, 0x8f });
         try self.imm(u32, self.hooks.global.?.realm);
         try self.emit(&.{ 0x48, 0x39 });
@@ -1255,22 +1273,20 @@ pub const Assembler = struct {
         }
         try self.inspectLayout(write != null, entry.offset, misses);
         if (slot) |id| {
-            std.debug.assert(write == null or field.barrier == .none);
             const embedded = entry.embedded();
             if (embedded == null) {
                 try self.emit(&.{ 0x48, 0x8b });
                 try self.memSlot(7, 2, Object.values_offset);
                 if (capture) try self.emit(&.{ 0x49, 0x89, 0xf9 }); // mov r9,rdi
             }
-            return self.fieldRegister(id, if (embedded != null) 2 else 7, embedded orelse entry.offset, write != null);
-        }
-        if (write) |v| {
-            try self.ssaLoad(v);
-            if (field.barrier != .none) {
+            try self.fieldRegister(id, if (embedded != null) 2 else 7, embedded orelse entry.offset, write != null);
+            if (write != null and field.barrier != .none) {
                 try self.testFlag(2, "clean");
-                try self.barriers.add(self, try self.branch(&.{ 0x0f, 0x85 }));
+                try self.barriers.add(self, try self.branch(&.{ 0x0f, 0x85 }), id);
             }
+            return;
         }
+        if (write) |v| try self.ssaLoad(v);
         const direct = entry.embedded();
         if (direct == null) {
             try self.emit(&.{ 0x48, 0x8b });
@@ -1279,6 +1295,10 @@ pub const Assembler = struct {
         }
         try self.emit(&.{ 0x48, if (write != null) 0x89 else 0x8b });
         try self.memSlot(0, if (direct != null) 2 else 7, direct orelse entry.offset);
+        if (write != null and field.barrier != .none) {
+            try self.testFlag(2, "clean");
+            try self.barriers.add(self, try self.branch(&.{ 0x0f, 0x85 }), null);
+        }
     }
 
     pub fn ssaBranch(self: *Assembler, src: recovery.Source, yes: bool) !u32 {
@@ -1990,10 +2010,12 @@ pub const Assembler = struct {
         try misses.append(a, try self.branch(&.{ 0x0f, 0x87 }));
     }
 
-    // The method load checked the array layout and realm. Recheck the
-    // current prototype, indexed protector, writability and capacity
-    // before committing the element and both lengths in one leaf.
-    pub fn ssaPushSpare(self: *Assembler, receiver: recovery.Source, input: recovery.Source, validated: bool, misses: *std.ArrayList(u32)) !void {
+    // A dominating method lookup can prove the layout and realm.
+    // Always recheck the prototype, protector, writability and capacity
+    // before committing the elements and both lengths.
+    pub fn pushSpare(self: *Assembler, receiver: recovery.Source, input: recovery.Source, validated: bool, misses: *std.ArrayList(u32), push_count: u8) !void {
+        std.debug.assert(push_count != 0 and push_count <= @import("jit_builtin.zig").max_push);
+        std.debug.assert(push_count == 1 or input == .input);
         const items = Object.items_offset + @offsetOf(std.ArrayList(V), "items");
         const a = self.allocator;
         if (validated) try self.ssaReceiver(receiver, false, misses) else {
@@ -2003,18 +2025,24 @@ pub const Assembler = struct {
         try self.arrayWritable(misses);
         try self.emit(&.{0x8b});
         try self.memSlot(1, 2, Object.lengthOffset());
-        try self.emit(&.{ 0x83, 0xf9, 0xff });
-        try misses.append(a, try self.branch(&.{ 0x0f, 0x84 }));
+        try self.emit(&.{ 0x83, 0xf9, 0 -% push_count }); // cmp ecx,-push_count
+        try misses.append(a, try self.branch(&.{ 0x0f, 0x83 }));
         try self.emit(&.{ 0x48, 0x39 });
         try self.memSlot(1, 2, items + sliceOffset([]V, "len"));
         try misses.append(a, try self.branch(&.{ 0x0f, 0x85 }));
+        if (push_count > 1) try self.emit(&.{ 0x48, 0x8d, 0x41, push_count - 1 }); // lea rax,[rcx+push_count-1]
         try self.emit(&.{ 0x48, 0x39 });
-        try self.memSlot(1, 2, Object.items_offset + @offsetOf(std.ArrayList(V), "capacity"));
+        try self.memSlot(if (push_count == 1) 1 else 0, 2, Object.items_offset + @offsetOf(std.ArrayList(V), "capacity"));
         try misses.append(a, try self.branch(&.{ 0x0f, 0x86 }));
         try self.ssaLoad(input);
         try self.emit(&.{ 0x48, 0x8b });
         try self.memSlot(7, 2, items + sliceOffset([]V, "ptr"));
-        try self.emit(&.{ 0x48, 0x89, 0x04, 0xcf, 0xff, 0xc1 }); // mov [rdi+rcx*8],rax and inc ecx
+        try self.emit(&.{ 0x48, 0x89, 0x04, 0xcf }); // mov [rdi+rcx*8],rax
+        for (1..push_count) |k| {
+            try self.load(input.input + @as(u32, @intCast(k)));
+            try self.emit(&.{ 0x48, 0x89, 0x44, 0xcf, @intCast(k * 8) });
+        }
+        if (push_count == 1) try self.emit(&.{ 0xff, 0xc1 }) else try self.emit(&.{ 0x83, 0xc1, push_count });
         try self.emit(&.{0x89});
         try self.memSlot(1, 2, Object.lengthOffset());
         try self.emit(&.{ 0x48, 0x89 });
@@ -4326,6 +4354,9 @@ pub const Assembler = struct {
         return self.branch(&.{ 0x0f, 0x84 });
     }
 
+    pub fn builtinRealm(self: *Assembler, misses: *std.ArrayList(u32)) !void {
+        try self.sameRealm(0, misses);
+    }
     pub fn planGuards(self: *Assembler, call_ins: ?bc.Inst, inlining: bool, guards: []u32) !usize {
         var n: usize = 0;
         try self.emit(&.{ 0x41, 0x80, 0xbc, 0x24 });

@@ -9,14 +9,23 @@ const Allocator = std.mem.Allocator;
 
 pub const registers = ir.registers;
 
-/// Every ordinary SSA store leaves its receiver and tagged value in
-/// the same two registers. Branch out for a clean owner, then resume
-/// immediately before the store. No JavaScript or GC can run here.
+/// The owner stays in the barrier argument register. A store from an
+/// SSA register needs its tagged value in the other argument register
+/// only on the cold edge. No JavaScript or collection can run between
+/// the store and enrollment, in either order.
 pub const Barriers = struct {
-    edges: std.ArrayList(struct { branch: u32, resume_at: u32 }) = .empty,
+    edges: std.ArrayList(struct {
+        branch: u32,
+        resume_at: u32,
+        source: ?u8,
+    }) = .empty,
 
-    pub fn add(b: *Barriers, as: anytype, branch: u32) !void {
-        try b.edges.append(as.allocator, .{ .branch = branch, .resume_at = as.position() });
+    pub fn add(b: *Barriers, as: anytype, branch: u32, source: ?u8) !void {
+        try b.edges.append(as.allocator, .{
+            .branch = branch,
+            .resume_at = as.position(),
+            .source = source,
+        });
     }
 
     pub fn emit(b: *const Barriers, as: anytype) !void {
@@ -25,6 +34,7 @@ pub const Barriers = struct {
         try as.ssaRememberLeaf();
         for (b.edges.items) |edge| {
             as.resolveCall(edge.branch);
+            if (edge.source) |slot| try as.ssaLoad(.{ .spill = slot });
             try as.ssaCallLocal(leaf);
             try as.jumpBack(edge.resume_at);
         }
@@ -793,6 +803,25 @@ fn emitPinned(as: anytype, g: *const ir.Graph, step: *ir.Step, slots: [2]?*const
     return false;
 }
 
+// An SSA region cannot execute user code before it exits. If the
+// VM has always used a single realm, one guard at entry covers all
+// receiver and callee realm tests, including loop iterations.
+fn shareRealmGuard(as: anytype, g: *const ir.Graph, steps: []const ir.Step) bool {
+    const vm = as.hooks.engine orelse return false;
+    if (vm.switched_realm or vm.realm != vm.realms or vm.realms.next != null or as.hooks.global == null or as.hooks.tier_controls) return false;
+    if (g.loops != 0) return true;
+    var checks: usize = 0;
+    for (steps) |s| {
+        switch (s.op) {
+            .target => checks += 1,
+            .property => |p| checks += @intFromBool(p.check_realm),
+            else => continue,
+        }
+        if (checks >= 4) return true;
+    }
+    return false;
+}
+
 pub fn lower(as: anytype, g: *const ir.Graph, dest: bc.Index, storage: *recovery.Storage, success: *std.ArrayList(u32), loaded: bool) !void {
     std.debug.assert(!as.ssa_pins);
     as.ssa_pins = g.receivers[0] != 0 or g.entry_slots != null;
@@ -817,6 +846,10 @@ pub fn lower(as: anytype, g: *const ir.Graph, dest: bc.Index, storage: *recovery
     var reusable: ?*@import("jit_construct.zig").Inline.PrivateArray = null;
     try as.ssaStack(bytes, true);
     if (g.pins_backing) try as.ssaPreserveBacking(backing_base, true);
+    std.debug.assert(!as.single_realm);
+    as.single_realm = shareRealmGuard(as, g, steps);
+    defer as.single_realm = false;
+    const realm_miss = if (as.single_realm) try as.guardSingleRealm() else null;
     // An adjacent property read already left the evaluated callee in
     // the result register. Stack reservation preserves it. Check it
     // before the depth guards reuse that register. Slow and resumed
@@ -1171,6 +1204,29 @@ pub fn lower(as: anytype, g: *const ir.Graph, dest: bc.Index, storage: *recovery
                 try as.ssaAppend(v[s.x], v[s.y], fixed, failures);
                 try as.ssaCount(@offsetOf(@import("vm.zig").Stats, "transition_hits"));
             } else {
+                var completed: [bc.PropertyCache.ways]u32 = undefined;
+                var count: usize = 0;
+                if (t.check != .full and t.cache.count > 1) {
+                    // Only fixed additions can run without allocation.
+                    // Each guard precedes every write. A miss retries the
+                    // next layout and finally the complete helper.
+                    var next: std.ArrayList(u32) = .empty;
+                    for (t.cache.entries[0..t.cache.count]) |*path| {
+                        const target = path.next.?.fixedAppend(path.layout.?) orelse continue;
+                        next.clearRetainingCapacity();
+                        var guard = path.*;
+                        if (t.check == .first) guard.depth = @min(1, guard.depth);
+                        try as.ssaAppend(v[s.x], v[s.y], .{
+                            .path = &guard,
+                            .target = target,
+                            .guard = if (t.check == .layout) .layout else .path,
+                        }, &next);
+                        try as.ssaCount(@offsetOf(@import("vm.zig").Stats, "transition_hits"));
+                        completed[count] = try as.decisionJump();
+                        count += 1;
+                        for (next.items) |at| as.resolveCall(at);
+                    }
+                }
                 const plan = try storage.arena.allocator().create(Plan);
                 plan.* = .{
                     .cache = try t.cache.snapshot(storage.arena.allocator()),
@@ -1179,6 +1235,7 @@ pub fn lower(as: anytype, g: *const ir.Graph, dest: bc.Index, storage: *recovery
                     .input = v[s.y],
                 };
                 try as.ssaLeaf(s.live_regs, @intFromPtr(plan), plan.entry(t.check), failures);
+                for (completed[0..count]) |at| as.resolveCall(at);
             }
             if (as.hooks.inline_counters) try as.ssaCount(@offsetOf(@import("vm.zig").Stats, "ssa_transitions"));
             if (stored) |at| as.resolveCall(at);
@@ -1198,7 +1255,7 @@ pub fn lower(as: anytype, g: *const ir.Graph, dest: bc.Index, storage: *recovery
             const validated = arrayPushGuard(g.steps.items, step_index + @intFromBool(loaded));
             if (s.op.resize == .push and as.hooks.global != null and !as.hooks.tier_controls and (nesting != 0 or validated)) {
                 var slow: std.ArrayList(u32) = .empty;
-                try as.ssaPushSpare(plan.base, plan.input, validated, &slow);
+                try as.pushSpare(plan.base, plan.input, validated, &slow, 1);
                 try as.ssaCount(@offsetOf(@import("vm.zig").Stats, "ssa_spare_pushes"));
                 pushed = try as.decisionJump();
                 for (slow.items) |at| as.resolveCall(at);
@@ -1218,12 +1275,12 @@ pub fn lower(as: anytype, g: *const ir.Graph, dest: bc.Index, storage: *recovery
             if (s.backing != null) step.backing = @intCast(backing_base);
             if (step_index > 0 and direct_slot != step_index - 1 and sharesReceiver(steps[step_index - 1], s, @TypeOf(as.*).ssa_preserves_receiver))
                 step.prepared = true;
-            // Preserve the tagged result register for adjacent guards,
-            // address pinning and the slow path of the write barrier.
+            // Preserve the tagged result register for forwarding and pinning.
+            // A barrier can load its source in the cold block.
             if (s.op == .field and s.result != 0 and g.pinned(s.result) == null and forwarded == null) {
                 step.field_register = assignedRegister(g.sources.items[s.result], 0);
             }
-            if (s.op == .store and s.op.store.barrier == .none)
+            if (s.op == .store and forwarded == null)
                 step.field_register = assignedRegister(g.sources.items[s.y], 0);
             const early = if (header_body and s.op == .element)
                 elementProof(steps, step_index, steps[checked.? + 3])
@@ -1431,6 +1488,13 @@ pub fn lower(as: anytype, g: *const ir.Graph, dest: bc.Index, storage: *recovery
         if (g.pins_backing) try as.ssaPreserveBacking(backing_base, false);
         try as.ssaBailout(g.slots, bytes);
         try as.jumpTo(bc.none);
+    }
+    // The first realm switch permanently invalidates this assumption.
+    // Recompile with local checks on a later entry. Other misses keep
+    // the image and jump straight to the normal entry failure path.
+    if (realm_miss) |miss| {
+        as.resolveCall(miss);
+        try as.invalidateCaller();
     }
     for (entry.items) |at| as.resolveCall(at);
     if (g.pins_backing) try as.ssaPreserveBacking(backing_base, false);

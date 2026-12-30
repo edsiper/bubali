@@ -1118,6 +1118,11 @@ pub const Object = struct {
     pub fn contextOffset() u32 {
         return payloadOffset(.function) + @offsetOf(FunctionData, "context");
     }
+    /// Only for a known JS function, which always has indexed storage.
+    pub inline fn hasPrivateSlots(self: *const Object) bool {
+        std.debug.assert(self.header.storage == .function);
+        return @constCast(self).indexed().vector.items.len != 0;
+    }
     pub inline fn functionCode(self: *const Object) ?*bc.Code {
         if (self.header.storage != .function) return null;
         return self.data.function.code;
@@ -2122,6 +2127,29 @@ pub const Heap = struct {
         }
         self.publish(&o.header);
         return o.valueOf();
+    }
+
+    /// Construct a full-size record after the caller has checked the
+    /// layout and all field types. Publish it only after copying the slots.
+    pub inline fn fixedWideRecord(self: *Heap, proto: V, layout: *shapes.Layout, values: []const V, sparse: bool) !V {
+        try self.reserve(1);
+        const obj = &(try self.objects.create(&self.pages)).object;
+        std.debug.assert(layout.inline_capacity == shapes.record_capacity and shapes.inlineSlots(layout.id));
+        std.debug.assert(layout.names.len == values.len and values.len <= shapes.record_capacity);
+        obj.* = .{
+            .header = .{ .kind = .object, .storage = .record },
+            .proto = proto,
+            .data = .{ .ordinary = undefined },
+            .realm = self.realm,
+            .props = .{ .layout = layout },
+            .shape = layout.id,
+            .array_flags = .{ .sparse_indices = sparse },
+        };
+        const slots = obj.inlineSlots();
+        obj.props.storage = .{ .slots = slots.ptr };
+        @memcpy(slots[0..values.len], values);
+        self.publish(&obj.header);
+        return obj.valueOf();
     }
 
     inline fn allocateRecord(self: *Heap, proto: V, cached: *const shapes.Layout) !*Object {

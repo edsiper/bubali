@@ -110,8 +110,14 @@ pub fn PoolWithMetadata(comptime T: type, comptime Metadata: type) type {
             next: ?*Page = null,
             free: ?*Free = null,
             used: usize = 0,
-            cursor: usize = 0,
+            holes: usize = 0,
             meta: Metadata = .{},
+
+            // Each slot below the cursor is either live or on the free list.
+            // Allocating and releasing a contiguous suffix only changes used.
+            inline fn cursor(h: *const Header) usize {
+                return h.used + h.holes;
+            }
         };
         const capacity = (bytes - @sizeOf(Header)) / @sizeOf(T);
         const Page = struct {
@@ -168,11 +174,11 @@ pub fn PoolWithMetadata(comptime T: type, comptime Metadata: type) type {
             if (h.used == capacity) self.unlink(page);
             if (h.free) |node| {
                 h.free = node.next;
+                h.holes -= 1;
                 return @ptrCast(@alignCast(node));
             }
-            const slot = &page.slots[h.cursor];
-            h.cursor += 1;
-            return slot;
+            std.debug.assert(h.holes == 0);
+            return &page.slots[h.used - 1];
         }
 
         /// Reserve up to limit consecutive slots. A fragmented page with
@@ -187,7 +193,7 @@ pub fn PoolWithMetadata(comptime T: type, comptime Metadata: type) type {
             // Keep those holes for individual allocations if a contiguous
             // block is already resident. Use the pool's spare first, since
             // exactly one empty page may be on the available list.
-            if (page.info.cursor == capacity and limit >= 8) {
+            if (page.info.cursor() == capacity and limit >= 8) {
                 if (self.spare) |spare| {
                     page = spare;
                 } else if (source.resident() != 0) {
@@ -195,15 +201,14 @@ pub fn PoolWithMetadata(comptime T: type, comptime Metadata: type) type {
                 }
             }
             const h = &page.info;
-            if (h.cursor == capacity) return @as(*[1]T, @ptrCast(try self.create(source)));
-            const n = @min(capacity - h.cursor, limit);
+            if (h.cursor() == capacity) return @as(*[1]T, @ptrCast(try self.create(source)));
+            const n = @min(capacity - h.cursor(), limit);
             if (self.budget) |b| b.used += n * @sizeOf(T);
-            const start = h.cursor;
+            const start = h.cursor();
             if (h.used == 0) self.spare = null;
-            h.cursor += n;
             h.used += n;
             if (h.used == capacity) self.unlink(page);
-            return page.slots[start..h.cursor];
+            return page.slots[start..h.cursor()];
         }
 
         pub fn destroy(self: *Self, source: *Pages, ptr: *T) void {
@@ -221,17 +226,17 @@ pub fn PoolWithMetadata(comptime T: type, comptime Metadata: type) type {
             std.debug.assert(h.used != 0 and (address - @intFromPtr(&page.slots)) % @sizeOf(T) == 0);
             if (h.used == capacity) self.push(page);
             var removed: usize = 1;
-            if (@TypeOf(visitor) != void and &page.slots[h.cursor - 1] == ptr) {
-                const limit = @min(h.cursor, h.used);
-                removed += visitor.takeSuffix(page.slots[h.cursor - limit .. h.cursor - 1]);
-                std.debug.assert(removed <= limit);
-                h.cursor -= removed;
-                @memset(page.slots[h.cursor..][0..removed], undefined);
+            if (@TypeOf(visitor) != void and &page.slots[h.cursor() - 1] == ptr) {
+                const end = h.cursor();
+                removed += visitor.takeSuffix(page.slots[end - h.used .. end - 1]);
+                std.debug.assert(removed <= h.used);
+                @memset(page.slots[end - removed .. end], undefined);
             } else {
                 ptr.* = undefined;
                 const node: *Free = @ptrCast(ptr);
                 node.next = h.free;
                 h.free = node;
+                h.holes += 1;
             }
             h.used -= removed;
             if (self.budget) |b| b.release(removed * @sizeOf(T));
@@ -242,7 +247,7 @@ pub fn PoolWithMetadata(comptime T: type, comptime Metadata: type) type {
                     self.pages -= 1;
                 } else {
                     // Reopen the entire contiguous tail for the next batch.
-                    h.cursor = 0;
+                    h.holes = 0;
                     h.free = null;
                     self.spare = page;
                 }
