@@ -79,12 +79,22 @@ pub const Assembler = struct {
     pub fn position(self: *const Assembler) u32 {
         return @intCast(self.bytes.items.len);
     }
-    fn word(self: *Assembler, inst: u32) !void {
+    // Code generation appends many short runs. Share the growth
+    // path across instruction encodings and keep it out of the hot loop.
+    noinline fn growCode(self: *Assembler, n: usize) !void {
+        try self.bytes.ensureUnusedCapacity(self.allocator, n);
+    }
+
+    inline fn word(self: *Assembler, inst: u32) !void {
         // Any two instruction addresses must fit an unconditional B.
         if (self.bytes.items.len >= 0x07fffff0) return error.CodeTooLarge;
         var bytes: [4]u8 = undefined;
         std.mem.writeInt(u32, &bytes, inst, .little);
-        try self.bytes.appendSlice(self.allocator, &bytes);
+        if (self.bytes.capacity - self.bytes.items.len < 4) {
+            @branchHint(.unlikely);
+            try self.growCode(4);
+        }
+        self.bytes.appendSliceAssumeCapacity(&bytes);
     }
     fn loadImm(self: *Assembler, r: u32, bits: u64) !void {
         var first = true;
@@ -1933,6 +1943,10 @@ pub const Assembler = struct {
         try self.jump(.ne, bc.none);
     }
 
+    pub fn ssaCancelComparator(self: *Assembler) !void {
+        try self.memory(.strb, 31, 19, @offsetOf(@import("vm.zig").Frame, "reusable_comparator"));
+    }
+
     pub fn ssaBailout(self: *Assembler, slots: u16, bytes: u32) !void {
         try self.ssaInvoke(lowering.registerMask(slots), @intFromPtr(&recovery.bailout));
         try self.ssaStack(lowering.registers * 8 + bytes, false);
@@ -2661,6 +2675,19 @@ pub const Assembler = struct {
             if (@import("access_path.zig").Path.inherited(ins)) |path| return self.pathEntry(ins, path, misses);
         }
         const a = self.allocator;
+        // A stable static name can check the holder directly. The slot
+        // address is weak. Check the live holder's nonzero revision
+        // before loading its current value, even on a monomorphic site.
+        const link = ins.cache().?.prototype;
+        if (ins.e != 0 and link.revision != 0 and link.address != 0 and link.layout == 0 and !link.descriptor) {
+            try self.memory(.ldrw, 2, 0, @offsetOf(Object, "header") + @offsetOf(@import("value.zig").Header, "revision"));
+            try self.cmpImm(2, link.revision);
+            try misses.append(a, try self.branch(.ne));
+            try self.loadImm(0, link.address);
+            try self.memory(.ldr, 0, 0, 0);
+            try self.store(ins.a);
+            return;
+        }
         // A null layout selects the own dictionary. Otherwise check
         // the immediate prototype after guarding the receiver layout.
         const Cache = bc.PrototypeCache;
@@ -3507,6 +3534,54 @@ pub const Assembler = struct {
         try self.word(inst | rm(immediate_reg) | rn(reg) | reg);
     }
 
+    // V0..V3 accumulate every sixteenth byte. Put the seed in the
+    // final lane so its weight after the first group is exactly m^16.
+    // The validated bounds fit u32, so end - 16 can be compared as i64.
+    fn foldBytes(self: *Assembler, m: u32) !u32 {
+        const m2 = m *% m;
+        const m4 = m2 *% m2;
+        const m8 = m4 *% m4;
+        try self.word(0xd10041a2); // sub x2,x13,#16
+        try self.cmp(12, 2);
+        const short = try self.branch(.gt);
+        for (0..4) |i| try self.word(0x4f000400 | @as(u32, @intCast(i))); // movi vN.4s,#0
+        try self.word(0x4e1c1c23); // mov v3.s[3],w1
+        try self.word(0x9c000066); // ldr q6,pc+12
+        try self.word(0x9c0000c7); // ldr q7,pc+24
+        const start = try self.decisionJump();
+        for ([_]u32{ m4, m8, 0, m8 *% m8 }) |factor| try self.word(factor);
+        for ([_]u32{ m2 *% m, m2, m, 1 }) |factor| try self.word(factor);
+        self.here(start);
+
+        const head = self.position();
+        try self.word(0x3cec69e4); // ldr q4,[x15,x12]
+        var lane: u32 = 0;
+        while (lane < 4) : (lane += 1)
+            try self.word(0x4fa68800 | rn(lane) | lane); // mul vN.4s,vN.4s,v6.s[3]
+        try self.word(0x2f08a485); // ushll v5.8h,v4.8b,#0
+        try self.word(0x6f08a484); // ushll2 v4.8h,v4.16b,#0
+        try self.word(0x2e651000); // uaddw v0.4s,v0.4s,v5.4h
+        try self.word(0x6e651021); // uaddw2 v1.4s,v1.4s,v5.8h
+        try self.word(0x2e641042); // uaddw v2.4s,v2.4s,v4.4h
+        try self.word(0x6e641063); // uaddw2 v3.4s,v3.4s,v4.8h
+        try self.word(0x9100418c); // add x12,x12,#16
+        try self.cmp(12, 2);
+        self.patch(try self.branch(.le), head);
+
+        // Collapse the four groups with powers m^4 and m^8, then
+        // combine their lanes with the remaining powers m^3 to m^0.
+        try self.word(0x6f860001); // mla v1.4s,v0.4s,v6.s[0]
+        try self.word(0x6f860043); // mla v3.4s,v2.4s,v6.s[0]
+        try self.word(0x6fa60023); // mla v3.4s,v1.4s,v6.s[1]
+        try self.word(0x4ea79c63); // mul v3.4s,v3.4s,v7.4s
+        try self.word(0x4eb1b860); // addv s0,v3.4s
+        try self.word(0x1e260001); // fmov w1,s0
+        try self.cmp(12, 13);
+        const complete = try self.branch(.eq);
+        self.here(short);
+        return complete;
+    }
+
     pub fn reduceWords(self: *Assembler, p: @import("jit_word_reduction.zig"), kind: bc.Indexed, stats: u32) !void {
         // Validate the seed before reusing W1 as a 32-bit accumulator.
         try self.cmp(12, 13);
@@ -3519,6 +3594,7 @@ pub const Assembler = struct {
         const fraction = try self.branch(.ne);
         try self.word(0xaa0c03e5); // mov x5,x12
         const registers = [_]u32{ 3, 0, 6, 7 };
+        const complete = if (p.byteMultiplier(kind)) |m| try self.foldBytes(m) else null;
         const Words = @import("jit_word_reduction.zig");
         comptime std.debug.assert(registers.len == Words.max_constants);
         var constants: [Words.max_steps]u32 = undefined;
@@ -3596,6 +3672,7 @@ pub const Assembler = struct {
         try self.word(0x9100058c); // add x12,x12,#1
         try self.cmp(12, 13);
         self.patch(try self.branch(.lo), head);
+        if (complete) |at| self.here(at);
         try self.word((if (p.wide == null) convert else 0x9e620000) | rn(1) | total);
         try self.vectorProgress(p.counter, false, stats, 0);
         if (retry) |at| {

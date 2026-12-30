@@ -37,3 +37,36 @@
     }
     print(keys.size, [NaN, -0, 0, 0.5, 511, 512, -1, Infinity].map(x => "" + x).join());
 }());
+
+(function () {
+    "use strict";
+    let calls = 0;
+    function word(n) {
+        ++calls;
+        if (n === 53) throw new Error("stop");
+        if (n === 71 && typeof gc === "function") gc();
+        return String(n);
+    }
+    function join(a, b, n) {
+        return a + b + "…" + word(n) + "." + word(n + 1) + "/" + (n ? word(n + 2) : "") + "!";
+    }
+    const keys = new Map();
+    for (let i = 0; i < 1200; ++i) {
+        const n = i % 89;
+        const a = "x".repeat((13 * i) % 155), b = i % 3 ? "😀" : "";
+        let value;
+        try {
+            value = join(a, b, n);
+        } catch (e) {
+            if (e.message !== "stop" || n < 51 || n > 53) throw e;
+            continue;
+        }
+        const expected = [a, b, "…", n, ".", n + 1, "/", n ? n + 2 : "", "!"].join("");
+        if (value !== expected) throw new Error("chained strings");
+        if (i % 7 === 0) keys.set(value, expected);
+    }
+    for (const [key, expected] of keys) {
+        if (key !== expected || keys.get(expected) !== expected) throw new Error("published string");
+    }
+    print(calls, keys.size);
+})();

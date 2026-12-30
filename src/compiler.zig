@@ -877,6 +877,11 @@ const Compiler = struct {
         return try self.findBinding(name) orelse .{ .kind = .global, .index = try self.keyId(name) };
     }
 
+    fn markBoxed(self: *Compiler, index: Reg) Error!void {
+        while (self.boxed.items.len <= index) try self.boxed.append(self.a, false);
+        self.boxed.items[index] = true;
+    }
+
     /// Null for a name that no enclosing scope declares. Only the function
     /// which uses such a name needs a key for it.
     fn findBinding(self: *Compiler, name: Name) Error!?Reference {
@@ -895,10 +900,10 @@ const Compiler = struct {
             };
         }
         if (self.diag.meter) |m| if (self.outer) |site| try m.work(2 * site.outer.len);
-        if (self.outer) |site| for (site.outer, 0..) |item, i| if (eq(item.name, name)) return .{
+        if (self.outer) |site| for (site.outer, 0..) |item, i| if (eq(item.name(), name)) return .{
             .kind = .up,
             .index = @intCast(i),
-            .binding_name = if (item.lexical) item.name else "",
+            .binding_name = if (item.lexical) item.name() else "",
             .immutable = item.immutable,
             .immutable_module = item.immutable_module,
             .named_fn = item.named_fn,
@@ -907,10 +912,7 @@ const Compiler = struct {
             const outer = try parent.findBinding(name) orelse return null;
             if (outer.kind == .global) return null;
             const local = outer.kind == .local;
-            if (local) {
-                while (parent.boxed.items.len <= outer.index) try parent.boxed.append(parent.a, false);
-                parent.boxed.items[outer.index] = true;
-            }
+            if (local) try parent.markBoxed(outer.index);
             var index: Reg = @intCast(self.captures.items.len);
             if (self.diag.meter) |m| try m.work(self.captures.items.len);
             for (self.captures.items, 0..) |cap, j| {
@@ -1235,30 +1237,23 @@ const Compiler = struct {
             error.Unsupported => return null,
             error.OutOfMemory => return error.OutOfMemory,
         };
-        var child = Compiler{
-            .dialect = self.dialect,
-            .layout = self.layout,
-            .track_smi = false,
-            .a = a,
-            .out = self.out,
-            .source_text = self.source_text,
-            .diag = self.diag,
-            .filename = self.filename,
-            .kind = f.kind,
-            .strict = f.strict,
-            .parent = self,
-        };
+        var captures: std.ArrayList(bc.Capture) = .empty;
         var outer: std.ArrayList(lazy.Outer) = .empty;
         const names = analyzer.free.keys();
         // An unresolved private name is an error. Report it from the compiler
         // before this function has marked any binding as captured.
         for (names) |name| if (name.len != 0 and name[0] == '#' and !self.declares(name)) return null;
         for (names) |name| {
-            const ref = try child.findBinding(name) orelse continue;
-            std.debug.assert(ref.index == outer.items.len);
+            // Free names are unique, so each gets its own slot in order.
+            const ref = try self.findBinding(name) orelse continue;
+            if (ref.kind == .global) continue;
+            const local = ref.kind == .local;
+            if (local) try self.markBoxed(ref.index);
+            try captures.append(a, .{ .local = local, .index = ref.index });
             const kept = try self.keep(name);
             try outer.append(a, .{
-                .name = kept,
+                .ptr = kept.ptr,
+                .len = @intCast(kept.len),
                 .lexical = ref.binding_name.len != 0,
                 .immutable = ref.immutable,
                 .immutable_module = ref.immutable_module,
@@ -1284,6 +1279,10 @@ const Compiler = struct {
             .kind = f.kind,
             .module = self.module,
             .strict = f.strict,
+            // Direct entry may choose a tail-call slot before prepare()
+            // compiles the body. Materialization replaces this conservative
+            // flag with the result of markTailCalls.
+            .has_tail_calls = f.strict and !f.generator and !f.async_fn,
             .generator = f.generator,
             .async_fn = f.async_fn,
             .name = try self.keep(if (f.name.len != 0) f.name else inferred),
@@ -1293,7 +1292,7 @@ const Compiler = struct {
             .opaque_source = f.opaque_source,
             .simple_parameters = simpleParameters(f.params),
             .length = expectedArguments(f.params),
-            .captures = try self.out.dupe(bc.Capture, child.captures.items),
+            .captures = try self.out.dupe(bc.Capture, captures.items),
             .has_templates = analyzer.templates,
             .regs = 3,
             .insts = try self.out.dupe(Inst, &.{placeholder}),
@@ -1302,7 +1301,7 @@ const Compiler = struct {
     }
 
     fn declares(self: *Compiler, name: Name) bool {
-        if (self.outer) |site| for (site.outer) |item| if (eq(item.name, name)) return true;
+        if (self.outer) |site| for (site.outer) |item| if (eq(item.name(), name)) return true;
         var scope = self.matches(name);
         if (scope.next() != null) return true;
         return if (self.parent) |parent| parent.declares(name) else false;

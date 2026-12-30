@@ -91,12 +91,58 @@ pub fn pairEnd(code: *const bc.Code, pc: bc.Index, joins: []const bool) ?bc.Inde
     return last + 1;
 }
 
+// A non-suspending function can keep one unpublished prefix in its
+// frame across the evaluation of later operands. Exclude loops, locals
+// visible to eval or arguments, and paths which could revisit a prefix.
+pub fn privateChain(code: *const bc.Code, pc: bc.Index, end: bc.Index, joins: []const bool) ?bc.Index {
+    const ops_here = code.insts;
+    const slot = ops_here[pc].a;
+    if (code.generator or code.async_fn or code.eval_mode or ops_here.len > 768 or slot < 3 or code.isBoxed(slot) or code.regs > 256) return null;
+    switch (code.kind) {
+        .function, .arrow, .method => {},
+        else => return null,
+    }
+    for (ops_here, 0..) |op, i| {
+        if (op.handler != bc.none or op.evalScope() != null or op.tail) return null;
+        switch (op.op) {
+            .loop, .yield, .await_value => return null,
+            .jump => if (op.a <= i) return null,
+            .if_true, .if_false, .if_nullish, .if_not_nullish, .if_defined => if (op.b <= i) return null,
+            .declare_local, .init_local, .write_local => if (op.a == slot) return null,
+            else => {},
+        }
+    }
+    // A zero successor permits consuming a prefix, but not saving a new
+    // one. Every path from this site keeps the register private up to
+    // the same following pair. No branch may skip over that use.
+    var farthest = end;
+    for (ops_here[end..@min(ops_here.len, end + 128)], end..) |op, i| {
+        if (op.op == .add and op.a == slot and op.b == slot and op.c != slot and op.feedback == .string_add and
+            i >= farthest and pairEnd(code, @intCast(i), joins) != null) return @intCast(i);
+        switch (op.op) {
+            .jump => farthest = @max(farthest, op.a),
+            .if_true, .if_false, .if_nullish, .if_not_nullish, .if_defined => farthest = @max(farthest, op.b),
+            else => {},
+        }
+        if (op.a == slot or @import("jit_inline_live.zig").reads(op, slot)) return 0;
+    }
+    return 0;
+}
+
+pub fn growPair(ptr: *anyopaque, start: u64) callconv(.c) bc.Status {
+    return pairImpl(ptr, start, true);
+}
+
 /// Check every operand before committing either add. The original
 /// operations remain available for coercion, limits and long prefixes.
 pub fn pair(ptr: *anyopaque, start: u64) callconv(.c) bc.Status {
+    return pairImpl(ptr, start, false);
+}
+
+inline fn pairImpl(ptr: *anyopaque, start: u64, comptime chain: bool) bc.Status {
     const f: *rt.Frame = @ptrCast(@alignCast(ptr));
     if (f.fuel_limited or f.vm.heap.budget != null) return .deopt;
-    const pc: bc.Index = @intCast(start);
+    const pc: bc.Index = @truncate(start);
     const first = f.code.insts[pc];
     const middle = f.code.insts[pc + 1];
     const regs = f.registers;
@@ -111,16 +157,29 @@ pub fn pair(ptr: *anyopaque, start: u64) callconv(.c) bc.Status {
     if (!x.isString() or !y.isString() or !z.isString()) return .deopt;
     const String = @import("value.zig").String;
     f.pc = pc;
-    const output = f.vm.heap.joinThree(x.ptr(String), y.ptr(String), z.ptr(String)) catch |err| {
+    const next: bc.Index = @intCast(start >> 32);
+    // A nested chain, a side exit or a resumed frame can abandon
+    // the pending prefix. Check both ownership and the exact consumer.
+    const reuse = chain and f.pending_value.is(x) and f.resume_reg == pc;
+    if (chain) f.pending_value = V.undef;
+    const output = (if (reuse)
+        f.vm.heap.extendThree(x.ptr(String), y.ptr(String), z.ptr(String))
+    else
+        f.vm.heap.joinThree(x.ptr(String), y.ptr(String), z.ptr(String), chain and next != 0)) catch |err| {
         f.failure = err;
         return .failed;
     } orelse return .deopt;
+    if (chain and next != 0) {
+        f.resume_reg = next;
+        f.pending_value = output;
+    }
     if (middle.op != .add) regs[middle.a] = z;
     regs[first.a] = output;
     f.needs_poll = true;
     if (f.vm.options.inline_counters) {
         f.vm.stats.string_adds += 2;
         f.vm.stats.string_pairs += 1;
+        if (reuse) f.vm.stats.string_appends += 1;
     }
     return .done;
 }

@@ -36,11 +36,16 @@ pub const Deferred = struct {
 
 /// A captured binding, in the same order as the function's capture list.
 pub const Outer = struct {
-    name: Name,
+    ptr: [*]const u8,
+    len: u32,
     lexical: bool,
     immutable: bool,
     immutable_module: bool,
     named_fn: bool,
+
+    pub fn name(item: Outer) Name {
+        return item.ptr[0..item.len];
+    }
 };
 
 /// (function(){...})(...), or the same through call and apply.

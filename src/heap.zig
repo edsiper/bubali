@@ -2479,6 +2479,14 @@ pub const Heap = struct {
     }
 
     noinline fn freshString(self: *Heap, bytes: Name, comptime symbol: bool) !V {
+        // Repeated medium-sized captures own their bytes. Keep a weak
+        // candidate until the next collection and check the entire span.
+        const bucket = if (!symbol and bytes.len < 128) blk: {
+            const key = std.hash.Wyhash.hash(0, bytes);
+            const entry = &self.small_strings[1280 + (key & 255)];
+            if (entry.*) |hit| if (std.mem.eql(u8, bytes, hit.data)) return V.ref(.string, hit);
+            break :blk entry;
+        } else null;
         try self.reserve(1);
         const s = try self.strings.create(&self.pages);
         errdefer self.strings.destroy(&self.pages, s);
@@ -2488,6 +2496,7 @@ pub const Heap = struct {
         if (!s.isInline()) self.external_since_gc +|= bytes.len;
         if (symbol) try self.symbols.putNoClobber(self.a, s.data, V.ref(.symbol, s)) else try s.index(self.payloadAllocator());
         self.publish(&s.header);
+        if (bucket) |entry| entry.* = s;
         return V.ref(if (symbol) .symbol else .string, s);
     }
 
@@ -2590,25 +2599,9 @@ pub const Heap = struct {
             self.external_since_gc +|= try s.extend(alloc, tail.data, units);
             return left;
         }
-        if (n <= val.String.inline_capacity) {
-            @memcpy(s.storage.small[before..n], tail.data);
-            s.data = s.storage.small[0..n];
-        } else {
-            const data = if (s.isInline()) blk: {
-                const fresh = try alloc.alloc(u8, n);
-                @memcpy(fresh[0..before], s.data);
-                s.storage = .{ .large = .{} };
-                self.external_since_gc +|= n;
-                break :blk fresh;
-            } else blk: {
-                std.debug.assert(s.storage.large.source.buffer == null);
-                const grown = try alloc.realloc(@constCast(s.data), n);
-                self.external_since_gc +|= tail.data.len;
-                break :blk grown;
-            };
-            @memcpy(data[before..], tail.data);
-            s.data = data;
-        }
+        const data = try self.growPrivate(s, n);
+        @memcpy(data[before..], tail.data);
+        s.data = data;
         s.length = units;
         return left;
     }
@@ -2638,10 +2631,10 @@ pub const Heap = struct {
     /// Two consecutive additions can produce one short flat string.
     /// Preserve the normal short-string cache and let long strings use
     /// append buffers so repeated growth stays amortized linear.
-    pub fn joinThree(self: *Heap, a: *const val.String, b: *const val.String, c: *const val.String) !?V {
+    pub fn joinThree(self: *Heap, a: *const val.String, b: *const val.String, c: *const val.String, private: bool) !?V {
         const size = a.data.len + b.data.len + c.data.len;
         if (size > 128) return null;
-        if (size <= val.String.inline_capacity) {
+        if (!private and size <= val.String.inline_capacity) {
             var small: [val.String.inline_capacity]u8 = undefined;
             copyThree(small[0..size], a.data, b.data, c.data);
             return try self.shortString(small[0..size], a.length + b.length + c.length);
@@ -2652,9 +2645,43 @@ pub const Heap = struct {
         const data = try s.allocate(self.payloadAllocator(), size, false);
         errdefer s.deinit(self.payloadAllocator());
         copyThree(data, a.data, b.data, c.data);
-        self.external_since_gc +|= size;
+        if (!s.isInline()) self.external_since_gc +|= size;
         try s.indexLength(self.payloadAllocator(), a.length + b.length + c.length);
         self.publish(&s.header);
+        return V.ref(.string, s);
+    }
+
+    // Only the active frame has a reference to this unpublished prefix.
+    // At up to 128 bytes it is either ASCII or shorter than the threshold
+    // for a UTF-16 index. On allocation failure the prefix stays intact.
+    inline fn growPrivate(self: *Heap, s: *val.String, n: usize) ![]u8 {
+        std.debug.assert(self.budget == null and n >= s.data.len and n <= 128);
+        std.debug.assert(s.header.kind == .string and s.header.revision == 0);
+        if (n <= val.String.inline_capacity) return s.storage.small[0..n];
+        const alloc = self.payloadAllocator();
+        if (s.isInline()) {
+            const data = try alloc.alloc(u8, n);
+            @memcpy(data[0..s.data.len], s.data);
+            s.storage = .{ .large = .{} };
+            self.external_since_gc +|= n;
+            return data;
+        }
+        std.debug.assert(s.storage.large.source.buffer == null);
+        const data = try alloc.realloc(@constCast(s.data), n);
+        self.external_since_gc +|= n - s.data.len;
+        return data;
+    }
+
+    pub fn extendThree(self: *Heap, s: *val.String, b: *const val.String, c: *const val.String) !?V {
+        const before = s.data.len;
+        const size = before + b.data.len + c.data.len;
+        if (size > 128) return null;
+        std.debug.assert(s != b and s != c);
+        const data = try self.growPrivate(s, size);
+        @memcpy(data[before..][0..b.data.len], b.data);
+        @memcpy(data[before + b.data.len ..], c.data);
+        s.data = data;
+        s.length += b.length + c.length;
         return V.ref(.string, s);
     }
 

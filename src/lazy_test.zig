@@ -455,3 +455,41 @@ test "polymorphic calls can reuse guarded return expressions without installing 
         } else try testing.expectEqual(0, vm.stats.leaf_calls);
     }
 }
+
+test "the first direct job entry can transfer from a deferred strict body" {
+    if (!bc.supported) return error.SkipZigTest;
+    var vm = try Engine.init(testing.allocator, .{});
+    defer vm.deinit();
+    const forward = try vm.eval(
+        \\function finish(x) { return x + 1; }
+        \\function forward(x) {
+        \\    "use strict";
+        \\    return finish(x + 1);
+        \\}
+        \\forward
+    , "first-transfer.js");
+    const code = Object.from(forward).functionCode().?;
+    try testing.expect(code.deferred() != null);
+    const before = vm.stats.tail_calls;
+    const result = try @import("execution.zig").jobCallback(&vm, forward, &.{V.int(40)});
+    try testing.expect(result.is(V.int(42)));
+    try testing.expect(code.deferred() == null);
+    try testing.expect(code.has_tail_calls);
+    try testing.expectEqual(before + 1, vm.stats.tail_calls);
+    try testing.expect(vm.tail_roots == null);
+    try testing.expectEqual(0, vm.call_depth);
+
+    // Reflect.apply takes a direct call path from a running JS frame.
+    // A cold wrapper must disappear from the reflected stack too.
+    const caller = try vm.eval(
+        \\function target() { return target.caller === drive; }
+        \\function wrapper(x) {
+        \\    "use strict";
+        \\    return target(x + 1);
+        \\}
+        \\function drive() { return Reflect.apply(wrapper, null, [1]); }
+        \\drive()
+    , "first-caller.js");
+    try testing.expect(caller.is(V.yes));
+    try testing.expectEqual(before + 2, vm.stats.tail_calls);
+}

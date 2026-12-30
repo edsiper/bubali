@@ -16,6 +16,8 @@ total: u8,
 kind: bc.Indexed,
 unsigned: bool,
 exact_item: bool = false,
+// The vector path must preserve the scalar loop's pinned inputs.
+live_slots: u8 = 0,
 items: u8 = 0,
 len: u8 = 0,
 steps: [max_steps]Step = undefined,
@@ -112,8 +114,10 @@ pub fn analyze(src: *const loop.Plan) ?Plan {
 
     var total: u8 = invalid;
     var count: u8 = 0;
+    var live_slots: u8 = 0;
     for (src.nodes[0..src.len], 0..) |n, i| {
         if (n.projected) return null;
+        if (n.pinned() and n.slot != invalid) live_slots = @max(live_slots, n.slot + 1);
         if (n.op == .get) {
             // Multiple reads may be shared only after proving these are
             // plain dense slots. In particular, typed views can be shared.
@@ -126,7 +130,13 @@ pub fn analyze(src: *const loop.Plan) ?Plan {
     }
     if (total == invalid or count == 0) return null;
     const update = src.nodes[total].next;
-    var p = Plan{ .counter = src.nodes[index].slot, .total = src.nodes[total].slot, .kind = region.kind, .unsigned = src.nodes[update].op == .ushr };
+    var p = Plan{
+        .counter = src.nodes[index].slot,
+        .total = src.nodes[total].slot,
+        .kind = region.kind,
+        .unsigned = src.nodes[update].op == .ushr,
+        .live_slots = live_slots,
+    };
     var used = std.StaticBitSet(loop.max_nodes).empty;
     used.set(src.comparison);
     used.set(step);
@@ -215,6 +225,20 @@ pub fn analyze(src: *const loop.Plan) ?Plan {
         }
     }
     return p;
+}
+
+/// Return m for a checked update of the form (state * m + byte) | 0.
+/// An unsigned conversion works too. Earlier analysis proved the
+/// product exact or explicitly truncated. Reordering is valid modulo
+/// 2^32 only when the final step actually narrows without changing bits.
+pub fn byteMultiplier(p: *const Plan, kind: bc.Indexed) ?u32 {
+    if ((kind != .ascii and kind != .uint8) or p.wide != null or p.len != 3) return null;
+    const product = p.steps[0];
+    const sum = p.steps[1];
+    const cast = p.steps[2];
+    if (product.op != .mul or sum.op != .add or sum.constant != null or sum.immediate() != null or
+        cast.constant == null or cast.immediate() != null) return null;
+    return product.constant;
 }
 
 pub fn emit(p: Plan, backend: anytype, stats: u32) !void {

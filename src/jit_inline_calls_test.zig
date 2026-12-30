@@ -1894,3 +1894,46 @@ test "SSA entry handles a first realm switch inside a getter and subsequent call
     try std.testing.expect(vm.switched_realm);
     try std.testing.expectEqualStrings("32,4,80,323200,337600", late.bytes());
 }
+
+test "SSA sort wrappers stop reusing captures on an inline exit" {
+    if (!bc.supported) return error.SkipZigTest;
+    var vm = try rt.Engine.init(std.testing.allocator, .{});
+    defer vm.deinit();
+    const wrapper = try vm.eval(
+        \\const rows=Array.from({length:79},(_,id)=>({keys:[id*31%13,id],id}));
+        \\function byKey(a,b,signs){
+        \\  const x=a.keys,y=b.keys;
+        \\  for(let i=0;i<x.length;++i){
+        \\    if(x[i]<y[i])return -signs[i];
+        \\    if(x[i]>y[i])return signs[i];
+        \\  }
+        \\  return 0;
+        \\}
+        \\const compare=(function(){
+        \\  let current=byKey, direction=[1,1], calls=0;
+        \\  function wrapper(a,b){return current(a,b,direction)}
+        \\  for(let i=0;i<40;++i)rows.slice().sort(wrapper);
+        \\  wrapper.test=function(){
+        \\    const input=rows.slice();
+        \\    input[17]={id:17,get keys(){
+        \\      direction=[-1,-1];
+        \\      current=function(a,b,s){++calls; return -byKey(a,b,s)};
+        \\      return rows[17].keys;
+        \\    }};
+        \\    const out=input.sort(wrapper);
+        \\    return calls>0 && out.every((x,i)=>!i||byKey(out[i-1],x,[1,1])<0);
+        \\  };
+        \\  return wrapper;
+        \\})();
+        \\compare
+    , "sort-wrapper.js");
+    const code = @import("heap.zig").Object.from(wrapper).functionCode().?;
+    const storage = code.optimized.?.inline_data.?;
+    try std.testing.expect(storage.comparator_call != bc.none);
+    try vm.collect();
+    const before = vm.stats.inline_bailouts;
+    const result = try vm.eval("compare.test()", "sort-wrapper-exit.js");
+    try std.testing.expect(result.is(bc.Value.yes));
+    try std.testing.expect(vm.stats.inline_bailouts > before);
+    try std.testing.expectEqual(0, vm.stats.fallbacks);
+}

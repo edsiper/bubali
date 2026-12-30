@@ -5480,6 +5480,28 @@ test "character maps honor execution and heap limits" {
     try std.testing.expectEqual(0, capped.stats.string_maps);
 }
 
+test "chained additions grow only an unpublished temporary" {
+    if (!jit_supported) return error.SkipZigTest;
+    var e = try Engine.init(std.testing.allocator, .{ .threshold = 4 });
+    defer e.deinit();
+    const result = try e.eval(
+        \\let calls=0;
+        \\function next(n) { ++calls; return String(n); }
+        \\function join(a,b,n) { return a+b+"é"+next(n)+"."+next(n+1)+"!"; }
+        \\const keys = new Map();
+        \\for (let i=0; i<96; ++i) {
+        \\  const a="x".repeat(i%40);
+        \\  const value=join.call(null,a,"🙂",i);
+        \\  const expected=[a,"🙂","é",i,".",i+1,"!"].join("");
+        \\  if(value!==expected)throw Error("growth");
+        \\  keys.set(value,i);
+        \\}
+        \\calls+":"+keys.get("🙂é80.81!")
+    , "chained-additions.js");
+    try std.testing.expectEqualStrings("192:80", result.bytes());
+    try std.testing.expect(e.stats.string_appends > 80);
+}
+
 test "two short string additions commit a single result and guard before conversion" {
     if (!jit_supported) return error.SkipZigTest;
     var e = try Engine.init(std.testing.allocator, .{ .threshold = 4 });
@@ -7634,6 +7656,44 @@ test "inlined keyed calls reload captured cells across closures and collection" 
     try std.testing.expectEqual(0, e.stats.fallbacks);
 }
 
+test "polymorphic calls can use a checked heap entry before training a captured key" {
+    if (!jit_supported) return error.SkipZigTest;
+    var e = try Engine.init(std.testing.allocator, .{});
+    defer e.deinit();
+    const value = try e.eval(
+        \\function read(k) {
+        \\  const f = o => o == null ? -1 : o[k];
+        \\  f.change = replacement => k = replacement;
+        \\  return f;
+        \\}
+        \\function other(o) { return o.id }
+        \\function call(f, o) { return f(o) }
+        \\function prime(o, k) { return o[k] }
+        \\const first = read("id"), second = read("price"), row = {id:11, price:7};
+        \\let sum = 0;
+        \\for (let i=0; i<128; ++i) {
+        \\  prime(row, i&1 ? "id" : "price");
+        \\  sum += call(i&1 ? first : other, row);
+        \\}
+        \\for (let i=0; i<256; ++i) sum += call(i&1 ? first : second, row);
+        \\sum
+    , "keyed-polymorphic.js");
+    try std.testing.expectEqual(3712, value.asNum());
+    try std.testing.expect(e.stats.keyed_calls > 200);
+    try e.collect();
+    const changed = try e.eval(
+        \\const log = [call(first,null)];
+        \\first.change("price");
+        \\log.push(call(first,row));
+        \\first.change({toString(){log.push("convert");return "id"}});
+        \\Object.defineProperty(row,"id",{get(){log.push("get");return 17}});
+        \\log.push(call(first,row));
+        \\log.join()
+    , "keyed-polymorphic-exit.js");
+    try std.testing.expectEqualStrings("-1,7,convert,get,17", changed.bytes());
+    try std.testing.expectEqual(0, e.stats.fallbacks);
+}
+
 test "inlined keyed calls require the actual parameter, code and object guards" {
     if (!jit_supported) return error.SkipZigTest;
     var e = try Engine.init(std.testing.allocator, .{ .threshold = 6 });
@@ -8067,6 +8127,24 @@ test "word reductions keep signed and unsigned carriers in native registers" {
     , "word-reductions.js");
     try std.testing.expectEqualStrings("7:-508997185/-1823052/2001207296/4293873285/2147483626/-104632375/283235387/9135313/-194370996|7:-508997185/-1823052/2001207296/4293873285/2147483626/-104632375/283235387/9135313/-194370996", result.bytes());
     try std.testing.expect(e.stats.word_reductions > 6200);
+    try std.testing.expectEqual(0, e.stats.fallbacks);
+}
+
+test "word reductions handle exact byte blocks and scalar tails" {
+    if (!jit_supported) return error.SkipZigTest;
+    var e = try Engine.init(std.testing.allocator, .{ .threshold = 4 });
+    defer e.deinit();
+    const result = try e.eval(
+        \\function fold(a,i,n,h){for(;i<n;i++)h=(Math.imul(h,127)+a[i])|0;return h}
+        \\function digit(s,i,n,h){for(;i<n;i++)h=(Math.imul(h,65537)+s.charCodeAt(i))>>>0;return h}
+        \\const bytes=new Uint8Array(145).subarray(1,141);
+        \\bytes.fill(255);
+        \\const text="012AbCd".repeat(20);
+        \\for(let i=0;i<80;i++){fold(bytes,1,130,-1);digit(text,3,132,9)}
+        \\[fold(bytes,2,130,-1),fold(bytes,1,130,-1),digit(text,4,132,9),digit(text,3,132,9)].join()
+    , "byte-blocks.js");
+    try std.testing.expectEqualStrings("1612718079,-1343233920,2232885816,2778735225", result.bytes());
+    try std.testing.expect(e.stats.word_reductions > 19000);
     try std.testing.expectEqual(0, e.stats.fallbacks);
 }
 

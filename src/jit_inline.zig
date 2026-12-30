@@ -5151,6 +5151,44 @@ pub const Graph = struct {
         return site;
     }
 
+    // A conditional own-property check can lead to a compact update
+    // or to initialization of a missing property. Only retry the
+    // untouched outer call when the entire prefix is replayable.
+    fn creationBranch(g: *Graph) bool {
+        var at = g.cursor;
+        var split: Id = none;
+        var predicate: Id = undef;
+        while (at != none) : (at = g.steps.items[at].prev) {
+            const step = &g.steps.items[at];
+            if (step.alternate != null or step.insertion != null) return false;
+            switch (step.op) {
+                .join => |j| {
+                    if (split != none or j.edges.next != null or j.edges.condition != .no) return false;
+                    split = at;
+                    predicate = j.edges.predicate;
+                },
+                .builtin_op => |kind| {
+                    if (split == none or predicate != step.result) return false;
+                    switch (kind) {
+                        .own_method, .own_call, .has_own => {},
+                        else => return false,
+                    }
+                    const base = if (kind == .own_method) step.x else step.y;
+                    const key = if (kind == .own_method) step.y else step.z;
+                    for (g.steps.items[at + 1 .. split]) |s| {
+                        if (s.op == .keyed and s.x == base and s.y == key and !s.enumeratedRead()) {
+                            predicate = none;
+                            break;
+                        }
+                    } else return false;
+                },
+                .target, .builtin, .property, .field, .captured, .object, .reference, .lexical, .global => {},
+                else => return false,
+            }
+        }
+        return split != none and predicate == none;
+    }
+
     /// A nested polymorphic site dispatches on the evaluated callee. Each
     /// arm starts with exactly the same dominating proofs and memory state.
     /// Only a miss of every trained target resumes the parent at the call.
@@ -5485,6 +5523,13 @@ pub const Graph = struct {
             const b = ins.b;
             const optional = (pending != 0 or ret != null) and code.hasFeedback();
             const instruction = &code.insts[f.pc];
+            if (optional and depth == 1 and parent == null and g.loops == 0 and natural == null and !g.tier_controls and
+                site.op == .call and !site.tail and site.handler == bc.none and ins.op == .array and g.creationBranch())
+            {
+                try g.append(.{ .op = .exit });
+                active = false;
+                continue;
+            }
             // Prefer complete coverage. Only consider an exit if the
             // original build really failed at this call. A caller with
             // backedges has no comparable activation count.

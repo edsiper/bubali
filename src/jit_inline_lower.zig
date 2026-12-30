@@ -823,6 +823,7 @@ fn shareRealmGuard(as: anytype, g: *const ir.Graph, steps: []const ir.Step) bool
 }
 
 pub fn lower(as: anytype, g: *const ir.Graph, dest: bc.Index, storage: *recovery.Storage, success: *std.ArrayList(u32), loaded: bool) !void {
+    const comparator = storage.comparator_call != bc.none and storage.comparator_call == g.pc;
     std.debug.assert(!as.ssa_pins);
     as.ssa_pins = g.receivers[0] != 0 or g.entry_slots != null;
     defer as.ssa_pins = false;
@@ -1486,6 +1487,7 @@ pub fn lower(as: anytype, g: *const ir.Graph, dest: bc.Index, storage: *recovery
         }
         for (pads.items) |at| as.resolveCall(at);
         if (g.pins_backing) try as.ssaPreserveBacking(backing_base, false);
+        if (comparator) try as.ssaCancelComparator();
         try as.ssaBailout(g.slots, bytes);
         try as.jumpTo(bc.none);
     }
@@ -1499,6 +1501,7 @@ pub fn lower(as: anytype, g: *const ir.Graph, dest: bc.Index, storage: *recovery
     for (entry.items) |at| as.resolveCall(at);
     if (g.pins_backing) try as.ssaPreserveBacking(backing_base, false);
     try as.ssaStack(bytes, false);
+    if (comparator) try as.ssaCancelComparator();
     storage.stats.merge(g.statistics());
 }
 

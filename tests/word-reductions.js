@@ -65,3 +65,27 @@
     try {result=fold("abcd");} finally {Math.imul=mul;String.prototype.charCodeAt=char;}
     print(result,log.join(":"));
 })();
+
+// Misaligned views, full groups and tails on either side of a group
+// boundary. The signed byte multipliers include the two extreme cases.
+(function () {
+    const bytes = new Uint8Array(145).subarray(3, 140);
+    for (let i = 0; i < bytes.length; ++i) bytes[i] = (i & 4) ? 255 : 149 * i + 31;
+    const ascii = String.fromCharCode(...bytes.map(x => x & 127));
+    const wide = "a\0\ud800𝓐é€".repeat(20);
+    for (const m of [-129, -128, -1, 0, 1, 127, 128, 65537]) {
+        for (const read of ["s[i]", "s.charCodeAt(i)", "s.codePointAt(i)"]) {
+            const source = read === "s[i]" ? bytes : ascii;
+            const fold = Function("s,i,n,h", "for(;i<n;++i)h=(Math.imul(h," +
+                m + ")+" + read + ")" + (m < 0 ? "|0" : ">>>0") + ";return h");
+            for (let i = 0; i < 64; ++i) fold(source, 3, 131, i);
+            const results = [];
+            for (const n of [0, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 129]) {
+                const h = fold(source, 3, 3 + n, n ? (m < 0 ? -2147483648 : 4294967295) : -0);
+                results.push(Object.is(h, -0) ? "-0" : h);
+            }
+            if (source === ascii) results.push(fold(wide, 1, 133, 7));
+            print(m, read, results.join());
+        }
+    }
+})();

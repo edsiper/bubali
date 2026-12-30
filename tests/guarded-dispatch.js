@@ -106,3 +106,122 @@ Object.defineProperty(Slot.prototype, "key", {
 const fresh = batch(200);
 print(writes.length, writes[9][0] === fresh, writes[9][2],
       writes[0][1] !== writes[1][1], writes[9][1] === fresh.list.values);
+
+// A sort wrapper may keep its target and captures until a guard misses.
+// Resume with the original arguments, then observe new captures even
+// when the change occurs in a getter or during result conversion.
+(function () {
+    const rows = Array.from({length: 79}, (_, id) => ({keys: [id * 31 % 13, id], id}));
+    function byKey(a, b, signs) {
+        const x = a.keys, y = b.keys;
+        for (let i = 0; i < x.length; ++i) {
+            if (x[i] < y[i]) return -signs[i];
+            if (x[i] > y[i]) return signs[i];
+        }
+        return 0;
+    }
+    const ascending = [1, 1];
+    const reference = rows.slice().sort((a, b) => byKey(a, b, ascending));
+    function exercise(mode) {
+        let fn = byKey, direction = ascending, changed = false, resumed = false;
+        function wrapper(a, b) { return fn(a, b, direction) }
+        function sorted(values) {
+            const out = values.sort(wrapper);
+            if (!out.every((x, i) => x.id === reference[i].id)) throw Error("bad order");
+        }
+        for (let i = 0; i < 40; ++i) sorted(rows.slice());
+        function change() {
+            if (changed) return;
+            changed = true;
+            direction = [1, 1];
+            fn = function (a, b, signs) {
+                if (signs !== direction || arguments.length !== 3) throw Error("stale arguments");
+                resumed = true;
+                return byKey(a, b, signs);
+            };
+            if (typeof gc === "function") gc();
+            if (mode === "throw") throw rows;
+        }
+        const input = rows.slice();
+        if (mode === "convert") {
+            fn = (a, b, signs) => ({valueOf() { change(); return byKey(a, b, signs) }});
+        } else {
+            input[17] = {id: 17, get keys() { change(); return rows[17].keys }};
+        }
+        try {
+            sorted(input);
+            if (mode === "throw" || !resumed) throw Error("expected callback");
+        } catch (e) {
+            if (mode !== "throw" || e !== rows) throw e;
+        }
+        sorted(rows.slice());
+        print(mode, changed, resumed);
+    }
+    for (const mode of ["get", "throw", "convert"]) exercise(mode);
+})();
+
+// A missing key takes the array creation branch. Replaying an earlier
+// counter update, trap or conversion would change the totals.
+(function () {
+    const has = Object.prototype.hasOwnProperty;
+    let reads = 0, writes = 0, probes = 0, updates = 0, conversions = 0;
+    function add(bag, key, item) {
+        if (has.call(bag, key)) bag[key].push(item);
+        else bag[key] = [item];
+    }
+    function counted(bag, key, item) {
+        updates++;
+        if (Object.hasOwn(bag, key)) bag[key].push(item);
+        else bag[key] = [item];
+    }
+    function group(insert, bag, key, count) {
+        for (let i = 0; i < count; i++) insert(bag, key, i);
+    }
+    const bag = {x: []};
+    group(add, bag, "x", 1200);
+    delete bag.x;
+    Object.setPrototypeOf(bag, {x: [17]});
+    group(add, bag, "x", 2);
+    print(bag.x.join(), Object.getPrototypeOf(bag).x.join());
+
+    const proxy = new Proxy(bag, {
+        getOwnPropertyDescriptor(o, k) { probes++; return Reflect.getOwnPropertyDescriptor(o, k); },
+        get(o, k) { reads++; return o[k]; },
+        set(o, k, v) { writes++; o[k] = v; return true; }
+    });
+    group(add, proxy, "y", 4);
+    group(counted, bag, "x", 1200);
+    delete bag.x;
+    group(counted, proxy, "x", 3);
+    const key = { toString() { conversions++; return "y"; } };
+    add(bag, key, 12);
+    print(bag.x.join(), bag.y.join(), probes, reads, writes, updates, conversions);
+})();
+
+// Keep the receiver layout while changing the holder, its descriptors
+// and the constructor's own prototype slot.
+(function () {
+    function Item() {}
+    function read(o) { return o.cost; }
+    function proto(fn) { return fn.prototype; }
+    const first = Item.prototype;
+    first.cost = 7;
+    const item = new Item();
+    let total = 0, hits = 0;
+    for (let i = 0; i < 600; i++) {
+        total += read(item);
+        if (proto(Item) !== first) throw new Error("wrong initial prototype");
+    }
+    Item.prototype = {cost: 31};
+    first.cost = 11;
+    total += read(item);
+    Object.setPrototypeOf(item, proto(Item));
+    total += read(item);
+    Object.defineProperty(first, "cost", {
+        get() { hits++; return this === item ? 17 : 0; }
+    });
+    Object.setPrototypeOf(item, first);
+    total += read(item);
+    delete first.cost;
+    print(total, hits, read(item), read(new Item()));
+})();

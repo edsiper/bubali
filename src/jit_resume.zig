@@ -173,6 +173,7 @@ pub const GlobalWrite = struct { cache: *bc.GlobalCache, name: []const u8 };
 pub const Storage = struct {
     arena: std.heap.ArenaAllocator,
     stats: Statistics = .{},
+    comparator_call: bc.Index = bc.none,
     writers: std.ArrayList(GlobalWrite) = .empty,
     series: std.ArrayList(*@import("jit_series.zig").Program) = .empty,
 

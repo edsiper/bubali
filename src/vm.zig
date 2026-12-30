@@ -545,6 +545,7 @@ pub const Frame = struct {
     failure: ?Error = null,
     // A suspended function carries its yield or await value here.
     // In non-suspending functions this roots a private string builder.
+    // For chained additions resume_reg identifies its next bytecode use.
     pending_value: V = V.undef,
     await_immediate: bool = false,
     resume_reg: bc.Index = 0,
@@ -561,6 +562,7 @@ pub const Frame = struct {
     deopt_requested: bool = false,
     fuel_limited: bool = false,
     inline_allowed: bool = false,
+    reusable_comparator: bool = false,
     managed: bool = false,
     needs_poll: bool = true,
     // Keep temporary native state together and apart from initialized

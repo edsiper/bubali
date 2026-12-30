@@ -214,6 +214,34 @@ const Assembler = if (builtin.cpu.arch == .aarch64) @import("jit_arm64.zig").Ass
 const Error = error{ OutOfMemory, CodeTooLarge, InvalidBranch, Unavailable };
 extern fn __clear_cache(start: usize, end: usize) callconv(.c) void;
 
+// A sort can reuse a frame for (x, y) => fn(x, y, ...captures).
+// Only parameter and capture loads precede the call. No step may
+// publish a change or invoke JS without first cancelling reuse.
+fn reusableComparator(code: *const bc.Code, args: @import("jit_parameters.zig"), pc: Index, g: *const @import("jit_inline.zig").Graph) bool {
+    const call = code.insts[pc];
+    if (g.next_pc != bc.none or call.handler != bc.none or call.evalScope() != null or
+        args.count != 2 or pc + 1 >= code.insts.len or call.op != .call or call.tail or call.c != bc.none or
+        call.a < 5 or call.b < 5 or call.d != call.b + 1 or call.e < 2 or args.end + 1 + call.e != pc or
+        code.insts[pc + 1].op != .ret or code.insts[pc + 1].a != call.a or
+        (call.a >= call.b and call.a < call.d + call.e)) return false;
+    for (code.insts[args.end..pc], 0..) |load, i| {
+        if (load.a != call.b + i or load.handler != bc.none or load.evalScope() != null) return false;
+        switch (i) {
+            1, 2 => if (load.op != .read_local or load.b != i + 2) return false,
+            else => if (load.op != .read_up) return false,
+        }
+    }
+    for (g.steps.items) |step| {
+        if (step.insertion != null or step.alternate != null) return false;
+        switch (step.op) {
+            .target, .field, .captured, .dense_guard, .header, .elided, .arithmetic, .compare, .edge, .element, .number, .join, .verified_call, .number_truth, .string, .strict, .exit, .back => {},
+            else => return false,
+        }
+    }
+    for (g.sources.items) |src| if (src == .input and (src.input < call.b or src.input >= call.d + call.e)) return false;
+    return true;
+}
+
 fn testBranch(code: *const bc.Code, joins: []const bool, pc: usize) ?bc.Inst {
     if (pc + 2 >= code.insts.len or joins[pc + 1]) return null;
     const cmp = code.insts[pc];
@@ -232,10 +260,11 @@ fn testBranch(code: *const bc.Code, joins: []const bool, pc: usize) ?bc.Inst {
 const Workspace = struct {
     const Arena = std.heap.ArenaAllocator;
     const Phase = enum { emission, analysis };
-    const retained_bytes = 512 * 1024;
+    const emission_limit = 256 * 1024;
+    const analysis_limit = 192 * 1024;
     arena: Arena,
     slot: ?*Arena.State = null,
-    limit: usize = retained_bytes,
+    limit: usize = 0,
 
     fn borrow(a: Allocator, engine: ?*@import("vm.zig").Engine, phase: Phase) Workspace {
         const vm = engine orelse return .{ .arena = .init(a) };
@@ -243,7 +272,17 @@ const Workspace = struct {
             .emission => &vm.emission_scratch,
             .analysis => &vm.inline_scratch,
         };
-        const result = Workspace{ .arena = slot.promote(vm.heap.workingAllocator()), .slot = slot, .limit = if (vm.heap.budget) |b| b.retained(retained_bytes) else retained_bytes };
+        // Keep scratch space for ordinary functions. A large outlier
+        // should not set the retained size of either arena for the VM.
+        const retained_bytes: usize = switch (phase) {
+            .emission => emission_limit,
+            .analysis => analysis_limit,
+        };
+        const result = Workspace{
+            .arena = slot.promote(vm.heap.workingAllocator()),
+            .slot = slot,
+            .limit = if (vm.heap.budget) |b| b.retained(retained_bytes) else retained_bytes,
+        };
         slot.* = .init;
         return result;
     }
@@ -893,6 +932,8 @@ pub fn compile(a: Allocator, code: *const bc.Code, tier: bc.Tier, hooks: *const 
                                     chained = graph.next_pc != bc.none;
                                     if (chained) joins[graph.next_pc] = true;
                                     const dest = if (chained) code.insts[graph.next_pc - 1].a else ins.a;
+                                    if (!loaded and !chained and !hooks.tier_controls and success.items.len == 0 and parameters != null and offsets[pc] == as.position() and
+                                        reusableComparator(code, parameters.?, pc, graph)) storage.comparator_call = pc;
                                     try @import("jit_inline_lower.zig").lower(&as, graph, dest, storage, &success, loaded);
                                     composed = nested;
                                     inline_sites += graph.calls;
@@ -1129,7 +1170,15 @@ pub fn compile(a: Allocator, code: *const bc.Code, tier: bc.Tier, hooks: *const 
                     if (ins.feedback == .string_add and enable_ssa) {
                         if (strings.pairEnd(code, pc, joins)) |end| {
                             joins[end] = true;
-                            const miss = try as.loopStub(@as(u64, pc), &strings.pair, end);
+                            const vm = hooks.engine.?;
+                            const chain = if (vm.options.fuel == 0 and vm.options.interrupt == null and vm.heap.budget == null)
+                                strings.privateChain(code, pc, end, joins)
+                            else
+                                null;
+                            const miss = if (chain) |next|
+                                try as.loopStub(@as(u64, pc) | (@as(u64, next) << 32), &strings.growPair, end)
+                            else
+                                try as.loopStub(@as(u64, pc), &strings.pair, end);
                             as.recursivePatch(miss, as.position());
                         }
                     }
@@ -1336,7 +1385,7 @@ test "native arithmetic, backward branches and speculative side exits" {
     try std.testing.expectEqual(2, frame.exit_pc);
 }
 
-test "JIT emission scratch has single ownership and releases oversized temporary code" {
+test "JIT scratch retains bounded space independently for emission and analysis" {
     const rt = @import("vm.zig");
     const a = std.testing.allocator;
     var vm = try rt.Engine.init(a, .{});
@@ -1344,7 +1393,7 @@ test "JIT emission scratch has single ownership and releases oversized temporary
     {
         var outer = Workspace.borrow(a, &vm, .emission);
         defer outer.release();
-        const region = try outer.arena.allocator().alloc(u8, Workspace.retained_bytes + 8192);
+        const region = try outer.arena.allocator().alloc(u8, Workspace.emission_limit + 8192);
         @memset(region, 17);
         {
             var nested = Workspace.borrow(a, &vm, .emission);
@@ -1354,10 +1403,18 @@ test "JIT emission scratch has single ownership and releases oversized temporary
         for (region) |byte| try std.testing.expectEqual(17, byte);
     }
     const capacity = vm.emission_scratch.promote(a).queryCapacity();
-    try std.testing.expect(capacity != 0 and capacity <= Workspace.retained_bytes);
+    try std.testing.expect(capacity != 0 and capacity <= Workspace.emission_limit);
     try std.testing.expectEqual(0, vm.inline_scratch.promote(a).queryCapacity());
     var next = Workspace.borrow(a, &vm, .emission);
     defer next.release();
     try std.testing.expectEqual(capacity, next.arena.queryCapacity());
     try std.testing.expectEqual(0, vm.emission_scratch.promote(a).queryCapacity());
+    {
+        var analysis = Workspace.borrow(a, &vm, .analysis);
+        defer analysis.release();
+        @memset(try analysis.arena.allocator().alloc(u8, Workspace.emission_limit + 8192), 23);
+    }
+    const retained = vm.inline_scratch.promote(a).queryCapacity();
+    try std.testing.expect(retained != 0 and retained <= Workspace.analysis_limit);
+    try std.testing.expectEqual(capacity, next.arena.queryCapacity());
 }

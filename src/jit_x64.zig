@@ -42,8 +42,18 @@ pub const Assembler = struct {
         return @intCast(self.bytes.items.len);
     }
 
-    fn emit(self: *Assembler, data: []const u8) !void {
-        try self.bytes.appendSlice(self.allocator, data);
+    // Code generation appends many short runs. Share the growth
+    // path across instruction encodings and keep it out of the hot loop.
+    noinline fn growCode(self: *Assembler, n: usize) !void {
+        try self.bytes.ensureUnusedCapacity(self.allocator, n);
+    }
+
+    inline fn emit(self: *Assembler, data: []const u8) !void {
+        if (self.bytes.capacity - self.bytes.items.len < data.len) {
+            @branchHint(.unlikely);
+            try self.growCode(data.len);
+        }
+        self.bytes.appendSliceAssumeCapacity(data);
     }
 
     fn imm(self: *Assembler, comptime T: type, val: T) !void {
@@ -1950,6 +1960,12 @@ pub const Assembler = struct {
         try self.jump(&.{ 0x0f, 0x85 }, bc.none);
     }
 
+    pub fn ssaCancelComparator(self: *Assembler) !void {
+        try self.emit(&.{ 0x41, 0xc6, 0x84, 0x24 });
+        try self.imm(u32, @offsetOf(@import("vm.zig").Frame, "reusable_comparator"));
+        try self.emit(&.{0});
+    }
+
     pub fn ssaBailout(self: *Assembler, slots: u16, bytes: u32) !void {
         try self.ssaInvoke(lowering.registerMask(slots), @intFromPtr(&recovery.bailout));
         try self.ssaStack(lowering.registers * 8 + bytes, false);
@@ -2784,6 +2800,19 @@ pub const Assembler = struct {
             if (@import("access_path.zig").Path.inherited(ins)) |path| return self.pathEntry(ins, path, misses);
         }
         const a = self.allocator;
+        // A stable static name can check the holder directly. The slot
+        // address is weak. Check the live holder's nonzero revision
+        // before loading its current value, even on a monomorphic site.
+        const link = ins.cache().?.prototype;
+        if (ins.e != 0 and link.revision != 0 and link.address != 0 and link.layout == 0 and !link.descriptor) {
+            try self.emit(&.{0x81});
+            try self.memSlot(7, 2, @offsetOf(Object, "header") + @offsetOf(@import("value.zig").Header, "revision"));
+            try self.imm(u32, link.revision);
+            try misses.append(a, try self.branch(&.{ 0x0f, 0x85 }));
+            try self.ssaReadSlot(link.address);
+            try self.store(ins.a);
+            return;
+        }
         const Cache = bc.PrototypeCache;
         // A null layout selects the receiver's own dictionary.
         // A non-null layout also proves absence on the receiver.
@@ -3617,6 +3646,71 @@ pub const Assembler = struct {
         }
     }
 
+    // AVX2 has eight 32-bit lanes. Lane j accumulates every eighth
+    // input group, and lane seven starts with the caller's seed.
+    // The final dot product restores the original input order.
+    fn foldBytes(self: *Assembler, m: u32) !u32 {
+        const pairs = std.math.cast(i8, @as(i32, @bitCast(m))) != null;
+        const width: u8 = if (pairs) 32 else 8;
+        const step = if (pairs) m *% m *% m *% m else m;
+        var weights: [8]u32 = undefined;
+        var advance: u32 = 1;
+        for (0..weights.len) |i| {
+            weights[weights.len - 1 - i] = advance;
+            advance *%= step;
+        }
+
+        // Signed comparison so an end smaller than the block width
+        // skips the vector loop, including when the initial index is zero.
+        try self.emit(&.{ 0x48, 0x8d, 0x4f, 0 -% width, 0x48, 0x39, 0xce });
+        const short = try self.branch(&.{ 0x0f, 0x8f });
+        try self.emit(&.{ 0xc5, 0x79, 0x6e, 0xe0 }); // vmovd xmm12,eax
+        try self.emit(&.{ 0xc4, 0x42, 0x7d, 0x58, 0xe4 }); // vpbroadcastd ymm12,xmm12
+        try self.emit(&.{ 0xc4, 0x41, 0x05, 0xef, 0xff }); // vpxor ymm15,ymm15,ymm15
+        try self.emit(&.{ 0xc4, 0x43, 0x05, 0x02, 0xe4, 0x80 }); // vpblendd ymm12,ymm15,ymm12,128
+        const pair = if (pairs) try self.branch(&.{ 0xc4, 0x62, 0x7d, 0x58, 0x15 }) else null;
+        const quad = if (pairs) try self.branch(&.{ 0xc4, 0x62, 0x7d, 0x58, 0x1d }) else null;
+        const factor = try self.branch(&.{ 0xc4, 0x62, 0x7d, 0x58, 0x2d }); // vpbroadcastd ymm13,[rip+advance]
+        const head = self.position();
+        try self.emit(&.{ 0xc4, 0x42, 0x1d, 0x40, 0xe5 }); // vpmulld ymm12,ymm12,ymm13
+        if (pairs) {
+            // (a*m+b)*m² + (c*m+d). The first add cannot saturate
+            // for unsigned bytes and a signed byte coefficient, since
+            // both sums lie in [-32640,32640]. m² fits a signed word.
+            try self.emit(&.{ 0xc4, 0x41, 0x7e, 0x6f, 0x3c, 0x31 }); // vmovdqu ymm15,[r9+rsi]
+            try self.emit(&.{ 0xc4, 0x42, 0x05, 0x04, 0xfa }); // vpmaddubsw ymm15,ymm15,ymm10
+            try self.emit(&.{ 0xc4, 0x41, 0x05, 0xf5, 0xfb }); // vpmaddwd ymm15,ymm15,ymm11
+        } else {
+            try self.emit(&.{ 0xc4, 0x42, 0x7d, 0x31, 0x3c, 0x31 }); // vpmovzxbd ymm15,[r9+rsi]
+        }
+        try self.emit(&.{ 0xc4, 0x41, 0x1d, 0xfe, 0xe7 }); // vpaddd ymm12,ymm12,ymm15
+        try self.emit(&.{ 0x48, 0x83, 0xc6, width, 0x48, 0x39, 0xce });
+        self.patch(try self.branch(&.{ 0x0f, 0x8e }), head);
+        const dot = try self.branch(&.{ 0xc4, 0x62, 0x1d, 0x40, 0x25 }); // vpmulld ymm12,ymm12,[rip+weights]
+        try self.emit(&.{ 0xc4, 0x43, 0x7d, 0x39, 0xe7, 1 }); // vextracti128 xmm15,ymm12,1
+        try self.emit(&.{ 0xc4, 0x41, 0x19, 0xfe, 0xe7 }); // vpaddd xmm12,xmm12,xmm15
+        try self.emit(&.{ 0xc5, 0xf8, 0x77 }); // vzeroupper
+        for (0..2) |_| try self.emit(&.{ 0x66, 0x45, 0x0f, 0x38, 0x02, 0xe4 }); // phaddd xmm12,xmm12
+        try self.emit(&.{ 0x66, 0x44, 0x0f, 0x7e, 0xe0 }); // movd eax,xmm12
+        try self.emit(&.{ 0x48, 0x39, 0xfe });
+        const complete = try self.branch(&.{ 0x0f, 0x84 });
+        const tail = try self.decisionJump();
+
+        if (pairs) {
+            self.patch(pair.?, self.position());
+            try self.imm(u32, ((m & 255) | 0x100) * 0x10001);
+            self.patch(quad.?, self.position());
+            try self.imm(u32, (m *% m) | 0x10000);
+        }
+        self.patch(factor, self.position());
+        try self.imm(u32, advance);
+        self.patch(dot, self.position());
+        for (weights) |weight| try self.imm(u32, weight);
+        self.resolveCall(short);
+        self.resolveCall(tail);
+        return complete;
+    }
+
     pub fn reduceWords(self: *Assembler, p: @import("jit_word_reduction.zig"), kind: bc.Indexed, stats: u32) !void {
         // RSI/RDI are validated induction bounds. Leave the scalar
         // counter and the sign of an initial zero alone on an empty loop.
@@ -3629,6 +3723,12 @@ pub const Assembler = struct {
         const fraction = try self.branch(&.{ 0x0f, 0x85 });
         const unordered = try self.branch(&.{ 0x0f, 0x8a });
         try self.emit(&.{ 0x48, 0x89, 0xf2 }); // rdx = first index
+        var complete: ?u32 = null;
+        if (comptime std.Target.x86.featureSetHas(@import("builtin").cpu.features, .avx2)) {
+            if (p.live_slots <= 10) {
+                if (p.byteMultiplier(kind)) |m| complete = try self.foldBytes(m);
+            }
+        }
         const head = self.position();
         var retry: ?u32 = null;
         // ECX receives a sign- or zero-extended element from R9.
@@ -3682,6 +3782,7 @@ pub const Assembler = struct {
         }
         try self.emit(&.{ 0x48, 0xff, 0xc6, 0x48, 0x39, 0xfe });
         self.patch(try self.branch(&.{ 0x0f, 0x82 }), head);
+        if (complete) |at| self.resolveCall(at);
         if (!p.unsigned and p.wide == null) try self.emit(&.{ 0x48, 0x63, 0xc0 });
         try self.emit(&.{ 0xf2, if (p.total >= 8) 0x4c else 0x48, 0x0f, 0x2a, 0xc0 | ((p.total & 7) << 3) });
         try self.vectorProgress(p.counter, false, stats, 0);

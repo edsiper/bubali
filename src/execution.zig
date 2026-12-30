@@ -1225,7 +1225,10 @@ inline fn enterOptimized(vm: *VM, code: *bc.Code, f: *Frame, img: *const bc.Imag
     leaveOptimized(vm, code);
     switch (status) {
         .done, .tail, .suspended, .call_child => return status,
-        else => return resumeFrame(f, status),
+        else => {
+            f.reusable_comparator = false;
+            return resumeFrame(f, status);
+        },
     }
 }
 
@@ -2630,6 +2633,88 @@ pub const Comparator = struct {
     callee: V,
     code: *bc.Code,
     range: DirectRegisters,
+    // A pair comparator can use a fully published frame throughout one
+    // synchronous sort. The compiler verified a wrapper made up of two
+    // parameter loads, closure reads and a side-effect-free inline region.
+    // A guard miss cancels reuse before normal JavaScript can resume.
+    child: Frame = undefined,
+    entry: Index = bc.none,
+    argument: Index = undefined,
+
+    noinline fn prepareWrapper(self: *Comparator, vm: *VM, obj: *Object, receiver: DirectReceiver) void {
+        const code = self.code;
+        if (vm.options.gc_interval != 0 or self.parent.deopt_requested or !vm.canSkipBuiltin() or
+            vm.heap.budget != null or vm.needsSafepoint() or vm.options.dialect.coverage != .off or
+            vm.options.dialect.native_syntax or vm.options.jit != .auto or vm.options.trace_jit or
+            vm.call_depth + 1 >= managed_start or vm.call_depth + 1 >= vm.options.max_call_depth or
+            !code.tiering.stable() or !hot(vm, code)) return;
+        const img = code.optimized orelse return;
+        const data = img.inline_data orelse return;
+        const pc = data.comparator_call;
+        if (pc == bc.none) return;
+        const call = code.insts[pc];
+
+        const slots = self.range.slots;
+        initRegisters(slots, receiver.receiver, receiver.target);
+        const cells = obj.data.function.context.captures;
+        for (code.insts[pc - 1 - call.e .. pc]) |op| {
+            if (op.op == .read_up) {
+                const value = cells[op.b].ptr(Cell).value;
+                if (value.is(V.empty)) return;
+                slots[op.a] = value;
+            }
+        }
+        self.argument = call.d;
+        self.entry = pc;
+        self.child.initCall(.{
+            .vm = vm,
+            .parent = self.parent,
+            .code = code,
+            .callee = self.callee,
+            .registers = slots.ptr,
+            .captures = cells.ptr,
+            // Both parameters are unboxed. The wrapper only reads
+            // them, and every call operand and result is disjoint.
+            .args = slots[3..5],
+            .optimized = true,
+            .inline_allowed = true,
+            .reusable_comparator = true,
+            .pc = pc,
+        });
+    }
+
+    inline fn wrapper(self: *Comparator, x: V, y: V) Error!V {
+        const f = &self.child;
+        const vm = f.vm;
+        const code = self.code;
+        const slots = self.range.slots;
+        const img = code.optimized.?;
+        std.debug.assert(vm.frame == self.parent and vm.register_top == self.range.base and code.tiering.stable());
+        std.debug.assert(slots.ptr == vm.register_stack.ptr + vm.register_top and slots.len == code.regs);
+        slots[3] = x;
+        slots[4] = y;
+        slots[self.argument] = x;
+        slots[self.argument + 1] = y;
+        vm.call_depth += 1;
+        vm.register_top += slots.len;
+        vm.frame = f;
+        defer {
+            vm.frame = self.parent;
+            vm.register_top = self.range.base;
+            vm.call_depth -= 1;
+        }
+        code.heat +|= 1;
+        vm.stats.direct_calls += 1;
+        const status = try enterOptimized(vm, code, f, img, self.entry);
+        std.debug.assert(status == .done);
+        // Converting a non-number can run arbitrary user code between
+        // comparisons, including replacing one of the captured values.
+        if (!f.reusable_comparator or !slots[0].isNumber()) {
+            @branchHint(.unlikely);
+            self.entry = bc.none;
+        }
+        return slots[0];
+    }
 
     pub fn prepare(self: *Comparator, vm: *VM, callee: V) ?*Comparator {
         const f = vm.frame orelse return null;
@@ -2638,14 +2723,24 @@ pub const Comparator = struct {
         const code = obj.functionCode() orelse return null;
         if (obj.realm != vm.realm or code.deferred() != null or !jit.CallSite.eligible(code)) return null;
         self.range = directRegisters(vm, code) orelse return null;
-        if (directReceiver(vm, code, obj, V.undef) == null) return null;
+        const receiver = directReceiver(vm, code, obj, V.undef) orelse return null;
         self.parent = f;
         self.code = code;
         self.callee = callee;
+        self.entry = bc.none;
+        self.prepareWrapper(vm, obj, receiver);
         return self;
     }
 
-    pub noinline fn invoke(self: *Comparator, x: V, y: V) Error!V {
+    pub inline fn invoke(self: *Comparator, x: V, y: V) Error!V {
+        const parent = self.parent;
+        const vm = parent.vm;
+        if (self.entry != bc.none and !vm.needsSafepoint() and self.code.tiering.stable() and self.code.optimized != null) return self.wrapper(x, y);
+        self.entry = bc.none;
+        return self.ordinaryInvoke(x, y);
+    }
+
+    noinline fn ordinaryInvoke(self: *Comparator, x: V, y: V) Error!V {
         const parent = self.parent;
         const vm = parent.vm;
         const code = self.code;

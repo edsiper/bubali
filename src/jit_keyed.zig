@@ -56,7 +56,12 @@ pub fn analyze(site: bc.Inst) ?Plan {
     const get = body[pc + 2];
     if (key.a == object or index.op != .index_key or index.b != key.a or index.c != object or
         get.op != .get or get.b != object or get.c != index.a or get.e != 0 or get.d != bc.none or
-        get.indexed != .dense or !(get.cache() orelse return null).runtime_key) return null;
+        get.indexed != .dense) return null;
+    // Different closures at one polymorphic site may capture different
+    // names. Probe the heap cache even before this specific lookup has
+    // filled its own entry. Only a validated data slot can return a value.
+    const cache = get.cache() orelse return null;
+    if (!cache.runtime_key and (key.op != .read_up or site.extra_targets == 0)) return null;
     var result = get.a;
     pc += 3;
     while (pc < body.len) : (pc += 1) {
