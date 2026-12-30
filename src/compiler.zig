@@ -2871,6 +2871,18 @@ const Compiler = struct {
         const depth = self.depth;
         const saved = try self.a.dupe(Var, self.vars.items[f.binding_count..]);
         self.leaveScope(f.binding_count);
+        defer {
+            self.finalizer = outer;
+            self.handler = prev_handler;
+            self.depth = depth;
+            self.flow = prev_flow;
+        }
+        errdefer {
+            // Enclosing scopes still unwind to their original binding marks.
+            // leaveScope retained capacity, so even an OOM can restore them.
+            self.vars.items.len = f.binding_count;
+            self.vars.appendSliceAssumeCapacity(saved);
+        }
         self.depth = f.depth;
         self.flow = f.flow;
         self.handler = f.handler;
@@ -2880,10 +2892,6 @@ const Compiler = struct {
         if (self.kind == .script) try self.load(0, V.undef);
         try self.statement(f.body.?, "");
         try self.move(0, completion);
-        self.finalizer = outer;
-        self.handler = prev_handler;
-        self.depth = depth;
-        self.flow = prev_flow;
         for (saved) |v| try self.addVar(v);
     }
 
@@ -3108,4 +3116,19 @@ test "compile-time binding errors" {
     var diag: lex.Diagnostic = .{};
     for ([_]Name{ "let x; let x;", "break;", "x?.foo = 5", "const f = (a, a) => a" }) |src|
         try std.testing.expectError(error.SyntaxError, compile(arena.allocator(), src, "", &diag, false));
+}
+
+test "invalid finally bodies unwind through the original scopes" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    for ([_]Name{
+        "function f() { try { return; } finally { -0++; } }",
+        "function f() { try { let x = 1; { let y = 2; return x + y; } } finally { -0++; } }",
+        "while (true) { try { let x; { break; } } finally { 0--; } }",
+        "for (;;) { try { let x; { continue; } } finally { 0++; } }",
+        "function f() { try { try { return 0; } finally {} } finally { -1++; } }",
+    }) |src| {
+        var diag: lex.Diagnostic = .{};
+        try std.testing.expectError(error.SyntaxError, compile(arena.allocator(), src, "", &diag, false));
+    }
 }
