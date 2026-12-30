@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/assets/bubali-logo.svg" alt="Bubali logo: the head of a water buffalo" width="180">
+</p>
+
 # Bubali
 
 Bubali is a JavaScript engine written in Zig. It runs scripts from the command line and embeds in Zig programs. It has its own parser, interpreter, JIT compiler and garbage collector, and depends only on the Zig standard library and the Unicode data in this repository.

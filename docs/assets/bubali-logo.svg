@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-labelledby="title">
+  <title id="title">Bubali</title>
+  <!-- A water buffalo, Bubalus bubalis. The eyes and nostrils are holes, so
+       the background shows through on light and dark pages alike. -->
+  <g fill="#12808a">
+    <path d="M88 122C70 116 48 124 34 144C54 156 78 154 94 144Z"/>
+    <path d="M168 122C186 116 208 124 222 144C202 156 178 154 162 144Z"/>
+    <path fill-rule="evenodd" d="M86 114C102 106 116 104 128 104C140 104 154 106 170 114C174 142 166 160 162 184C164 214 150 234 128 234C106 234 92 214 94 184C90 160 82 142 86 114ZM98 142L118 152C114 162 100 158 98 142ZM158 142L138 152C142 162 156 158 158 142ZM106 200a7 7 0 1 0 14 0a7 7 0 1 0-14 0ZM136 200a7 7 0 1 0 14 0a7 7 0 1 0-14 0Z"/>
+  </g>
+  <path fill="#788791" d="M128 62C104 62 84 78 64 74C42 69 38 46 52 18C20 38 2 74 20 100C38 126 80 112 100 100C110 95 118 94 128 94C138 94 146 95 156 100C176 112 218 126 236 100C254 74 236 38 204 18C218 46 214 69 192 74C172 78 152 62 128 62Z"/>
+</svg>
