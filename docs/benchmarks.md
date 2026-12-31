@@ -1,6 +1,6 @@
 # Comparing JavaScript engines
 
-The [current comparison with V8](results/bubali-v8-20261231/README.md) uses 15 JavaScript applications. It reports total process CPU time, elapsed time and peak resident memory for equal amounts of work, with separate results for startup and warmed execution.
+The [current comparison with V8](results/bubali-v8-20261231-2/README.md) uses 15 JavaScript applications. It reports total process CPU time, elapsed time and peak resident memory for equal amounts of work, with separate results for startup and warmed execution.
 
 The [earlier comparison](results/bubali-v8-20261227/README.md) measures elapsed time, CPU time, peak resident memory and speed after warmup. The [offline chart](results/bubali-v8-20261227/index.html) includes the effect of enabling a 256 MiB live heap limit and a separate run on one CPU.
 

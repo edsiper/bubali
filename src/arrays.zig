@@ -263,7 +263,7 @@ fn sparseIndices(vm: *VM, source: V, start: usize, len: usize, purpose: Traversa
         if (purpose == .erase_own) break;
         current = obj.proto;
     }
-    std.mem.sort(usize, indices.items, {}, std.sort.asc(usize));
+    std.mem.sortUnstable(usize, indices.items, {}, std.sort.asc(usize));
     var n: usize = 0;
     for (indices.items) |i| {
         if (i >= end) break;

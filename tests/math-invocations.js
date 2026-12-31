@@ -54,3 +54,23 @@
     original.call=function(t,x,y){print(t,x,y,this===original);return x+y;};
     try {print(through(original,1,5));} finally {delete original.call;}
 })();
+
+// Reuse numeric powers only after observing both the target and operands.
+(function () {
+    function twice(x, y) { return Math.pow(x, y) + (x ** y); }
+    for (let i = 0; i < 512; ++i) {
+        if (twice(-2, 5) !== -64 || twice(2, 5) !== 64) throw Error("sign");
+        if (!Object.is(twice(-0, 3), -0) || !Object.is(twice(0, 3), 0)) throw Error("zero");
+    }
+    const log = [];
+    function arg(x) { return {valueOf() { log.push(x); return x; }}; }
+    print(twice(arg(3), arg(4)), log.join(), twice(-0, -3));
+    const pow = Math.pow;
+    try {
+        Math.pow = (x, y) => x + y;
+        print(twice(3, 4));
+    } finally {
+        Math.pow = pow;
+    }
+    print(twice(3, 4));
+})();

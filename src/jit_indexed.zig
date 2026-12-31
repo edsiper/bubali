@@ -374,7 +374,7 @@ pub const Resize = struct {
 /// profiles require every insertion to go through the observing helper.
 pub fn inlineInsert(ins: bc.Inst, hooks: *const @import("jit.zig").Hooks) bool {
     if (ins.op != .set or ins.feedback != .missing_store or hooks.tier_controls or hooks.global == null) return false;
-    return (ins.cache() orelse return false).dense_insert;
+    return (ins.cache() orelse return false).observed.dense_insert;
 }
 
 // A store trained on a present element can hit a hole after delete.
@@ -412,7 +412,7 @@ pub fn insert(f: *rt.Frame, obj: *Object, index: u32, value: V) rt.Error!bool {
         return false;
     }
     if (site.feedback == .cold) site.feedback = .missing_store;
-    if (site.cache()) |cache| cache.dense_insert = true;
+    if (site.cache()) |cache| cache.observed.dense_insert = true;
 
     // Reserve before publishing the new length. A sparse gap in the
     // initialized prefix contains holes, never actual undefined values.

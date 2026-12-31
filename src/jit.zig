@@ -504,10 +504,24 @@ pub fn compile(a: Allocator, code: *const bc.Code, tier: bc.Tier, hooks: *const 
         null;
     errdefer if (memo) |table| a.destroy(table);
     if (memo) |table| table.* = .{ .binding = recursive.?.binding };
-    const parameters = if (hooks.engine != null and hooks.args_offset != null)
-        @import("jit_parameters.zig").analyze(code, joins)
-    else
-        null;
+    const Params = @import("jit_parameters.zig");
+    const Callback = @import("jit_array_reuse.zig").Callback;
+    const parameters = if (hooks.engine != null and hooks.args_offset != null) Params.analyze(code, joins) else null;
+    // A verified prologue and its only closure may share one weak
+    // cache. The later call still has to pass Callback.allowed before
+    // anything can be returned to this slot.
+    const Captured = struct { end: Index, slot: *Callback };
+    const captured: ?Captured = blk: {
+        if (parameters != null or tier != .optimized or !enable_ssa or hooks.args_offset == null or
+            hooks.tier_controls or hooks.engine.?.metered() or hooks.engine.?.options.parent_interrupt != null or
+            hooks.engine.?.heap.budget != null) break :blk null;
+        const plan = Params.captured(code, joins) orelse break :blk null;
+        const pc = Callback.capture(code, plan.end) orelse break :blk null;
+        const storage = try @import("jit_resume.zig").Storage.ensure(a, &inline_data);
+        const slot = try storage.arena.allocator().create(Callback);
+        slot.* = .{ .pc = pc, .make = hooks.stubs[@backingInt(bc.Op.closure)] };
+        break :blk .{ .end = plan.end, .slot = slot };
+    };
     const Expression = @import("jit_expression.zig");
     var fused_closure: Index = bc.none;
     var chain_end: Index = 0;
@@ -559,6 +573,10 @@ pub fn compile(a: Allocator, code: *const bc.Code, tier: bc.Tier, hooks: *const 
         };
         if (parameters) |plan| if (pc < plan.end) {
             if (pc == 0) try plan.emit(&as);
+            continue;
+        };
+        if (captured) |plan| if (pc < plan.end) {
+            if (pc == 0) try as.programCall(plan.slot, &Callback.enter);
             continue;
         };
         if (joins[i]) @memset(known, false);
@@ -667,7 +685,6 @@ pub fn compile(a: Allocator, code: *const bc.Code, tier: bc.Tier, hooks: *const 
         {
             const child = code.children[ins.b];
             const call = code.insts[pc + 1];
-            const Callback = @import("jit_array_reuse.zig").Callback;
             if (child.kind == .function and !child.async_fn and !child.generator and call.op == .call and !call.tail and
                 call.extra_targets == 0 and call.callTarget() != null and call.d != bc.none and call.a != ins.a and call.b != ins.a and call.c != ins.a and
                 call.handler == bc.none and ins.a >= call.d and ins.a - call.d < call.e)
@@ -678,7 +695,8 @@ pub fn compile(a: Allocator, code: *const bc.Code, tier: bc.Tier, hooks: *const 
                 const graph = try @import("jit_inline.zig").Graph.analyzeWithLocals(inline_arena.allocator(), code, pc + 1, call, hooks.engine.?, locals) orelse break :attempt;
                 if (!Callback.allowed(&graph, ins.a)) break :attempt;
                 const storage = try @import("jit_resume.zig").Storage.ensure(a, &inline_data);
-                const slot = try storage.arena.allocator().create(Callback);
+                const slot = if (captured) |plan| plan.slot else try storage.arena.allocator().create(Callback);
+                if (captured != null) std.debug.assert(slot.pc == pc);
                 slot.* = .{ .pc = pc, .make = hooks.stubs[@backingInt(bc.Op.closure)] };
                 try as.programCall(slot, &Callback.acquire);
                 var complete: std.ArrayList(u32) = .empty;
@@ -712,6 +730,11 @@ pub fn compile(a: Allocator, code: *const bc.Code, tier: bc.Tier, hooks: *const 
         }
         if (builtin.cpu.arch == .x86_64 and tier == .optimized and enable_ssa and ins.op == .next and ins.d == 0 and ins.feedback == .record_keys) {
             try as.recordKeys(ins, pc);
+            @memset(known, false);
+            specialized += 1;
+            continue;
+        }
+        if (builtin.cpu.arch == .x86_64 and tier == .optimized and ins.op == .object and try as.objectLiteral(code, ins, pc)) {
             @memset(known, false);
             specialized += 1;
             continue;
@@ -1079,15 +1102,15 @@ pub fn compile(a: Allocator, code: *const bc.Code, tier: bc.Tier, hooks: *const 
                         }
                     }
                     if (shape_count != 0) {
-                        if (hooks.engine) |vm| try @import("jit_field.zig").prepare(vm, cache, cache.entries[0..shape_count], temp, &field_shapes);
+                        if (hooks.engine) |vm| try @import("jit_field.zig").prepare(vm, cache, cache.loadedEntries(shape_count), temp, &field_shapes);
                     }
-                    const primitive = if (ins.e != 0 and ins.op == .get and cache.primitive.kind != .unseen and
+                    const primitive = if (ins.e != 0 and ins.op == .get and cache.readPrimitive().kind != .unseen and
                         hooks.global != null and hooks.primitive_hits_offset != null)
-                        try as.primitiveRead(ins, &cache.primitive)
+                        try as.primitiveRead(ins, cache.readPrimitive())
                     else
                         null;
                     cache.compiled_shapes = shape_count;
-                    cache.compiled_paths = @as(u8, @intCast(paths.len)) + @as(u8, @intFromBool(cache.prototype.revision != 0));
+                    cache.compiled_paths = @as(u8, @intCast(paths.len)) + @as(u8, @intFromBool(cache.readPrototype().revision != 0));
                     if (ins.indexed != .dense and hooks.typed_hits != null) {
                         const guard = if (hooks.engine != null and input != null) try @import("jit_view.zig").observe(hooks.engine.?, code, pc, temp, &dependencies) else null;
                         if (input != null and hooks.typed_fields != null and @import("jit_view.zig").feedsField(code, pc, joins)) {
@@ -1164,7 +1187,7 @@ pub fn compile(a: Allocator, code: *const bc.Code, tier: bc.Tier, hooks: *const 
                         var field_branches: transition.Branches = .{};
                         if (transition.Plan.accepts(sites, key) and
                             (!computed or ins.indexed != .dense or (cache.array_access == .mixed and
-                                (cache.mixed_keys or cache.key.computed.is(bc.Value.undef)))))
+                                (cache.observed.mixed_keys or cache.key.computed.is(bc.Value.undef)))))
                         {
                             try field_branches.emit(&as, sites, .full, .{ .input = ins.a }, .{ .input = ins.c }, if (computed) .{ .input = ins.b } else null);
                         }

@@ -156,7 +156,7 @@ pub fn run(p: Plan, f: *rt.Frame) bc.Status {
     };
     if (lo >= hi or hi > array.indexedLength() or hi > array.itemSlice().len or hi - lo > 1 << 22) return .deopt;
     const items = array.itemSlice()[lo..hi];
-    const hit = search.strictRead(items, needle, p.direction != .up);
+    const hit = if (search.SearchHint.absent(f.vm, items, needle)) null else search.strictRead(items, needle, p.direction != .up);
     const skipped = if (hit) |k| (if (p.direction == .up) k else items.len - 1 - k) else items.len;
     if (skipped == 0) return .deopt;
     // Preserve -0 when the first comparison matches. A skipped update

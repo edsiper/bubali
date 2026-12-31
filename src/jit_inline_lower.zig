@@ -131,6 +131,30 @@ fn edgeCopies(as: anytype, g: *const ir.Graph, join: *const ir.Join, edge: *cons
     }
 }
 
+// A branch to the immediately following join can fall through. If
+// inputs change slots, all incoming paths must already have copied
+// them on their predecessor. Never enter a sibling's copy block.
+fn fallsThrough(edge: *ir.Edge, rest: []const ir.Step) bool {
+    if (edge.condition != .always or edge.redirected != null or edge.primitive != null) return false;
+    for (rest) |next| {
+        if (next.op == .elided) continue;
+        if (next.op != .join) return false;
+        const join = next.op.join;
+        const copies = for (join.results) |id| {
+            if (id != 0) break true;
+        } else false;
+
+        var found = false;
+        var incoming: ?*ir.Edge = join.edges;
+        while (incoming) |e| : (incoming = e.next) {
+            if (e == edge) found = true;
+            if (copies and e.copy_at == 0) return false;
+        }
+        return found;
+    }
+    return false;
+}
+
 // Copy unconditional inputs directly at the jump. Conditional edges
 // still need their own copy block, since the other outcome can keep
 // the old slots live. This also preserves receiver side exits.
@@ -145,7 +169,7 @@ fn joinBlock(as: anytype, g: *const ir.Graph, join: *const ir.Join) !void {
     while (current) |edge| : (current = edge.next) {
         if (copy and edge.copy_at != 0) {
             std.debug.assert(edge.redirected == null and edge.primitive == null);
-            try done.append(g.a, edge.branch.?);
+            if (edge.branch) |at| try done.append(g.a, at);
             continue;
         }
         if (copied) try done.append(g.a, try as.decisionJump());
@@ -1058,6 +1082,9 @@ pub fn lower(as: anytype, g: *const ir.Graph, dest: bc.Index, storage: *recovery
                     continue;
                 }
                 if (edge.copy_at != 0) try edgeCopies(as, g, g.steps.items[edge.copy_at - 1].op.join, edge);
+                if (fallsThrough(edge, steps[step_index + 1 ..])) {
+                    continue;
+                }
                 edge.branch = if (edge.condition == .always) try as.decisionJump() else try as.ssaBranch(g.sources.items[s.x], edge.condition == .yes);
                 continue;
             },

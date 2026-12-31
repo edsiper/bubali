@@ -877,7 +877,7 @@ pub fn keys(vm: *VM, value: V, enumerable_only: bool, mode: KeyMode) Error![]con
             if (enumerable_only and !d.enumerable) continue;
             if (arrayIndex(name)) |i| try indices.append(a, i);
         }
-        if (indices.items.len != ordered) std.mem.sort(u32, indices.items, {}, lessThan);
+        if (indices.items.len != ordered) std.mem.sortUnstable(u32, indices.items, {}, lessThan);
         try result.ensureUnusedCapacity(a, indices.items.len);
         for (indices.items) |i| try result.append(a, try indexValue(vm, i));
         if (!enumerable_only and (obj.data == .array or stringValue(v) != null)) try result.append(a, try vm.str("length"));

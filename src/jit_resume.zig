@@ -154,7 +154,7 @@ pub const State = struct {
     pub fn observed(ins: bc.Inst) u8 {
         if ((ins.op != .get and ins.op != .set) or ins.e == 0) return 0;
         const cache = ins.cache() orelse return 0;
-        var n: u8 = @intFromBool(cache.prototype.revision != 0);
+        var n: u8 = @intFromBool(cache.readPrototype().revision != 0);
         if (cache.paths) |p| n += p.count;
         for (cache.entries) |entry| {
             if (entry.shape == 0) break;
@@ -305,6 +305,10 @@ pub const Retry = struct {
             if (r.pc == pc and r.target == target) return r;
         }
         return null;
+    }
+
+    pub fn recorded(code: *const bc.Code, pc: bc.Index, target: *bc.Code) bool {
+        return find(code, pc, target) != null;
     }
 
     pub const Policy = enum { specialize, widen, disabled };

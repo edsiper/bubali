@@ -105,7 +105,7 @@ pub fn retire(vm: *VM, code: *bc.Code) void {
         if (ins.slot == .mask_exponent) ins.record(.empty, 0);
         if (ins.cache()) |cache| {
             if (cache.paths) |paths| paths.destroy(vm.a);
-            cache.* = .{};
+            cache.clearFeedback();
         }
         if (ins.op == .call or ins.op == .construct or ins.op == .iterator) {
             ins.flags.samples = 0;

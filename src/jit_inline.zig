@@ -738,6 +738,7 @@ pub const Graph = struct {
     result: Id = undef,
     cursor: Id = none,
     work: usize = 0,
+    reuse_budget: bool = false,
     deep_chain: bool = false,
     partial_site: ?*const bc.Inst = null,
     transfer_pc: Index = bc.none,
@@ -794,9 +795,10 @@ pub const Graph = struct {
         // many parents optimize together. Every doubling of the target's
         // execution count opens a new attempt, as does a drop in heat.
         // Explicit tier requests and feedback-driven retries are exempt.
-        const budgeted = forwarded == null and site.op == .call and caller.inline_retry == null and
-            root.peak_backedges == 0 and caller.tiering.request == .normal and
-            !vm.options.dialect.native_syntax and vm.options.jit == .auto;
+        const costly = max_work / 4;
+        const budgeted = forwarded == null and site.op == .call and
+            (caller.inline_retry == null or (root.heat >= vm.tier_threshold and !recovery.Retry.recorded(caller, pc, root))) and
+            caller.tiering.request == .normal and !vm.options.dialect.native_syntax and vm.options.jit == .auto;
         const epoch = @as(u8, 32) - @clz(root.heat | 15);
         if (budgeted and root.inline_budget == epoch) return null;
         // An ordinary call's primary and polymorphic targets are traced
@@ -815,6 +817,7 @@ pub const Graph = struct {
                 seed.callback = .{ .reg = prev.a, .code = caller.children[prev.b] };
             }
         }
+        seed.reuse_budget = budgeted;
         if (policy == .widen) seed.absence = recovery.Retry.absenceAt(caller, pc, root);
         // Reject ineligible roots even when no analysis memory is available.
         // This applies to both attempts, including the partial-call retry.
@@ -838,13 +841,17 @@ pub const Graph = struct {
                 // effects and proofs. Start from an empty graph once,
                 // cutting only the rarely taken call that rejected it.
                 const cut = g.partial_site orelse {
-                    if (budgeted and g.work >= max_work / 4) root.inline_budget = epoch;
+                    if (budgeted and g.work >= costly) root.inline_budget = epoch;
                     return null;
                 };
+                const discarded = g.work;
                 g = seed;
                 g.partial_site = cut;
                 g.build(site, forwarded) catch |second| switch (second) {
-                    error.Unsupported => return null,
+                    error.Unsupported => {
+                        if (budgeted and discarded + g.work >= costly) root.inline_budget = epoch;
+                        return null;
+                    },
                     error.OutOfMemory => return error.OutOfMemory,
                 };
             },
@@ -885,6 +892,7 @@ pub const Graph = struct {
             try g.elideConstructors();
             try @import("jit_discard.zig").run(&g);
         }
+        g.delayComparisons();
         g.allocate();
         if (g.slots > max_slots) return null;
         if (g.loops != 0) g.pinReceivers(original);
@@ -2407,6 +2415,90 @@ pub const Graph = struct {
         }
     }
 
+    // Compute a pure predicate at its conditional jump. This can
+    // avoid building and spilling a JS boolean on paths that do not
+    // reach that test. Leave number checks and exits at their original
+    // PCs. Every operand remains live until the last branch which uses it.
+    noinline fn delayComparisons(g: *Graph) void {
+        const steps = g.steps.items;
+        if (steps.len < 4 or g.loops == 0) return;
+        for (steps) |s| {
+            if (s.op == .compare and s.branch == null and s.result != undef) break;
+        } else return;
+        var needed: [max_values]Id = @splat(0);
+        var origin: [max_values]Id = @splat(0);
+        var count: [max_values]u8 = @splat(0);
+        needed[undef] = 1;
+        needed[g.result] = 1;
+        needed[g.construction_receiver] = 1;
+        for (g.aliases.items) |alias| {
+            needed[alias.id] = 1;
+            needed[alias.source] = 1;
+        }
+        var region: usize = 0;
+        for (steps, 0..) |s, i| {
+            const movable = s.op == .compare and s.branch == null and s.result != undef and
+                s.before == null and s.alternate == null and s.insertion == null and s.backing == null and
+                !s.at_cursor and !s.word_input and s.z == undef and s.x != undef and s.y != undef and
+                g.sources.items[s.x] != .global and g.sources.items[s.y] != .global;
+            if (movable) {
+                if (origin[s.result] != 0) needed[s.result] = 1;
+                origin[s.result] = @intCast(i + 1);
+            }
+            const producer = origin[s.x];
+            if (s.op == .edge and producer > region and s.op.edge.condition != .always and
+                s.op.edge.primitive == null and s.op.edge.redirected == null and
+                s.before == null and s.alternate == null and s.insertion == null and
+                s.result == undef and s.y == undef and s.z == undef and i >= producer and i - producer <= 48)
+            {
+                count[s.x] +|= 1;
+            } else needed[s.x] = 1;
+            needed[s.y] = 1;
+            needed[s.z] = 1;
+            s.keepInputs(&needed, 1);
+            keepRecipe(&needed, s.before, 1);
+            switch (s.op) {
+                .join => |join| {
+                    var cursor: ?*Edge = join.edges;
+                    while (cursor) |e| : (cursor = e.next) {
+                        // edgeCopies can synthesize the branch outcome.
+                        // All other join inputs need an actual value.
+                        for (e.slots, join.results) |source_id, result| if (result != undef and source_id != e.predicate) {
+                            needed[source_id] = 1;
+                        };
+                    }
+                },
+                .header, .back => |loop| {
+                    region = i + 1;
+                    for (loop.phi) |c| {
+                        needed[c.input] = 1;
+                        needed[c.next] = 1;
+                        needed[c.result] = 1;
+                    }
+                },
+                .alternate => region = i + 1,
+                else => {},
+            }
+        }
+        for (steps, 0..) |*s, i| {
+            if (s.op != .edge or needed[s.x] != 0 or count[s.x] == 0 or count[s.x] > 2) continue;
+            const id = s.x;
+            const producer = &steps[origin[id] - 1];
+            std.debug.assert(producer.result == id and producer.branch == null);
+            const edge = s.op.edge;
+            std.debug.assert(edge.condition != .always);
+            // An adjacent branch can already consume flags. Keep its
+            // instruction pair for switch and short-circuit recognition.
+            if (count[id] == 1 and origin[id] == i) continue;
+
+            const prev = s.prev;
+            s.* = .{ .op = producer.op, .x = producer.x, .y = producer.y, .prev = prev, .invert = producer.invert, .branch = edge };
+            count[id] -= 1;
+            if (count[id] == 0) producer.* = .{ .op = .elided, .prev = producer.prev };
+            g.branches_fused += 1;
+        }
+    }
+
     /// Linear scan over the generated order. A frame recipe uses its
     /// operands for as long as any guard can refer to it, including guards
     /// in deeper calls. Guards run before the result overwrites its slot.
@@ -2469,6 +2561,7 @@ pub const Graph = struct {
             s.keepInputs(&last, end);
             keepRecipe(&last, s.before, end);
             if (s.op == .edge) s.op.edge.jump_end = end;
+            if (s.branch) |edge| edge.jump_end = end;
             if (s.op == .header) {
                 s.op.header.start = end - 1;
                 for (s.op.header.phi) |c| {
@@ -2546,6 +2639,7 @@ pub const Graph = struct {
                 },
                 else => {},
             }
+            if (s.branch != null and s.result == undef) continue;
             // A single-use condition can branch on flags. Count recipes,
             // phi inputs and loop-carried copies before dropping its slot.
             if (s.op == .compare or s.op == .number_truth or s.op == .word_test or s.op == .identity or s.op == .strict or s.op == .checked_eq or s.op == .type_is or s.op == .test_value) {
@@ -3418,7 +3512,7 @@ pub const Graph = struct {
             choices[n] = path;
             n += 1;
         }
-        const proto = site.prototype;
+        const proto = site.readPrototype().*;
         if (proto.revision != 0 and proto.address != 0 and proto.key == key.bits) {
             const path: paths.Path = if (proto.layout == 0)
                 .{ .layout = null, .address = proto.address, .own = proto.revision }
@@ -3518,7 +3612,7 @@ pub const Graph = struct {
     }
 
     fn readNamed(g: *Graph, base: Id, key: V, site: *const bc.PropertyCache, before: ?*const recovery.State, arm: ReadArm) Error!Id {
-        const cache = site.primitive;
+        const cache = site.readPrimitive().*;
         const known_base = g.known(base);
         var primitive: ?*const Primitive = null;
         if (cache.kind != .unseen and known_base != .object and (cache.kind == .length or cache.revision != 0)) {
@@ -3655,7 +3749,7 @@ pub const Graph = struct {
                 return;
             }
             if (write) return g.transition(site, base, key, undef, f.slots[ins.c], before orelse return error.Unsupported, null);
-            const p: ?*const Property = if (site.paths == null and site.prototype.revision == 0) null else g.property(base, key, site, check_object) catch |err| switch (err) {
+            const p: ?*const Property = if (site.paths == null and site.readPrototype().revision == 0) null else g.property(base, key, site, check_object) catch |err| switch (err) {
                 error.Unsupported => null,
                 else => return err,
             };
@@ -3707,7 +3801,7 @@ pub const Graph = struct {
             // prototype slot, for instance after adding a shadowing
             // field on just one predecessor. Preserve both IC arms.
             const inherited: ?*const Property = if (!write and !set.covers(prior) and
-                (site.prototype.revision != 0 or site.paths != null))
+                (site.readPrototype().revision != 0 or site.paths != null))
                 g.property(base, key, site, check_object) catch |err| switch (err) {
                     error.Unsupported => null,
                     else => return err,
@@ -3722,7 +3816,7 @@ pub const Graph = struct {
                     // Never assume that a method stays on its usual
                     // receiver. Exit before the read if it is reached.
                     if (prior.n != 0 and g.alternates != 0 and before != null and
-                        site.entries[0].key == key.bits and site.paths == null and site.prototype.revision == 0)
+                        site.entries[0].key == key.bits and site.paths == null and site.readPrototype().revision == 0)
                         return error.Disjoint;
                     return error.Unsupported;
                 };
@@ -5198,7 +5292,7 @@ pub const Graph = struct {
                 // its first access like an empty feedback table.
                 const site = ins.cache() orelse break :blk ins.slot == .pending_property;
                 if (ins.op == .set and site.dictionary_hint != 0) break :blk false;
-                break :blk ins.e != 0 and !ins.feedback.viewAccessor() and ins.feedback != .view_method and site.entries[0].shape == 0 and site.paths == null and site.prototype.revision == 0 and site.primitive.kind == .unseen;
+                break :blk ins.e != 0 and !ins.feedback.viewAccessor() and ins.feedback != .view_method and site.entries[0].shape == 0 and site.paths == null and site.readPrototype().revision == 0 and site.readPrimitive().kind == .unseen;
             },
             .add, .sub, .mul, .div, .mod, .pow, .band, .bor, .bxor, .shl, .shr, .ushr => ins.feedback == .cold,
             else => false,
@@ -5527,6 +5621,16 @@ pub const Graph = struct {
         }
         if (site.op == .call and !via_call and !site.tail and code.length == 0) {
             if (math_forward.candidate(site)) |plan| return g.projectMath(code, plan, callee, args, parent, depth);
+        }
+        // A recent oversized standalone expansion can cost more
+        // than the remaining graph. Cheap projections above and
+        // a site under retraining still get a fresh attempt.
+        if (g.reuse_budget and depth >= 3 and g.partial_site == null and
+            g.work - code.insts.len <= 128 and code.inline_budget != 0 and
+            code.inline_budget == @as(u8, 32) - @clz(code.heat | 15) and
+            parent != null and !recovery.Retry.recorded(parent.?.code, parent.?.pc, code))
+        {
+            return error.Unsupported;
         }
         const facts = try live.analyze(g.a, code, g.reflect_arguments);
         var f = Frame{ .code = code, .parent = parent, .callee = callee, .via_call = via_call, .needed = facts.slots };

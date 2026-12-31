@@ -104,7 +104,7 @@ inline fn array(comptime push: bool, comptime field: bool, vm: *rt.Engine, plan:
     // The method cache proves absence of a shadowing property on the
     // receiver. Check the live holder before following its weak address.
     const get = code.insts[method_pc];
-    const method = (get.cache() orelse return null).prototype;
+    const method = (get.cache() orelse return null).readPrototype().*;
     if (method.layout == 0 or @intFromPtr(obj.props.layout) != method.layout or
         method.key != code.constants[get.e - 1].bits or method.revision == 0 or
         Object.from(obj.proto).header.revision != method.revision) return null;

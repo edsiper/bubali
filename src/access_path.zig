@@ -30,7 +30,7 @@ pub const Path = struct {
     pub fn inherited(ins: bc.Inst) ?Path {
         if (ins.e == 0) return null;
         const site = ins.cache().?;
-        const entry = site.prototype;
+        const entry = site.readPrototype().*;
         if (entry.revision == 0 or entry.layout == 0 or site.paths != null) return null;
         var path = Path{ .layout = @ptrFromInt(entry.layout), .depth = 1, .address = entry.address, .descriptor = entry.descriptor };
         path.links[0] = entry.revision;
@@ -42,7 +42,7 @@ pub const Path = struct {
     pub fn data(ins: bc.Inst, key: V) ?Path {
         const cache = ins.cache() orelse return null;
         const alternatives = Cache.reads(cache, key);
-        const path = if (alternatives.len > 0) alternatives[0] else if (cache.prototype.key == key.bits)
+        const path = if (alternatives.len > 0) alternatives[0] else if (cache.readPrototype().key == key.bits)
             Path.inherited(ins) orelse return null
         else
             return null;

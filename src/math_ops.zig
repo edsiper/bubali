@@ -114,3 +114,50 @@ pub const Operation = enum(u8) {
         }
     }
 };
+
+// Cache only pure numeric operations. The empty entry is the correct
+// result for pow(+0, +0). Distinguish signed zeros and NaNs by bit pattern.
+pub const Powers = struct {
+    const count = 16;
+    const shift: comptime_int = std.math.log2_int(usize, count);
+    const Entry = struct { base: u64 = 0, exponent: u64 = 0, result: f64 = 1 };
+    entries: [count]Entry = @splat(.{}),
+
+    pub fn get(self: *Powers, x: f64, y: f64) f64 {
+        if (y == 2 and !math.isNan(x)) return x * x;
+        const a: u64 = @bitCast(x);
+        const b: u64 = @bitCast(y);
+        const hash = (a ^ b) *% 0x9e3779b97f4a7c15;
+        const entry = &self.entries[hash >> (64 - shift)];
+        if (entry.base == a and entry.exponent == b) return entry.result;
+        const raw = arithmetic.power(x, y);
+        const result = if (math.isNan(raw)) text.nan else raw;
+        entry.* = .{ .base = a, .exponent = b, .result = result };
+        return result;
+    }
+
+    fn run(frame: *@import("vm.zig").Frame, x: f64, y: f64) callconv(.c) f64 {
+        return frame.vm.power_cache.get(x, y);
+    }
+
+    // Only the pure numeric stubs have this calling convention.
+    pub fn target(address: usize) ?usize {
+        if (address == Operation.pow.address() or address == arithmetic.numericTarget(.pow)) return @intFromPtr(&run);
+        return null;
+    }
+};
+
+test "numeric power cache compares both operands including signed zeros" {
+    var powers = Powers{};
+    const inputs = [_]f64{ 0, -0.0, 1, -1, 0.5, 2, 3, -3, 2.5, 1.125, math.floatTrueMin(f64), text.inf, -text.inf, text.nan };
+    for (inputs) |x| {
+        for (inputs) |y| {
+            const exact = arithmetic.power(x, y);
+            const want: u64 = @bitCast(if (math.isNan(exact)) text.nan else exact);
+            for (0..2) |_| try std.testing.expectEqual(want, @as(u64, @bitCast(powers.get(x, y))));
+            // The reversed pair selects the same entry.
+            _ = powers.get(y, x);
+            try std.testing.expectEqual(want, @as(u64, @bitCast(powers.get(x, y))));
+        }
+    }
+}

@@ -98,7 +98,7 @@ pub const Wrapper = struct {
                         continue;
                     }
                     if (receiver != .absent or (regs[ins.b] != .argument and regs[ins.b] != .field)) return null;
-                    p.cache = cache.primitive;
+                    p.cache = cache.readPrimitive().*;
                     if (p.cache.kind != .string or p.cache.address == 0 or p.cache.revision == 0 or p.cache.parent_revision != 0) return null;
                     receiver = regs[ins.b];
                     regs[ins.a] = .method;

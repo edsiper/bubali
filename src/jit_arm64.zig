@@ -351,14 +351,14 @@ pub const Assembler = struct {
             try self.cold.add(self, &.{materialized}, ins.op, pc, .{});
             return;
         }
-        const generic, const outside, const fraction = try self.exactIndex(ins.c);
+        const outside, const fraction = try self.exactIndex(ins.c);
         try self.memory(.ldr, 0, 19, offset + sliceOffset([]const V, "len"));
         try self.cmp(2, 0);
         const missing = try self.branch(.hs);
         try self.memory(.ldr, 0, 19, offset + sliceOffset([]const V, "ptr"));
         try self.word(0xf8627800); // ldr x0,[x0,x2,lsl #3]
         try self.store(ins.a);
-        try self.cold.add(self, &.{ materialized, generic, outside, fraction, missing }, ins.op, pc, .{});
+        try self.cold.add(self, &.{ materialized, outside, fraction, missing }, ins.op, pc, .{});
     }
 
     pub fn argument(self: *Assembler, ins: bc.Inst) !void {
@@ -795,10 +795,11 @@ pub const Assembler = struct {
         try self.word(0xd340bc00); // ubfx x0,x0,#0,#48
         return failed;
     }
-    fn exactIndex(self: *Assembler, src: Index) ![3]u32 {
-        const generic = try self.guard(src);
-        const outside, const fraction = try self.indexRange(0xffffffff);
-        return .{ generic, outside, fraction };
+    fn exactIndex(self: *Assembler, src: Index) ![2]u32 {
+        // Every non-number tag is a quiet NaN. FCVTZS returns zero
+        // for that input, but FCMP sets NE on unordered operands.
+        try self.load(0, src);
+        return self.indexRange(0xffffffff);
     }
 
     // Keep the original number in x0 and the integral index in x2.
@@ -808,7 +809,7 @@ pub const Assembler = struct {
         try self.word(0x9e780002); // fcvtzs x2,d0
         try self.cmpImm(2, limit);
         const outside = try self.branch(.hs);
-        try self.word(0x9e620041); // scvtf d1,x2
+        try self.word(0x1e65c001); // frintz d1,source
         try self.fcmp(0, 1);
         const fraction = try self.branch(.ne);
         return .{ outside, fraction };
@@ -819,9 +820,21 @@ pub const Assembler = struct {
         // before any later access can observe the converted key.
         try self.load(0, ins.c);
         const nullish = try self.ifLoadedNullish();
-        const generic, const outside, const fraction = try self.exactIndex(ins.b);
+        // Unfused index_key keeps the tagged key and never needs a
+        // machine integer. Unsigned comparison of the raw bits rejects
+        // negative values (including -0), non-finite values and tags.
+        // The ordinary handler supplies the canonical zero for -0.
+        const bound: u64 = @bitCast(@as(f64, 0xffffffff));
+        try self.load(0, ins.b);
+        try self.word(0x9e670000); // fmov d0,x0
+        try self.loadImm(1, bound);
+        try self.cmp(0, 1);
+        const outside = try self.branch(.hs);
+        try self.word(0x1e65c001); // frintz d1,d0
+        try self.fcmp(0, 1);
+        const fraction = try self.branch(.ne);
         try self.store(ins.a);
-        try self.cold.add(self, &.{ nullish, generic, outside, fraction }, .index_key, pc, .{});
+        try self.cold.add(self, &.{ nullish, outside, fraction }, .index_key, pc, .{});
     }
     fn count(self: *Assembler, offset: u32, n: u32) !void {
         if (!self.hooks.inline_counters) return;
@@ -834,7 +847,10 @@ pub const Assembler = struct {
     // matching entry and preserve all loop counters and region bases.
     fn namedEntry(self: *Assembler, cache: *bc.PropertyCache, check_key: bool, misses: *std.ArrayList(u32)) !void {
         const a = self.allocator;
-        try self.loadImm(4, @intFromPtr(&cache.entries));
+        if (cache.entries[0].shape == 0) {
+            try self.loadImm(4, @intFromPtr(&cache.entries));
+            try self.memory(.ldr, 4, 4, 0);
+        } else try self.loadImm(4, @intFromPtr(cache.entries));
         try self.word(0x91000000 | ((@sizeOf(bc.PropertyEntry) * bc.PropertyCache.ways) << 10) | rn(4) | 6);
         const probe = self.position();
         try self.memory(.ldrw, 5, 4, @offsetOf(bc.PropertyEntry, "shape"));
@@ -1779,7 +1795,7 @@ pub const Assembler = struct {
                     try self.word(0x9e780002 | rn(src)); // fcvtzs x2,src
                     if (!s.checked and !s.integral_key) {
                         // FCMP sets NE for a fractional or unordered key.
-                        try self.word(0x9e620041); // scvtf d1,x2
+                        try self.word(0x1e65c001 | rn(src)); // frintz d1,source
                         try self.fcmp(src, 1);
                         try misses.append(a, try self.branch(.ne));
                     }
@@ -1873,7 +1889,7 @@ pub const Assembler = struct {
                 try self.ssaFloat(x, 0);
                 try self.ssaFloat(y, 1);
                 if (s.live_regs != 0) try self.ssaTemps(s.live_regs, true);
-                try self.invoke(address);
+                try self.mathCall(address);
                 if (s.live_regs != 0) try self.ssaTemps(s.live_regs, false);
                 floating = true;
             },
@@ -2461,7 +2477,7 @@ pub const Assembler = struct {
         }
     }
 
-    pub fn primitiveRead(self: *Assembler, ins: bc.Inst, cache: *bc.PrimitiveCache) !u32 {
+    pub fn primitiveRead(self: *Assembler, ins: bc.Inst, cache: *const bc.PrimitiveCache) !u32 {
         const P = bc.PrimitiveCache;
         const tag = P.tag(cache.kind);
         try self.load(0, ins.b);
@@ -2638,7 +2654,7 @@ pub const Assembler = struct {
     pub fn fixedProperty(self: *Assembler, ins: bc.Inst, pc: Index, entries: []const bc.PropertyEntry, table: ?*const bc.ShapeTable, paths: []const @import("access_path.zig").Path, loaded: bool, key: ?@import("jit.zig").IndexInput, numeric_store: bool, typed_entry: ?*u32, grouped: bool) !void {
         const write = ins.op == .set;
         const base = if (write) ins.a else ins.b;
-        const prototype = !write and ins.cache().?.prototype.revision != 0;
+        const prototype = !write and ins.cache().?.readPrototype().revision != 0;
         var misses: std.ArrayList(u32) = .empty;
         var join: std.ArrayList(u32) = .empty;
         if (key) |k| {
@@ -2823,7 +2839,7 @@ pub const Assembler = struct {
         // A stable static name can check the holder directly. The slot
         // address is weak. Check the live holder's nonzero revision
         // before loading its current value, even on a monomorphic site.
-        const link = ins.cache().?.prototype;
+        const link = ins.cache().?.readPrototype().*;
         if (ins.e != 0 and link.revision != 0 and link.address != 0 and link.layout == 0 and !link.descriptor) {
             try self.memory(.ldrw, 2, 0, @offsetOf(Object, "header") + @offsetOf(@import("value.zig").Header, "revision"));
             try self.cmpImm(2, link.revision);
@@ -2836,7 +2852,7 @@ pub const Assembler = struct {
         // A null layout selects the own dictionary. Otherwise check
         // the immediate prototype after guarding the receiver layout.
         const Cache = bc.PrototypeCache;
-        try self.loadImm(4, @intFromPtr(&ins.cache().?.prototype));
+        try self.loadImm(4, @intFromPtr(ins.cache().?.readPrototype()));
         if (ins.e == 0) {
             try self.load(3, ins.c);
             try self.memory(.ldr, 1, 4, @offsetOf(Cache, "key"));
@@ -2910,7 +2926,10 @@ pub const Assembler = struct {
         try misses.append(a, try self.branch(.ne));
         if (write and !numeric_store) try self.writeBarrier(&misses);
         try self.load(3, input.source);
-        if (!input.number) {
+        // FCMP reports NE for unordered keys as well as fractions.
+        // A fixed entry bypasses the numeric conversion and still
+        // needs the separate tag check.
+        if (input.fixed != null and !input.number) {
             try self.cmp(3, 21);
             try misses.append(a, try self.branch(.hs));
         }
@@ -2992,7 +3011,7 @@ pub const Assembler = struct {
         try self.word(0x9e670060); // fmov d0,x3
         try self.word(0x9e780002); // fcvtzs x2,d0
         if (input != null) {
-            try self.word(0x9e620041); // scvtf d1,x2
+            try self.word(0x1e65c001); // frintz d1,source
             try self.fcmp(0, 1);
             try misses.append(a, try self.branch(.ne));
         }
@@ -3425,18 +3444,26 @@ pub const Assembler = struct {
             }
             known[ins.a] = false;
         } else {
-            if (ins.op == .mod or ins.op == .pow) try self.invoke(@import("arithmetic.zig").numericTarget(ins.op)) else if (ins.op.bitwise()) try self.integerOp(ins.op, 0, 0, 1, immediate) else try self.floatOp(ins.op, 0, 0, 1);
+            if (ins.op == .mod or ins.op == .pow) try self.mathCall(@import("arithmetic.zig").numericTarget(ins.op)) else if (ins.op.bitwise()) try self.integerOp(ins.op, 0, 0, 1, immediate) else try self.floatOp(ins.op, 0, 0, 1);
             try self.memory(.strd, 0, 20, ins.a * 8);
             known[ins.a] = true;
         }
         if (missing) return @import("jit_indexed.zig").coldArithmetic(self, ins, pc, left, right);
         if (left != null or right != null) {
-            const done = try self.branch(.al);
-            if (left) |at| self.here(at);
-            if (right) |at| self.here(at);
-            try self.call(self.hooks.deopt, pc);
-            try self.jumpTo(bc.none);
-            self.here(done);
+            // Neither guard writes the destination. Resume the original
+            // bytecode with both inputs still in their frame slots.
+            var failures: [2]u32 = undefined;
+            var failure_count: usize = 0;
+            if (left) |at| {
+                failures[failure_count] = at;
+                failure_count += 1;
+            }
+            if (right) |at| {
+                failures[failure_count] = at;
+                failure_count += 1;
+            }
+
+            return self.cold.add(self, failures[0..failure_count], ins.op, pc, .{ .builtin = self.hooks.deopt });
         }
     }
 
@@ -4939,6 +4966,14 @@ pub const Assembler = struct {
             else => unreachable,
         }
     }
+
+    fn mathCall(self: *Assembler, target: usize) !void {
+        if (@import("math_ops.zig").Powers.target(target)) |cached| {
+            try self.word(0xaa1303e0); // mov x0,x19
+            try self.invoke(cached);
+        } else try self.invoke(target);
+    }
+
     fn mathOp(self: *Assembler, p: *const loop.Plan, i: usize, target: usize, dst: u32, x: u32, y: u32) !void {
         const mask = p.liveAcross(i);
         const bytes = recursiveBytes(mask);
@@ -4953,7 +4988,7 @@ pub const Assembler = struct {
         }
         try self.word(0x1e604000 | rn(x));
         try self.word(0x1e604000 | rn(y) | 1);
-        try self.invoke(target);
+        try self.mathCall(target);
         try self.word(0x1e604000 | dst);
         if (mask != 0) {
             try self.recursiveSpills(mask, false);

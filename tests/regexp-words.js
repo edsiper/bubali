@@ -30,3 +30,15 @@
     }
 })();
 
+(function () {
+    // A compiled anchored list can contain duplicates and prefix words.
+    const names = ["t", "to", "ton", "tone", "ton", "t", "tone", "ten", "tap"];
+    for (let i = 0; i < 117; ++i) names.push("tag" + (i * 17 % 113));
+    const words = new RegExp("^(?:" + names.join("|") + ")$");
+    let hits = 0;
+    for (let j = 0; j < 16; ++j) for (const s of names) {
+        if (!words.test(s) || words.test(s + "!")) throw Error("regex");
+        hits++;
+    }
+    print(hits);
+})();

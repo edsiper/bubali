@@ -10,6 +10,101 @@ const Object = @import("heap.zig").Object;
 const ops = @import("operations.zig");
 const bc = @import("bytecode.zig");
 
+// For consecutive membership tests on growing lists of strings, the next
+// slice may be the current one with the query appended. A prediction is
+// only a negative filter. Verify every tagged word and never dereference
+// saved addresses. The engine drops the prediction before reclamation.
+pub const SearchHint = struct {
+    const capacity = 96;
+    const Mask = std.StaticBitSet(1024);
+    saved: [capacity]u64 = undefined,
+    present: Mask = undefined,
+    count: usize = 0,
+
+    pub fn clear(h: *SearchHint) void {
+        h.count = 0;
+    }
+
+    pub fn absent(vm: *rt.Engine, items: []const V, needle: V) bool {
+        if (items.len < 8 or items.len >= capacity or !needle.isString()) return false;
+        const target = needle.ptr(String);
+        if (target.data.len < 4 or target.data.len > 8192 or
+            (target.header.kind != .string and target.header.kind != .substring)) return false;
+        if (items[items.len - 1].is(needle)) return false;
+        const h = vm.search_hint orelse init(vm) orelse return false;
+        const hash = target.hash();
+        const n = items.len;
+
+        if (n == h.count and h.identical(items)) {
+            // The saved words match. A false positive still takes
+            // the normal ordered search, including all byte checks.
+            const maybe = h.present.isSet(hash & 1023) and h.present.isSet((hash >> 14) & 1023);
+            h.append(n, needle, hash);
+            return !maybe;
+        }
+        return h.record(items, needle, hash);
+    }
+
+    fn identical(h: *const SearchHint, items: []const V) bool {
+        const stored = h.saved[0..items.len];
+        const actual: []const u64 = @ptrCast(items);
+        const lane_count = 8;
+        const Word = @Vector(lane_count, u64);
+        const last = stored.len - lane_count;
+        var offset: usize = 0;
+        var diff: Word = @splat(0);
+        while (offset + lane_count < last) : (offset += lane_count * 2) {
+            const left: Word = stored[offset..][0..lane_count].*;
+            const current: Word = actual[offset..][0..lane_count].*;
+            const right: Word = stored[offset + lane_count ..][0..lane_count].*;
+            const next: Word = actual[offset + lane_count ..][0..lane_count].*;
+            diff |= (left ^ current) | (right ^ next);
+        }
+        while (offset < last) : (offset += lane_count) {
+            const a: Word = stored[offset..][0..lane_count].*;
+            const b: Word = actual[offset..][0..lane_count].*;
+            diff |= a ^ b;
+        }
+        const tail: Word = stored[last..][0..lane_count].*;
+        const end: Word = actual[last..][0..lane_count].*;
+        const zero: Word = @splat(0);
+        return @reduce(.And, (diff | (tail ^ end)) == zero);
+    }
+
+    inline fn append(h: *SearchHint, n: usize, needle: V, hash: u32) void {
+        h.saved[n] = needle.bits;
+        h.present.set(hash & 1023);
+        h.present.set((hash >> 14) & 1023);
+        h.count = n + 1;
+    }
+
+    noinline fn record(h: *SearchHint, items: []const V, needle: V, hash: u32) bool {
+        h.count = 0;
+        h.present = .empty;
+        var possible = false;
+        for (items, 0..) |item, i| {
+            h.saved[i] = item.bits;
+            if (!item.isString()) continue;
+            const str = item.ptr(String);
+            if ((str.header.kind != .string and str.header.kind != .substring) or str.data.len > 8192) return false;
+            const key = str.hash();
+            h.present.set((key >> 14) & 1023);
+            h.present.set(key & 1023);
+            possible = possible or key == hash;
+        }
+        h.append(items.len, needle, hash);
+        return !possible;
+    }
+
+    noinline fn init(vm: *rt.Engine) ?*SearchHint {
+        if (vm.heap.budget != null) return null;
+        const h = vm.a.create(SearchHint) catch return null;
+        h.* = .{};
+        vm.search_hint = h;
+        return h;
+    }
+};
+
 pub const Mode = enum {
     includes,
     index_of,
@@ -357,4 +452,42 @@ pub fn stub(comptime mode: Mode) @import("jit.zig").Stub {
             return .done;
         }
     }.run;
+}
+
+test "search hints check every tagged word and forget weak addresses at collection" {
+    const expect = std.testing.expect;
+    var vm = try rt.Engine.init(std.testing.allocator, .{});
+    defer vm.deinit();
+    var base = String{ .header = .{ .kind = .string }, .data = "seed" };
+    var query = String{ .header = .{ .kind = .string }, .data = "query" };
+    var last = String{ .header = .{ .kind = .substring }, .data = "last" };
+    var other = String{ .header = .{ .kind = .string }, .data = "other" };
+    var copy = String{ .header = .{ .kind = .string }, .data = query.data };
+    const needle = V.ref(.string, &query);
+    var items_buffer: [SearchHint.capacity]V = @splat(V.ref(.string, &base));
+    for (8..items_buffer.len - 1) |n| {
+        const items = items_buffer[0 .. n + 1];
+        try expect(SearchHint.absent(&vm, items[0..n], V.ref(.string, &last)));
+        items[n] = V.ref(.string, &last);
+        const saved = vm.search_hint.?;
+        try expect(saved.identical(items));
+        for (items) |*item| {
+            const previous = item.*;
+            item.* = V.ref(.string, &copy);
+            try expect(!saved.identical(items));
+            item.* = previous;
+        }
+        items[n / 2] = V.ref(.string, &copy);
+        try expect(!SearchHint.absent(&vm, items, needle));
+        try std.testing.expectEqual(n / 2, strictRead(items, needle, true).?);
+        items[n / 2] = V.ref(.string, &base);
+        items[n] = V.ref(.string, &base);
+    }
+    other.header.revision = query.hash();
+    items_buffer[4] = V.ref(.string, &other);
+    try expect(!SearchHint.absent(&vm, items_buffer[0..20], needle));
+    try expect(strictRead(items_buffer[0..20], needle, false) == null);
+    try expect(vm.search_hint.?.count != 0);
+    try vm.collect();
+    try expect(vm.search_hint.?.count == 0);
 }

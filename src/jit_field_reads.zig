@@ -24,7 +24,7 @@ fn slotEntry(code: *const bc.Code, ins: bc.Inst) ?bc.PropertyEntry {
     const c = ins.cache() orelse return null;
     const slot = c.entries[0];
     if (slot.shape <= shapes.array or c.entries[1].shape != 0 or
-        c.paths != null or c.prototype.revision != 0 or c.primitive.kind != .unseen) return null;
+        c.paths != null or c.readPrototype().revision != 0 or c.readPrimitive().kind != .unseen) return null;
     const key = code.constants[ins.e - 1];
     if (!key.isString() or slot.key != key.bits) return null;
     return slot;
@@ -136,7 +136,9 @@ test "fixed-name cache collisions compare full IDs and allocation failure leaves
     const std = @import("std");
     const a = std.testing.allocator;
     var site: bc.PropertyCache = .{};
-    for (&site.entries, 0..) |*slot, i| {
+    var trained: [bc.PropertyCache.ways]bc.PropertyEntry = undefined;
+    site.entries = &trained;
+    for (&trained, 0..) |*slot, i| {
         slot.* = .{ .shape = @intCast(4 + i * 2), .offset = @intCast(i * @sizeOf(bc.Value)) };
     }
     var fail = std.testing.FailingAllocator.init(a, .{ .fail_index = 0 });
@@ -157,7 +159,7 @@ test "fixed-name cache collisions compare full IDs and allocation failure leaves
     try std.testing.expectEqual(@as(usize, 2), table.get(4).?);
     try std.testing.expectEqual(@as(usize, 3), table.get(other).?);
     try std.testing.expectEqual(@as(usize, 1), table.get(6).?);
-    site.entries[0].shape = shapes.array;
+    trained[0].shape = shapes.array;
     try std.testing.expect(site.fixedTable(a) == null);
 }
 

@@ -2049,3 +2049,37 @@ test "inlined character reads reload a wide window and check the trailing surrog
     , "window.js");
     try std.testing.expectEqualStrings("110714,183870,110714,196,110714,NaN,NaN", result.bytes());
 }
+
+test "a private callback can borrow its binding only for the same register range" {
+    if (!bc.supported) return error.SkipZigTest;
+    const V = bc.Value;
+    var vm = try rt.Engine.init(std.testing.allocator, .{ .threshold = 4 });
+    defer vm.deinit();
+    const use = try vm.eval(
+        \\(function () {
+        \\    function dispatch(x, fn) { return fn(x); }
+        \\    function use(value, n) {
+        \\        var result = dispatch(n, function (v) { return value + v; });
+        \\        return result;
+        \\    }
+        \\    for (let i = 0; i < 128; ++i) use(i, 7);
+        \\    return use;
+        \\})()
+    , "private-binding.js");
+    try vm.retain(use);
+    defer vm.release(use);
+    try vm.collect();
+    _ = try vm.call(use, V.undef, &.{ V.int(5), V.int(2) });
+    // The first call after collection made a new closure and cell.
+    // Repeated calls can reuse both. No live cell may be lost.
+    const epoch = vm.heap.collections;
+    const first = vm.heap.live;
+    const reused = vm.stats.ssa_reused_closures;
+    for (0..128) |i| {
+        const result = try vm.call(use, V.undef, &.{ V.int(i), V.int(2) });
+        try std.testing.expectEqual(V.int(i + 2).bits, result.bits);
+    }
+    try std.testing.expectEqual(epoch, vm.heap.collections);
+    try std.testing.expectEqual(reused + 128, vm.stats.ssa_reused_closures);
+    for (vm.heap.members[first..vm.heap.live]) |h| try std.testing.expect(h.kind != .cell);
+}

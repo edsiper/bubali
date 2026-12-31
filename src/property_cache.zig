@@ -126,7 +126,7 @@ fn cached(f: *rt.Frame, cache: ?*bc.PropertyCache, obj: *Object, key: V) ?*V {
     }
     const index = obj.props.getIndex(key.bytes()) orelse return null;
     if (table) |t| t.put(obj.shape, index, if (f.vm.heap.budget == null) f.vm.a else null);
-    site.record(key, obj.shape, @intCast(index * @sizeOf(V)));
+    site.record(f, key, obj.shape, @intCast(index * @sizeOf(V)));
     if (site.receiver_distance == 0 and slots[index].isObject()) site.receiver_distance = observeReceiver(f, obj, slots[index]);
     return &slots[index];
 }
@@ -189,18 +189,20 @@ fn simpleRead(f: *rt.Frame, site: *bc.PropertyCache, first: *Object, name_value:
                 // A fresh iterator has its own identity on every pass.
                 // Reuse the descriptor index above for inherited methods.
                 if (depth > 0 and literal and first.data != .iterator and
-                    (!cacheable or (site.prototype.revision != 0 and
-                        (site.prototype.revision != obj.header.revision or site.prototype.layout != @intFromPtr(first.props.layout)))))
+                    (!cacheable or (site.readPrototype().revision != 0 and
+                        (site.readPrototype().revision != obj.header.revision or site.readPrototype().layout != @intFromPtr(first.props.layout)))))
                     paths.Cache.remember(vm, site, first, name_value, depth, slot);
                 if (cacheable and literal and
                     obj.realm == vm.realm and !obj.valueOf().is(vm.realm.global))
                 {
-                    if (vm.heap.revision(obj)) |revision| site.prototype = .{
-                        .key = name_value.bits,
-                        .layout = @intFromPtr(first.props.layout),
-                        .address = @intFromPtr(slot),
-                        .revision = revision,
-                        .descriptor = obj.data == .ordinary and props.layout == null,
+                    if (vm.heap.revision(obj)) |revision| if (site.ensureDetails(f)) |data| {
+                        data.prototype = .{
+                            .key = name_value.bits,
+                            .layout = @intFromPtr(first.props.layout),
+                            .address = @intFromPtr(slot),
+                            .revision = revision,
+                            .descriptor = obj.data == .ordinary and props.layout == null,
+                        };
                     };
                 }
                 return slot.*;
@@ -219,15 +221,18 @@ fn simpleRead(f: *rt.Frame, site: *bc.PropertyCache, first: *Object, name_value:
 /// Symbols use descriptor storage. A matching revision guarantees
 /// both the descriptor's address and that it still owns the same symbol.
 /// No generated instruction dereferences the weak key itself.
-fn symbolRead(vm: *VM, obj: *Object, key: V, site: *bc.PropertyCache) ?V {
+fn symbolRead(f: *rt.Frame, obj: *Object, key: V, site: *bc.PropertyCache) ?V {
+    const vm = f.vm;
     if (obj.data != .ordinary or obj.realm != vm.realm or
         obj.valueOf().is(vm.realm.global) or obj.valueOf().is(vm.realm.bindings())) return null;
     const descriptor = obj.props.descriptorPtr(key.bytes()) orelse return null;
     if (descriptor.accessor or !descriptor.symbol.is(key)) return null;
-    if (vm.heap.revision(obj)) |revision| site.prototype = .{
-        .key = key.bits,
-        .address = @intFromPtr(&descriptor.value),
-        .revision = revision,
+    if (vm.heap.revision(obj)) |revision| if (site.ensureDetails(f)) |data| {
+        data.prototype = .{
+            .key = key.bits,
+            .address = @intFromPtr(&descriptor.value),
+            .revision = revision,
+        };
     };
     return descriptor.value;
 }
@@ -264,11 +269,11 @@ pub fn get(f: *rt.Frame, value: V, key: V, receiver: V, cache: ?*bc.PropertyCach
             }
             if (key.tag() == .symbol) {
                 if (key.is(vm.sym(.iterator)) and @import("iterator.zig").standardArray(vm, value)) return vm.realm.array_values;
-                if (symbolRead(vm, obj, key, site)) |result| return result;
+                if (symbolRead(f, obj, key, site)) |result| return result;
             }
             if (site.paths) |cache_paths| if (cache_paths.read(vm, obj, key)) |result| return result;
             if (obj.shape == shapes.array and key.isString() and @import("text.zig").eq(key.bytes(), "length")) {
-                if (key.ptr(val.String).header.kind == .literal) site.record(key, shapes.array, 0);
+                if (key.ptr(val.String).header.kind == .literal) site.record(f, key, shapes.array, 0);
                 return V.int(obj.indexedLength());
             }
         }
@@ -390,7 +395,7 @@ pub fn set(f: *rt.Frame, value: V, key: V, input: V, receiver: V, strict: bool, 
 /// Primitive reads use a realm's intrinsic prototype, even after user code
 /// replaces the global constructor. Only a literal, non-index key is eligible.
 pub fn primitiveRead(f: *rt.Frame, ins: bc.Inst, value: V, key: V) ?V {
-    const cache = &(ins.cache() orelse return null).primitive;
+    const site = ins.cache() orelse return null;
     if (!key.isString() or ins.d != bc.none) return null;
     const bytes = key.bytes();
     const P = bc.PrimitiveCache;
@@ -402,13 +407,16 @@ pub fn primitiveRead(f: *rt.Frame, ins: bc.Inst, value: V, key: V) ?V {
         .primitive => if (value.isBool()) .boolean else return null,
         else => return null,
     };
-    if (cache.kind != .unseen and cache.kind != kind) return null;
     if (kind == .length) {
-        if (f.optimized and cache.kind == .unseen) f.code.tiering.invalidated = true;
-        cache.kind = kind;
+        const previous = site.readPrimitive().kind;
+        if (previous != .unseen and previous != .length) return null;
+        if (f.optimized and previous == .unseen) f.code.tiering.invalidated = true;
+        site.observed.length = true;
         return V.int(value.ptr(val.String).length);
     }
-    if (bytes.len != 0 and (std.ascii.isDigit(bytes[0]) or bytes[0] >= 0xfe)) return null;
+    if (site.observed.length or (bytes.len != 0 and (std.ascii.isDigit(bytes[0]) or bytes[0] >= 0xfe))) return null;
+    const cache = site.readPrimitive();
+    if (cache.kind != .unseen and cache.kind != kind) return null;
     const vm = f.vm;
     const proto = Object.from(vm.proto(P.proto(kind)));
     const parent = Object.from(vm.proto(.object));
@@ -426,15 +434,17 @@ pub fn primitiveRead(f: *rt.Frame, ins: bc.Inst, value: V, key: V) ?V {
         parent_revision = vm.heap.revision(parent) orelse return null;
     }
     const revision = vm.heap.revision(proto) orelse return null;
+    const data = site.ensureDetails(f) orelse return if (slot) |v| v.* else V.undef;
+    const record = &data.primitive;
     // Native sites retain a snapshot. Bound recompilations on scripts
     // that constantly mutate the prototype dictionaries.
-    if (f.optimized and cache.refreshes < 3) {
-        cache.refreshes += 1;
+    if (f.optimized and record.refreshes < 3) {
+        record.refreshes += 1;
         f.code.tiering.invalidated = true;
     }
-    cache.kind = kind;
-    cache.address = @intFromPtr(slot);
-    cache.revision = revision;
-    cache.parent_revision = parent_revision;
+    record.kind = kind;
+    record.address = @intFromPtr(slot);
+    record.revision = revision;
+    record.parent_revision = parent_revision;
     return if (slot) |s| s.* else V.undef;
 }

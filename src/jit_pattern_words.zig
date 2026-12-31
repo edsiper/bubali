@@ -84,7 +84,7 @@ pub fn generate(m: *machine.Assembler, program: *const re.Program) !?Name {
     var list = List{ .a = m.a };
     if (!try list.collect(program.entry, .{}, 0)) return null;
     const words = list.words.items;
-    std.mem.sort(Name, words, {}, List.shorter);
+    std.mem.sortUnstable(Name, words, {}, List.shorter);
     const success = try m.label();
     const fail = try m.label();
     try m.begin();

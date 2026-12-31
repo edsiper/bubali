@@ -628,7 +628,7 @@ fn apply(comptime kind: Kind, f: *rt.Frame, ins: *bc.Inst, comptime projected: b
             };
             const x = try vm.number(first);
             const y = if (ins.e == 2) try vm.number(regs[ins.d + 1]) else 0;
-            return V.num(op.compute(x, y));
+            return V.num(if (op == .pow) vm.power_cache.get(x, y) else op.compute(x, y));
         },
         .localeCompare => {
             if (!recv.isString() or !first.isString() or (ins.e >= 3 and !regs[ins.d + 2].is(V.undef))) return null;

@@ -268,7 +268,7 @@ fn initNamespace(vm: *VM, m: *Module) Error!void {
     var all: Names = .empty;
     try names(vm, m, &visited, &all);
     const sorted = try vm.temp().dupe(Name, all.keys());
-    std.mem.sort(Name, sorted, {}, less);
+    std.mem.sortUnstable(Name, sorted, {}, less);
     for (sorted) |name| {
         const cell = (try resolve(vm, m, name, null)) orelse continue;
         if (cell.is(V.empty)) continue;

@@ -177,7 +177,7 @@ pub const Program = packed struct(u64) {
 /// Check the prototype before loading a cached slot, and the actual
 /// function as well. An assignment can preserve the slot address.
 fn valid(f: *rt.Frame, site: *const bc.Inst, call: *const bc.Inst) bool {
-    const cache = &(site.cache() orelse return false).primitive;
+    const cache = (site.cache() orelse return false).readPrimitive();
     if (cache.kind != .string or cache.revision == 0 or cache.address == 0 or cache.parent_revision != 0 or
         Object.from(f.vm.proto(.string)).header.revision != cache.revision) return false;
     const fn_value = @as(*const V, @ptrFromInt(cache.address)).*;

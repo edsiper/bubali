@@ -502,3 +502,48 @@ test "array length, element storage and captured slots retain the native offsets
     try testing.expectEqual(@intFromPtr(fn_obj) + Object.capturesOffset(), @intFromPtr(&fn_obj.data.function.context.captures));
     try testing.expectEqual(1, fn_obj.data.function.context.captures.len);
 }
+
+test "cleared property feedback keeps stable storage until the last program reference dies" {
+    const bc = @import("bytecode.zig");
+    for ([_]bc.Mode{ .baseline, .optimized }) |tier| {
+        if (!bc.supported) return error.SkipZigTest;
+        var vm = try rt.Engine.init(testing.allocator, .{
+            .max_heap_bytes = limit,
+            .jit = tier,
+            .dialect = .{ .native_syntax = true, .d8 = true },
+        });
+        defer vm.deinit();
+        const read = try vm.eval("(function(s){return s.toString})", "primitive.js");
+        try vm.retain(read);
+        for (0..5) |_| {
+            const method = try vm.call(read, V.undef, &.{V.int(5)});
+            try testing.expect(method.isObject());
+        }
+        const code = mem.Object.from(read).functionCode().?;
+        const site = for (code.insts) |ins| {
+            if (ins.op == .get) break ins.cache().?;
+        } else return error.MissingProperty;
+        try testing.expectEqual(bc.PrimitiveCache.Type.number, site.readPrimitive().kind);
+        const address = site.details.?;
+        const charged = vm.stats.program_bytes;
+        try testing.expect(charged != 0);
+        code.tiering.clear_feedback = true;
+        code.tiering.retire_image = true;
+        @import("intrinsics.zig").retire(&vm, code);
+        try testing.expect(site.details == address);
+        try testing.expectEqual(0, site.readPrimitive().revision);
+        try testing.expectEqual(0, site.readPrimitive().address);
+        try testing.expectEqual(bc.PrimitiveCache.Type.unseen, site.readPrimitive().kind);
+        try vm.collect();
+        const next = try vm.call(read, V.undef, &.{V.yes});
+        try testing.expect(next.isObject());
+        try testing.expect(site.details == address);
+        try testing.expectEqual(bc.PrimitiveCache.Type.boolean, site.readPrimitive().kind);
+        try testing.expectEqual(charged, vm.stats.program_bytes);
+        vm.release(read);
+        // Host calls preserve the most recent script result as a root.
+        _ = try vm.eval("void 0", "clear-result.js");
+        try vm.collect();
+        try testing.expectEqual(0, vm.stats.program_bytes);
+    }
+}

@@ -199,7 +199,7 @@ pub fn mathMethod(vm: *VM, name: Name, args: []const V) Error!V {
     const x = try vm.number(arg(args, 0));
     const op = Operation.lookup(name) orelse return vm.typeError("Unknown Math function");
     const y = if (op.arity() == 2) try vm.number(arg(args, 1)) else 0;
-    return V.num(op.compute(x, y));
+    return V.num(if (op == .pow) vm.power_cache.get(x, y) else op.compute(x, y));
 }
 
 pub fn radix(vm: *VM, v: V) Error!u8 {

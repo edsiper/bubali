@@ -48,6 +48,7 @@ fn hooks(profile: bool) jit.Hooks {
             }
         }.run;
     }
+    stubs[@backingInt(bc.Op.loop)] = optimizedBackedge;
     if (profile) stubs = @splat(profileStub);
     return .{ .regs = @offsetOf(Frame, "registers"), .counters = .{ .vm = @offsetOf(Frame, "vm"), .stats = @offsetOf(VM, "stats") }, .stubs = stubs, .deopt = deoptStub, .builtin_stub = @import("jit_builtin.zig").stub, .construct = @import("jit_construct.zig").commit, .bigint = @import("jit_bigint.zig").run, .bigint_scalar = @import("jit_bigint.zig").scalar, .series_loop = @import("jit_series.zig").run, .capture_loop = @import("jit_capture.zig").run, .collection_loop = @import("jit_collection.zig").run, .guard_loop = @import("jit_fusion.zig").enter, .state_loop = @import("jit_state.zig").run, .span_loop = @import("jit_span.zig").run, .cumulative_loop = @import("jit_cumulative.zig").run, .limited_offset = @offsetOf(Frame, "fuel_limited"), .entries_offset = @offsetOf(rt.Stats, "register_loop_entries"), .countdown_entries = @offsetOf(rt.Stats, "countdown_entries"), .spill_entries = @offsetOf(rt.Stats, "spill_loop_entries"), .integer_entries = @offsetOf(rt.Stats, "integer_loop_entries"), .vector_iterations = @offsetOf(rt.Stats, "vector_iterations"), .sum_iterations = @offsetOf(rt.Stats, "sum_iterations"), .word_reductions = @offsetOf(rt.Stats, "word_reductions"), .scan_iterations = @offsetOf(rt.Stats, "scan_iterations"), .unrolled_iterations = @offsetOf(rt.Stats, "unrolled_iterations"), .poll_offset = @offsetOf(Frame, "needs_poll"), .args_offset = @offsetOf(Frame, "args"), .callee_offset = @offsetOf(Frame, "callee"), .captures_offset = @offsetOf(Frame, "captures"), .property_hits_offset = @offsetOf(rt.Stats, "property_hits"), .prototype_hits_offset = @offsetOf(rt.Stats, "prototype_hits"), .path_hits = @offsetOf(rt.Stats, "path_hits"), .missing_hits = @offsetOf(rt.Stats, "missing_hits"), .primitive_hits_offset = @offsetOf(rt.Stats, "primitive_hits"), .character_hits = @offsetOf(rt.Stats, "character_hits"), .character_wrappers = @offsetOf(rt.Stats, "character_wrappers"), .accessor_hits = @offsetOf(rt.Stats, "accessor_hits"), .characters = @offsetOf(VM, "characters"), .small_strings = @offsetOf(VM, "heap") + @offsetOf(mem.Heap, "small_strings"), .global = .{ .realm = @offsetOf(VM, "realm"), .epoch = @offsetOf(rt.Realm, "global_epoch"), .hits = @offsetOf(rt.Stats, "global_hits") }, .element_hits_offset = @offsetOf(rt.Stats, "element_hits"), .typed_hits = @offsetOf(rt.Stats, "typed_hits"), .typed_fields = @offsetOf(rt.Stats, "typed_fields"), .runtime_key_hits = @offsetOf(rt.Stats, "runtime_key_hits"), .dictionary_hits = @offsetOf(rt.Stats, "dictionary_hits"), .keyed_calls = @offsetOf(rt.Stats, "keyed_calls"), .literal_element_hits = @offsetOf(rt.Stats, "literal_element_hits"), .typed_conditions = @offsetOf(rt.Stats, "typed_conditions"), .binding_hits = @offsetOf(rt.Stats, "binding_hits"), .inline_allowed = @offsetOf(Frame, "inline_allowed"), .inline_hits = @offsetOf(rt.Stats, "inline_hits"), .decision_hits = @offsetOf(rt.Stats, "decision_hits"), .predicate_hits = @offsetOf(rt.Stats, "predicate_hits"), .predicate_branches = @offsetOf(rt.Stats, "predicate_branches"), .boolean_guards = @offsetOf(rt.Stats, "boolean_guards"), .interned_comparisons = @offsetOf(rt.Stats, "interned_comparisons"), .captured_nulls = @offsetOf(rt.Stats, "captured_nulls"), .literal_returns = @offsetOf(rt.Stats, "literal_returns"), .lexical_numbers = @offsetOf(rt.Stats, "lexical_numbers"), .grouped_stores = @offsetOf(rt.Stats, "grouped_stores"), .shared_field_guards = @offsetOf(rt.Stats, "shared_field_guards"), .tail_calls = @offsetOf(rt.Stats, "tail_calls"), .recursive_guard = recursiveGuard, .recursive_hits = @offsetOf(rt.Stats, "recursive_hits"), .memo_hits = @offsetOf(rt.Stats, "memo_hits"), .fixed_elements = @offsetOf(rt.Stats, "fixed_elements"), .unchanged_writes = @offsetOf(rt.Stats, "unchanged_writes"), .word_hits = @offsetOf(rt.Stats, "word_hits"), .word_chains = @offsetOf(rt.Stats, "word_chains"), .field_slots = Frame.scratchOffset("field_slots"), .field_guard = fieldGuard, .loop_target = loopTarget, .array_region = arrayRegion, .iterator_open = if (profile) null else openDirect, .iterator_commit = commitIterator, .prepare_output = @import("jit_output.zig").prepare, .commit_output = @import("jit_output.zig").commit, .region_bases = Frame.scratchOffset("region_bases"), .region_lengths = Frame.scratchOffset("region_lengths"), .region_kinds = Frame.scratchOffset("region_kinds") };
 }
@@ -394,7 +395,7 @@ fn refreshShapes(f: *Frame, ins: bc.Inst) void {
     if (ins.e == 0) return;
     const n = cache.compiled_shapes;
     const paths: u8 = if (ins.op == .get and cache.paths != null) cache.paths.?.count else 0;
-    const count = paths + @as(u8, @intFromBool(cache.prototype.revision != 0));
+    const count = paths + @as(u8, @intFromBool(cache.readPrototype().revision != 0));
     // Recompile only as the number of observed alternatives grows.
     if (count > cache.compiled_paths or (n != 0 and n < cache.entries.len and cache.entries[n].shape != 0)) {
         if (f.postponeShapeRefresh()) return;
@@ -407,13 +408,13 @@ fn observeIndex(f: *Frame, ins: bc.Inst, base: V, key: V) void {
     const cache = ins.cache() orelse return;
     const numeric = key.isNumber() and base.isObject();
     const guarded = cache.key.computed;
-    if (!guarded.is(V.undef) and !cache.mixed_keys and !key.is(guarded)) {
+    if (!guarded.is(V.undef) and !cache.observed.mixed_keys and !key.is(guarded)) {
         // Equal string keys may come from different scripts. Symbols
         // compare by identity only, without following a weak pointer.
         if (!(key.isString() and guarded.isString() and
             std.mem.eql(u8, key.bytes(), guarded.bytes())))
         {
-            cache.mixed_keys = true;
+            cache.observed.mixed_keys = true;
             if (f.optimized) f.code.tiering.invalidated = true;
         }
     }
@@ -560,6 +561,26 @@ fn runtimeStub(ptr: *anyopaque, pc: Index) callconv(.c) bc.Status {
     return dispatch(ptr, pc, null);
 }
 
+// A valid optimized image can continue when tick and safepoint
+// have no work. Keep the bytecode PC and saturating heat counter
+// identical to execute. All other cases use the normal loop handler.
+fn optimizedBackedge(ptr: *anyopaque, pc: Index) callconv(.c) bc.Status {
+    const f: *Frame = @ptrCast(@alignCast(ptr));
+    const vm = f.vm;
+    const code = f.code;
+    f.pc = pc;
+    if (f.optimized and !f.fuel_limited and !f.deopt_requested and !f.recovering_inline and
+        !vm.metered() and vm.options.parent_interrupt == null and
+        !vm.needsSafepoint() and vm.realm.profiler.recording == null and !code.tiering.invalidated)
+    {
+        @branchHint(.likely);
+        f.needs_poll = false;
+        code.heat +|= 1;
+        return .done;
+    }
+    return dispatch(ptr, pc, .loop);
+}
+
 inline fn dispatch(ptr: *anyopaque, pc: Index, comptime op: ?bc.Op) bc.Status {
     const f: *Frame = @ptrCast(@alignCast(ptr));
     f.pc = pc;
@@ -582,7 +603,9 @@ pub noinline fn deoptAfter(f: *Frame) bc.Status {
     return .deopt;
 }
 
-noinline fn image(vm: *VM, code: *bc.Code, tier: bc.Tier) Error!?*const bc.Image {
+noinline fn image(f: *Frame, tier: bc.Tier) Error!?*const bc.Image {
+    const vm = f.vm;
+    const code = f.code;
     const slot = if (tier == .baseline) &code.baseline else &code.optimized;
     // A callback may re-enter this function while an older optimized
     // image is still executing. Retire it only after all native returns.
@@ -606,6 +629,21 @@ noinline fn image(vm: *VM, code: *bc.Code, tier: bc.Tier) Error!?*const bc.Image
         vm.programs.items.len >= 128 or code.owner.?.script.origin != null))
     {
         code.interpreted_feedback = true;
+        return null;
+    }
+    // A failed guard can resume near the end of a large body.
+    // Reuse the feedback interpreter for a bounded number of exits
+    // before paying for a whole new baseline mapping. The interpreter
+    // performs the same loop polling and can still transfer on stack.
+    if (tier == .baseline and code.insts.len >= 256 and f.deoptimized and
+        code.optimized != null and code.deferred_exits < 4 and
+        (f.feedback_wait != 0 or f.recovering_inline) and code.interpreted_feedback and
+        options.jit == .auto and options.adaptive_osr and options.threshold == rt.default_threshold and
+        !options.baseline_first and !options.profile and !options.dialect.native_syntax and
+        code.tiering.request == .normal and !vm.metered() and !f.fuel_limited and
+        options.parent_interrupt == null and !code.tiering.retire_image)
+    {
+        code.deferred_exits += 1;
         return null;
     }
     var native_hooks = hooks(vm.options.profile);
@@ -1264,7 +1302,7 @@ pub noinline fn resumeFrame(f: *Frame, prior: ?bc.Status) Error!bc.Status {
             break :blk previous;
         } else run: {
             const tier: bc.Tier = if (!f.deoptimized and hot(vm, code)) .optimized else .baseline;
-            const img = if (vm.options.jit == .off) null else if (tier == .optimized and !code.tiering.invalidated and code.optimized != null) code.optimized.? else try image(vm, code, tier);
+            const img = if (vm.options.jit == .off) null else if (tier == .optimized and !code.tiering.invalidated and code.optimized != null) code.optimized.? else try image(f, tier);
             f.optimized = img != null and tier == .optimized;
             break :run if (img) |native| blk: {
                 vm.stats.native_entries += 1;
@@ -2207,7 +2245,7 @@ inline fn numericMath(vm: *VM, n: *const mem.Native, args: []const V) Error!?V {
     const op = @import("math_ops.zig").Operation.lookup(n.name) orelse return null;
     if (args.len != op.arity()) return null;
     try vm.tick();
-    const result = V.num(op.compute(args[0].asNum(), if (args.len == 2) args[1].asNum() else 0));
+    const result = V.num(if (op == .pow) vm.power_cache.get(args[0].asNum(), if (args.len == 2) args[1].asNum() else 0) else op.compute(args[0].asNum(), if (args.len == 2) args[1].asNum() else 0));
     if (vm.options.fuel != 0) try vm.work(0);
     return result;
 }

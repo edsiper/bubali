@@ -2849,8 +2849,8 @@ pub const Heap = struct {
                 }
                 // A symbol is held by its live dictionary descriptor. Never
                 // follow weak key bits left by a dead holder after a minor GC.
-                const key = V{ .bits = cache.prototype.key };
-                if (cache.prototype.revision != 0 and key.isString()) try self.mark(key);
+                const key = V{ .bits = cache.readPrototype().key };
+                if (cache.readPrototype().revision != 0 and key.isString()) try self.mark(key);
                 if (cache.key.computed.isString()) try self.mark(cache.key.computed);
                 if (cache.paths) |paths| try self.mark(.{ .bits = paths.key });
             }
@@ -3609,7 +3609,12 @@ pub const Heap = struct {
         const promoted = self.live - first;
         if (promoted < 3 * max_nursery / 4 or dead > promoted / 8) return;
         const remaining: usize = usual_minors -| self.minors_since_major;
-        self.major_limit = @min(self.major_limit, first +| (remaining + 1) * max_nursery);
+        // A sweep has already reclaimed part of this nursery.
+        // Use the observed number of survivors to bound the combined
+        // interval while keeping the major and external limits.
+        const sample: usize = max_nursery - (max_nursery -| promoted) / 2;
+        const space = (remaining + 1) * sample;
+        self.major_limit = @min(self.major_limit, first +| space);
         self.threshold = @max(self.threshold, self.major_limit);
     }
 
@@ -3932,6 +3937,16 @@ test "high nursery survival combines intervals within the normal major limit" {
     try expect(heap.threshold == normal + 1);
     heap.scheduleCollection(42);
     try expect(heap.threshold == end + 42);
+    // Count reclaimed young objects when budgeting the combined interval.
+    const dead = Heap.max_nursery / 16;
+    heap.live = end - dead;
+    heap.minors_since_major = 1;
+    heap.major_limit = first * 3;
+    heap.scheduleCollection(0);
+    heap.adjustForSurvival(first, dead);
+    try expect(heap.threshold < 2 * first);
+    try expect(heap.threshold >= first + Heap.usual_minors * (Heap.max_nursery - dead));
+    try expect(heap.threshold == heap.major_limit);
 }
 
 test "reverse sweep keeps survivor order across page boundaries and index shrink" {

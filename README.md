@@ -74,11 +74,11 @@ Bubali provides its own embedding API and shell. It has no Node.js library or br
 
 ## Performance
 
-On [15 JavaScript workloads](docs/results/bubali-v8-20261231/README.md), Bubali used **1.25× the CPU time**, **1.92× the elapsed time** and **33.6% of the peak resident memory** of standalone V8 (d8 16.2.68). Peak memory was lower on 15 of 15 workloads. Bubali used less CPU on Splay and Navier–Stokes and finished sooner on Navier–Stokes.
+On [15 JavaScript workloads](docs/results/bubali-v8-20261231-2/README.md), Bubali used **1.22× the CPU time**, **1.86× the elapsed time** and **33.7% of the peak resident memory** of standalone V8 (d8 16.2.68). Peak memory was lower on 15 of 15 workloads. Bubali used less CPU on Splay and Navier–Stokes and finished sooner on Navier–Stokes.
 
-Each engine ran the same fixed work in 11 fresh processes per application with default JIT settings on an AMD Ryzen 9 9955HX under Linux. The figures are geometric means of ratios of per-application medians. The [report](docs/results/bubali-v8-20261231/README.md) separates startup, short runs and warmed execution. It also [checks full string outputs](docs/results/bubali-v8-20261231/README.md#full-string-checks) to measure how much the checksum loop affects the comparison.
+Each engine ran the same fixed work in 11 fresh processes per application with default JIT settings on an AMD Ryzen 9 9955HX under Linux. The figures are geometric means of ratios of per-application medians. The [report](docs/results/bubali-v8-20261231-2/README.md) separates startup, short runs and warmed execution. It also [checks full string outputs](docs/results/bubali-v8-20261231-2/README.md#full-string-checks) to measure how much the checksum loop affects the comparison.
 
-With four logical CPUs available, Bubali averaged 1.00 busy CPUs and d8 averaged 1.53. [Pinned to one logical CPU](docs/results/bubali-v8-20261231/README.md#why-the-elapsed-and-cpu-ratios-differ), Bubali took 1.25× as long as d8.
+With four logical CPUs available, Bubali averaged 1.00 busy CPUs and d8 averaged 1.53. [Pinned to one logical CPU](docs/results/bubali-v8-20261231-2/README.md#why-the-elapsed-and-cpu-ratios-differ), Bubali took 1.22× as long as d8.
 
 ## Documentation
 

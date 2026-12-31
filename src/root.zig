@@ -2949,6 +2949,38 @@ test "comparison branches preserve unordered comparisons and result values" {
     try std.testing.expect(e.stats.branch_sites >= 4);
 }
 
+test "an unordered numeric branch keeps NaN in native code and retries coercion once" {
+    if (!jit_supported) return error.SkipZigTest;
+    var e = try Engine.init(std.testing.allocator, .{ .jit = .optimized });
+    defer e.deinit();
+    const less = try e.eval(
+        \\function less(a, b) {
+        \\    if (a < b) return 1;
+        \\    return 0;
+        \\}
+        \\less
+    , "numeric-branch.js");
+    try e.retain(less);
+    defer e.release(less);
+    const first = try e.call(less, Value.undef, &.{ Value.int(1), Value.int(2) });
+    try std.testing.expect(first.is(Value.int(1)) and e.stats.branch_sites > 0);
+    const before = e.stats.deoptimizations;
+    const nan = Value.num(std.math.nan(f64));
+    const left = try e.call(less, Value.undef, &.{ nan, Value.int(2) });
+    const right = try e.call(less, Value.undef, &.{ Value.int(1), nan });
+    try std.testing.expect(left.is(Value.int(0)) and right.is(Value.int(0)));
+    try std.testing.expectEqual(before, e.stats.deoptimizations);
+
+    const input = try e.eval(
+        \\var conversions = 0;
+        \\({ valueOf() { ++conversions; return -1; } })
+    , "numeric-conversion.js");
+    const coerced = try e.call(less, Value.undef, &.{ input, Value.int(0) });
+    try std.testing.expect(coerced.is(Value.int(1)));
+    try std.testing.expect((try e.eval("conversions", "count.js")).is(Value.int(1)));
+    try std.testing.expect(e.stats.deoptimizations > before);
+}
+
 test "minor GC remembers old functions and new class fields only on mutation" {
     const Object = @import("heap.zig").Object;
     for ([_]JitMode{ .off, .optimized }) |mode| {

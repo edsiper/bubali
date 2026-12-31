@@ -736,6 +736,7 @@ pub const Engine = struct {
     zones: @import("temporal_zone.zig").Database = .{},
     locale_matches: @import("locale_match.zig").Cache = .{},
     characters: @import("value.zig").CharacterWindow = .{},
+    search_hint: ?*@import("array_search.zig").SearchHint = null,
     text_regions: [@import("jit_loop.zig").max_regions]@import("value.zig").CharacterRegion = @splat(.{}),
     heap: memory.Heap,
     wasm_scratch: @import("wasm/run.zig").Scratch = .{},
@@ -823,6 +824,7 @@ pub const Engine = struct {
 
     regexp_cache: @import("pattern_cache.zig").Cache = .{},
     regexp_subject: @import("jit_classify.zig").Subject = .{},
+    power_cache: @import("math_ops.zig").Powers = .{},
     replacement_keys: @import("regexp.zig").ReplacementKeys = .{},
     // Private dense index names for Object.keys. Each call copies out its
     // own mutable array. Retain the names only while they are in use.
@@ -951,6 +953,7 @@ pub const Engine = struct {
         for (&vm.text_regions) |*region| region.data.deinit(vm.a);
         for (vm.programs.items) |program| vm.freeProgram(program);
         vm.programs.deinit(vm.a);
+        if (vm.search_hint) |hint| vm.a.destroy(hint);
         vm.diagnostic_text.deinit(vm.a);
         vm.a.free(vm.register_stack);
         for (vm.managed_cache) |entry| vm.a.free(entry.storage);
@@ -1429,6 +1432,7 @@ pub const Engine = struct {
 
     fn freeProgram(vm: *Engine, code: *bc.Code) void {
         vm.characters.clear();
+        if (vm.search_hint) |hint| hint.clear();
         for (&vm.text_regions) |*region| region.key = null;
         const unit = code.owner.?;
         code.release(vm.a);
@@ -1731,6 +1735,7 @@ pub const Engine = struct {
     }
     fn markAndSweep(vm: *Engine, active: ?*@import("wasm/run.zig"), head: u32, minor: bool) Error!void {
         vm.characters.clear();
+        if (vm.search_hint) |hint| hint.clear();
         for (&vm.text_regions) |*region| region.key = null;
         const age_survivors = vm.minor_requested;
         const explicit = vm.gc_requested;

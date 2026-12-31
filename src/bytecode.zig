@@ -660,9 +660,12 @@ pub const ShapeTable = struct {
 
 pub const PropertyCache = extern struct {
     pub const ways = 4;
-    primitive: PrimitiveCache = .{},
-    entries: [ways]PropertyEntry = @splat(.{}),
-    prototype: PrototypeCache = .{},
+    const Entries = [ways]PropertyEntry;
+    const none_yet: Entries = @splat(.{});
+    details: ?*Extra = null,
+    // Empty sites share read-only zeroes. A published entry array
+    // remains at the same address for the lifetime of native probes.
+    entries: *const Entries = &none_yet,
     // Inst.e selects the active member for the lifetime of this cache.
     // Computed sites (e == 0) retain their guarded literal even if the
     // entries rotate. Symbols stay weak. Fixed sites store only IDs.
@@ -677,7 +680,14 @@ pub const PropertyCache = extern struct {
     // A site only grows this set, bounding its recompilations.
     element_kinds: u16 = 0,
     array_access: enum(u8) { unseen, dense, mixed } = .unseen,
-    mixed_keys: bool = false,
+    observed: packed struct(u8) {
+        mixed_keys: bool = false,
+        // The site has inserted an own array element at least once.
+        dense_insert: bool = false,
+        // Reading String length needs no weak prototype address.
+        length: bool = false,
+        reserved: u5 = 0,
+    } = .{},
     runtime_key: bool = false,
     dictionary_key: bool = false,
     compiled_shapes: u8 = 0,
@@ -687,8 +697,44 @@ pub const PropertyCache = extern struct {
     // Candidate distance to a caller with the same receiver as the
     // observed field value. Never retains an object or a frame.
     receiver_distance: u8 = 0,
-    // The site has inserted an own array element at least once.
-    dense_insert: bool = false,
+
+    const Extra = struct { primitive: PrimitiveCache = .{}, prototype: PrototypeCache = .{} };
+
+    pub inline fn readPrimitive(site: *const PropertyCache) *const PrimitiveCache {
+        if (site.observed.length) return &.{ .kind = .length };
+        const feedback = site.details orelse return &.{};
+        return &feedback.primitive;
+    }
+
+    pub inline fn ensureDetails(site: *PropertyCache, f: *@import("vm.zig").Frame) ?*Extra {
+        if (site.details) |known| return known;
+        return site.newDetails(f);
+    }
+
+    // Only the program owning the access can retain the auxiliary
+    // data. A helper with a borrowed site may always skip feedback.
+    noinline fn newDetails(site: *PropertyCache, f: *@import("vm.zig").Frame) ?*Extra {
+        const unit = f.code.owner orelse return null;
+        const ins = f.code.insts;
+        // A fused pair can still have its PC on the first access.
+        if (f.pc >= ins.len) return null;
+        if (ins[f.pc].cache() != site and
+            (f.pc + 1 >= ins.len or ins[f.pc + 1].cache() != site)) return null;
+        if (unit.details_pool.len == 0) {
+            defer unit.account(f.vm);
+            unit.details_pool = unit.arena.allocator().alloc(Extra, 8) catch return null;
+        }
+        const added = &unit.details_pool[0];
+        unit.details_pool = unit.details_pool[1..];
+        added.* = .{};
+        site.details = added;
+        return added;
+    }
+
+    pub inline fn readPrototype(site: *const PropertyCache) *const PrototypeCache {
+        const feedback = site.details orelse return &.{};
+        return &feedback.prototype;
+    }
 
     pub fn fixedTable(site: *PropertyCache, a: std.mem.Allocator) ?*ShapeTable {
         // Keep the special array length guard and fall back to ordinary
@@ -703,11 +749,11 @@ pub const PropertyCache = extern struct {
     }
 
     pub fn specializeKey(site: *PropertyCache) bool {
-        if (site.mixed_keys) return false;
+        if (site.observed.mixed_keys) return false;
         const first = site.entries[0];
-        if (first.shape == 0 and site.prototype.revision == 0) return false;
-        const key = if (first.shape != 0) first.key else site.prototype.key;
-        if (site.prototype.revision != 0 and site.prototype.key != key) return false;
+        if (first.shape == 0 and site.readPrototype().revision == 0) return false;
+        const key = if (first.shape != 0) first.key else site.readPrototype().key;
+        if (site.readPrototype().revision != 0 and site.readPrototype().key != key) return false;
         for (site.entries) |entry| {
             if (entry.shape == 0) break;
             if (entry.key != key) return false;
@@ -717,14 +763,50 @@ pub const PropertyCache = extern struct {
         return true;
     }
 
-    pub fn record(site: *PropertyCache, key: Value, shape: u32, offset: u32) void {
+    // Only a program-owned block may be modified. Keep all casts
+    // from the shared read-only view behind this identity check.
+    fn ownedEntries(site: *PropertyCache) ?*Entries {
+        if (site.entries == &none_yet) return null;
+        return @constCast(site.entries);
+    }
+
+    /// Forget observations without moving storage referred to by
+    /// callers that outlive this optimized image.
+    pub fn clearFeedback(site: *PropertyCache) void {
+        if (site.details) |extra| extra.* = .{};
+        if (site.ownedEntries()) |entries| entries.* = none_yet;
+        site.* = .{ .details = site.details, .entries = site.entries };
+    }
+
+    noinline fn writable(site: *PropertyCache, f: *@import("vm.zig").Frame) ?*Entries {
+        if (site.ownedEntries()) |entries| return entries;
+        const unit = f.code.owner orelse return null;
+        if (f.pc >= f.code.insts.len or f.code.insts[f.pc].cache() != site) return null;
+        if (unit.entry_pool.len == 0) {
+            defer unit.account(f.vm);
+            unit.entry_pool = unit.arena.allocator().alloc(Entries, 16) catch return null;
+        }
+        const active = &unit.entry_pool[0];
+        unit.entry_pool = unit.entry_pool[1..];
+        active.* = none_yet;
+        site.entries = active;
+        return active;
+    }
+
+    pub fn loadedEntries(site: *PropertyCache, count: usize) []PropertyEntry {
+        if (count == 0) return &.{};
+        return site.ownedEntries().?[0..count];
+    }
+
+    pub fn record(site: *PropertyCache, f: *@import("vm.zig").Frame, key: Value, shape: u32, offset: u32) void {
         // Program references are scanned only during full collections.
         std.debug.assert(key.isString() and key.ptr(@import("value.zig").String).header.kind == .literal);
         for (site.entries) |entry| {
             if (entry.shape == 0) break;
             if (entry.key == key.bits and entry.shape == shape) return;
         }
-        site.entries[site.next] = .{ .key = key.bits, .shape = shape, .offset = offset };
+        const current = site.writable(f) orelse return;
+        current[site.next] = .{ .key = key.bits, .shape = shape, .offset = offset };
         site.next = (site.next + 1) % ways;
     }
 };
@@ -910,6 +992,9 @@ pub const Program = struct {
     coverage_pending: bool = false,
     accounted_size: usize = 0,
     spare_caches: []PropertyCache = &.{},
+    details_pool: []PropertyCache.Extra = &.{},
+    // Entry arrays outlive all native code holding their addresses.
+    entry_pool: []PropertyCache.Entries = &.{},
     references: std.ArrayList(*Inst) = .empty,
     templates: std.AutoHashMapUnmanaged(struct { site: *const Inst, realm: *const anyopaque }, Value) = .empty,
 
@@ -1072,6 +1157,9 @@ pub const Code = struct {
     tiering: TierState = .{},
     jit_failed: bool = false,
     interpreted_feedback: bool = false,
+    // Count across image generations so repeated invalidations always
+    // reach baseline, even when every replacement exits immediately.
+    deferred_exits: u8 = 0,
 
     /// Deferred functions have a parse origin in place of an emitted
     /// line table. No per-body instruction needs to own the origin.
@@ -1326,3 +1414,58 @@ pub const Image = struct {
         return entry(frame, if (pc == 0) null else img.memory.ptr + img.offsets[pc]);
     }
 };
+
+test "a missed feedback allocation leaves shared entries untouched" {
+    const vm_mod = @import("vm.zig");
+    const a = std.testing.allocator;
+    const expect = std.testing.expect;
+    var vm = try vm_mod.Engine.init(a, .{});
+    defer vm.deinit();
+    const before = vm.stats.program_bytes;
+    var failing = std.testing.FailingAllocator.init(a, .{ .fail_index = 0 });
+    var owner = Program{ .arena = .init(failing.allocator()) };
+    defer owner.arena.deinit();
+    var left = PropertyCache{};
+    var right = PropertyCache{};
+    var insts = [_]Inst{
+        .{ .op = .get, .d = none, .slot = .property, .payload = .{ .property = &left } },
+        .{ .op = .get, .d = none, .slot = .property, .payload = .{ .property = &right } },
+    };
+    var code = Code{ .name = "pair", .regs = 4, .insts = &insts, .owner = &owner };
+    var regs: [4]Value = @splat(Value.undef);
+    var frame = vm_mod.Frame{ .vm = &vm, .parent = null, .code = &code, .registers = &regs, .args = &.{}, .callee = Value.undef };
+    const empty = right.entries;
+    try expect(left.entries == empty);
+    try expect(left.writable(&frame) == null);
+    try expect(left.ensureDetails(&frame) == null);
+    try expect(failing.has_induced_failure);
+    try expect(left.entries == empty and left.details == null);
+    try expect(vm.stats.program_bytes == before);
+    failing.fail_index = std.math.maxInt(usize);
+    const first = left.writable(&frame).?;
+    first[0] = .{ .shape = 33, .offset = 0 };
+    try expect(left.entries != empty and right.entries == empty);
+    const details = left.ensureDetails(&frame).?;
+    details.primitive.kind = .number;
+    frame.pc = 1;
+    const second = right.writable(&frame).?;
+    second[0] = .{ .shape = 17, .offset = 8 };
+    try expect(right.entries != empty and right.entries != left.entries);
+    try expect(right.details == null);
+    var borrowed = PropertyCache{};
+    try expect(borrowed.writable(&frame) == null);
+    try expect(borrowed.ensureDetails(&frame) == null);
+    frame.pc = 0;
+    try expect(left.loadedEntries(1)[0].shape == 33 and second[0].shape == 17);
+    try expect(first == left.writable(&frame).? and details == left.ensureDetails(&frame).?);
+    try expect(details.primitive.kind == .number and empty[0].shape == 0);
+    left.observed.mixed_keys = true;
+    left.clearFeedback();
+    try expect(left.entries == first and left.details == details);
+    try expect(left.entries[0].shape == 0 and !left.observed.mixed_keys);
+    try expect(left.readPrimitive().kind == .unseen and second[0].shape == 17);
+    borrowed.clearFeedback();
+    try expect(borrowed.entries == empty and borrowed.details == null);
+    try expect(owner.accounted_size != 0 and vm.stats.program_bytes == before + owner.arena.queryCapacity());
+    vm.stats.program_bytes -= owner.accounted_size;
+}

@@ -69,3 +69,46 @@ const saved = boxed(mark, [3], 8);
 print(fresh(1, 2, 3, 4, 5), fresh(mark), fresh());
 print(named(7), split(9), evalScopes(13), saved(), boxed(6)());
 try { print(tdz()); } catch (e) { print(e.name); }
+
+// A private callback may read its caller's first parameter after the
+// inlined call. A replacement can keep that callback even when it throws.
+(function () {
+    function take(x, f) { return f(x); }
+    let invoke = take, input = 2, sequence = 0;
+    function record(item, unused) {
+        var value = invoke(input, function (x) { return item + x; });
+        return {value, sequence: sequence++, item};
+    }
+    function batch(base) {
+        let sum = 0;
+        for (let i = 0; i < 200; ++i) {
+            const r = record(base + i);
+            if (r.item !== base + i || r.value !== r.item + input) throw Error("binding");
+            sum += r.value;
+        }
+        return sum;
+    }
+    for (let i = 0; i < 12; ++i) batch(i);
+    // Re-enter while the outer invocation still needs its binding.
+    sequence = {valueOf() {
+        sequence = 90;
+        if (record(71).item !== 71) throw Error("nested call");
+        return 5;
+    }};
+    const outer = record(33);
+    const saved = [];
+    invoke = function (x, f) {
+        saved.push(f);
+        if (saved.length % 3 === 0) throw saved.length;
+        return f(x);
+    };
+    let failed = 0;
+    for (let i = 0; i < 120; ++i) {
+        try { record(i); } catch (e) { failed += e; }
+    }
+    invoke = take;
+    const total = batch(123);
+    if (typeof gc === "function") gc();
+    print(outer.item, outer.sequence, failed, total, new Set(saved).size,
+        saved.every((f, i) => f(8) === i + 8), record("x").value);
+})();

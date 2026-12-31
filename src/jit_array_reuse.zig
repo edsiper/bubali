@@ -114,10 +114,61 @@ pub const Callback = struct {
     spare: V = V.undef,
     epoch: u64 = 0,
 
+    // This is a tag only. Never dereference a register address
+    // retained from a previous call. If its caller is still using the
+    // binding after the callback returns, recursive frames necessarily
+    // occupy different register ranges.
+    owner: usize = 0,
+
+    // Exclude closures or evaluation that could retain the same
+    // binding, and control flow that could execute the site twice.
+    pub fn capture(code: *const bc.Code, end: bc.Index) ?bc.Index {
+        if (code.children.len != 1 or code.insts.len > 128 or code.regs > 64 or code.has_tail_calls or
+            code.tables().mapped_args != null or code.kind != .function) return null;
+        const child = code.children[0];
+        if (child.kind != .function or child.async_fn or child.generator or child.children.len != 0 or child.captures.len != 1 or
+            !child.captures[0].local or child.captures[0].index != 3) return null;
+        var pc: bc.Index = bc.none;
+        for (code.insts[end..], end..) |op, i| {
+            if (op.handler != bc.none or op.evalScope() != null) return null;
+            switch (op.op) {
+                .closure => {
+                    if (pc != bc.none or i + 2 >= code.insts.len or code.insts[i + 1].op != .call) return null;
+                    pc = @intCast(i);
+                },
+                .read_up, .read_local, .write_local, .write_up, .constant, .move, .object, .ret, .to_numeric, .inc, .dec => {},
+                .call => if (pc == bc.none or i != pc + 1) return null,
+                else => return null,
+            }
+        }
+        return if (pc != bc.none) pc else null;
+    }
+
+    pub fn enter(f: *rt.Frame, slot: *Callback) callconv(.c) bc.Status {
+        return @import("jit_parameters.zig").initialize(f, slot);
+    }
+
+    pub fn borrow(slot: *Callback, f: *rt.Frame, value: V) ?V {
+        const vm = f.vm;
+        const old = slot.spare;
+        if (slot.owner != @intFromPtr(f.registers) or slot.epoch != vm.heap.collections or !old.isObject() or
+            !f.inline_allowed or f.deopt_requested or vm.heap.budget != null or vm.needsSafepoint() or !vm.canSkipBuiltin() or
+            vm.options.parent_interrupt != null) return null;
+        const obj = Object.from(old);
+        const child = f.code.children[0];
+        if (obj.realm != vm.realm or obj.header.old or obj.functionCode() != child) return null;
+        const current = obj.data.function.context.captures[0];
+        if (current.tag() != .cell or current.ptr(@import("value.zig").Cell).header.old) return null;
+        current.ptr(@import("value.zig").Cell).value = value;
+        slot.owner = 0;
+        return current;
+    }
+
     pub fn acquire(f: *rt.Frame, slot: *Callback) callconv(.c) bc.Status {
         const vm = f.vm;
         const old = slot.spare;
         slot.spare = V.undef;
+        slot.owner = @intFromPtr(f.registers);
         const current = slot.epoch == vm.heap.collections;
         slot.epoch = vm.heap.collections;
         if (!current or !old.isObject() or !f.inline_allowed or f.deopt_requested or

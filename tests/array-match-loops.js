@@ -89,3 +89,33 @@ function later(a,n){while(n--){if(a[n]===unavailable)break}let unavailable=1}
 try { later(dense,4); } catch(e) { print(e.name); }
 function fixed(a,v){const n=a.length;while(n--){if(a[n]===v)return n}}
 try { fixed(dense,"abc"); } catch(e) { print(e.name); }
+
+// A negative result for a growing list is only valid while every
+// element of the old prefix is unchanged. Equal text can have new storage.
+(function () {
+    function find(a, key) {
+        for (let i = a.length; i--; ) if (a[i] === key) return i;
+        return -1;
+    }
+    let hits = 0, reads = 0;
+    for (let round = 0; round < 16; ++round) {
+        const a = [];
+        for (let j = 0; j < 105; ++j) {
+            const key = "property:" + round + ":" + j;
+            if (find(a, key) !== -1) throw Error("unexpected hit");
+            a.push(key);
+            if (j < 7) continue;
+            const at = (17 * j + round) % j, old = a[at];
+            const other = key + "-other";
+            if (find(a, other) !== -1) throw Error("stale result");
+            a[at] = ("##" + other + "!").slice(2, -1);
+            if (find(a, other) !== at) throw Error("changed prefix");
+            hits += at;
+            a[at] = old;
+            if (j === 55 && typeof gc === "function") gc();
+        }
+        Object.defineProperty(a, 18, {get() { ++reads; return "other"; }});
+        if (find(a, "other") !== 18) throw Error("getter");
+    }
+    print(hits, reads);
+})();

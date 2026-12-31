@@ -51,3 +51,29 @@ function bad(a){
  return sum;
 }
 try{bad([1,2,3])}catch(e){print(e.name)}
+
+// A literal site can switch from integer to double to general fields.
+// Keep both short and wide objects alive while other slots are recycled.
+(function () {
+    function row(value) {
+        const tag = {};
+        return {value, short: {value, tag}, name: "row", tag, more: [1, 2]};
+    }
+    const values = [-0, 1.25, 1073741824, NaN, -Infinity, false, null, {}, "value", 9n];
+    const keep = [];
+    for (let i = 0; i < 4600; ++i) {
+        const v = i < 2100 ? i : values[i % values.length];
+        const r = row(v);
+        if (i % 7 === 0) keep.push([v, r]);
+        if (i % 11 === 0) r.tag.next = r.short;
+        if (i % 419 === 0 && typeof gc === "function") gc();
+    }
+    const tags = new Set();
+    for (const [v, r] of keep) {
+        tags.add(r.tag);
+        if (!Object.is(v, r.value) || !Object.is(v, r.short.value) ||
+            r.tag !== r.short.tag || Object.getPrototypeOf(r.tag) !== Object.prototype ||
+            r.name !== "row" || r.more.pop() !== 2) throw Error("record");
+    }
+    print(keep.length, tags.size);
+})();

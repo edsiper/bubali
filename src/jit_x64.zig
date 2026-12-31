@@ -29,10 +29,12 @@ pub const Assembler = struct {
     allocator: Allocator,
     bytes: std.ArrayList(u8) = .empty,
     patches: std.ArrayList(Patch) = .empty,
+    unordered_paths: std.ArrayList(UnorderedPath) = .empty,
     // A linked list of unresolved rel32 calls per floating-point source.
     // The placeholder holds the previous offset until finish().
     word_overflow: [16]u32 = @splat(0),
     records: [2]u32 = @splat(0),
+    literal_calls: [2]u32 = @splat(0),
     proofs: [2]u32 = @splat(0),
     forwarded_offset: u32 = 0,
     cold: @import("jit_slow.zig") = .{},
@@ -188,10 +190,11 @@ pub const Assembler = struct {
     }
 
     pub fn guard(self: *Assembler, reg: Index) !u32 {
-        // Unsigned compare the high word against the first non-number tag.
-        try self.emit(&.{ 0x66, 0x81 });
-        try self.frameSlot(7, reg, 6);
-        try self.imm(u16, @intCast(V.boundary >> 48));
+        // R13 holds the first non-number tag for the entire activation.
+        // Read the same width as the preceding store to the frame slot.
+        comptime std.debug.assert(V.no.bits == V.boundary);
+        try self.emit(&.{ 0x4c, 0x39 }); // cmp [rbx+slot],r13
+        try self.frameSlot(5, reg, 0);
         return self.branch(&.{ 0x0f, 0x83 }); // jae
     }
 
@@ -397,6 +400,59 @@ pub const Assembler = struct {
         if (chain) if (self.hooks.word_chains) |hits| try self.count(hits);
     }
 
+    const UnorderedPath = struct {
+        at: u32,
+        pc: Index,
+        left: Index,
+        right: Index,
+        branch: Index,
+        resume_at: u32,
+    };
+
+    // Every non-number is an unordered operand. Keep the tag tests
+    // on that edge. A numeric NaN is distinct from a tagged value and
+    // must reach the same successor as the original comparison.
+    fn numericJump(self: *Assembler, ins: bc.Inst, use: bc.Inst, pc: Index, known: []bool) !void {
+        const reverse = ins.op == .lt or ins.op == .le;
+        try self.xmmMemory(0x10, 0, if (reverse) ins.c else ins.b);
+        try self.emit(&.{ 0x66, 0x0f, 0x2e });
+        try self.frameSlot(0, if (reverse) ins.b else ins.c, 0);
+        const at = try self.branch(&.{ 0x0f, 0x8a }); // jp
+        const cc: u8 = switch (ins.op) {
+            .lt, .gt => 0x87,
+            .le, .ge => 0x83,
+            .eq => 0x84,
+            .ne => 0x85,
+            else => unreachable,
+        };
+        try self.jump(&.{ 0x0f, if (use.op == .if_true) cc else cc ^ 1 }, use.b);
+        // On the unordered edge only != is true for two numbers.
+        // A tag instead resumes the original operation with both inputs.
+        const take = (ins.op == .ne) == (use.op == .if_true);
+        try self.unordered_paths.append(self.allocator, .{
+            .at = at,
+            .pc = pc,
+            .left = if (known[ins.b]) bc.none else ins.b,
+            .right = if (known[ins.c] or ins.c == ins.b) bc.none else ins.c,
+            .branch = if (take) use.b else bc.none,
+            .resume_at = self.position(),
+        });
+        known[ins.b] = true;
+        known[ins.c] = true;
+        known[ins.a] = false;
+    }
+
+    fn checkUnordered(self: *Assembler, p: UnorderedPath) !void {
+        self.patch(p.at, self.position());
+        const l = if (p.left != bc.none) try self.guard(p.left) else null;
+        const r = if (p.right != bc.none) try self.guard(p.right) else null;
+        if (p.branch == bc.none) try self.jumpBack(p.resume_at) else try self.jumpTo(p.branch);
+        if (l) |at| self.patch(at, self.position());
+        if (r) |at| self.patch(at, self.position());
+        try self.call(self.hooks.deopt, p.pc);
+        try self.jumpTo(bc.none);
+    }
+
     pub fn numeric(self: *Assembler, ins: bc.Inst, pc: Index, known: []bool, immediate: ?u32, consumer: ?bc.Inst, missing: bool) !void {
         const update = ins.op == .inc or ins.op == .dec;
         const unary = update or ins.op == .bnot or ins.op == .neg or ins.op == .pos or ins.op == .to_numeric;
@@ -404,6 +460,11 @@ pub const Assembler = struct {
         // NaN for strict comparison. This proves nothing about its tag.
         const strict_cmp = ins.op == .strict_eq or ins.op == .strict_ne;
         std.debug.assert(!strict_cmp or known[ins.b] or known[ins.c]);
+        if (consumer) |use| {
+            if (!missing and !strict_cmp and (!known[ins.b] or !known[ins.c])) {
+                return self.numericJump(ins, use, pc, known);
+            }
+        }
         const left_guard = if (strict_cmp or known[ins.b]) null else try self.guard(ins.b);
         if (!strict_cmp and !missing) known[ins.b] = true;
         const right_guard = if (strict_cmp or unary or known[ins.c]) null else try self.guard(ins.c);
@@ -471,12 +532,20 @@ pub const Assembler = struct {
         known[ins.a] = is_number;
         if (missing) return @import("jit_indexed.zig").coldArithmetic(self, ins, pc, left_guard, right_guard);
         if (left_guard != null or right_guard != null) {
-            const skip = try self.branch(&.{0xe9});
-            if (left_guard) |g| self.patch(g, self.position());
-            if (right_guard) |g| self.patch(g, self.position());
-            try self.call(self.hooks.deopt, pc);
-            try self.jump(&.{0xe9}, bc.none);
-            self.patch(skip, self.position());
+            // Neither guard writes the destination. Resume the original
+            // bytecode with both inputs still in their frame slots.
+            var failures: [2]u32 = undefined;
+            var failure_count: usize = 0;
+            if (left_guard) |at| {
+                failures[failure_count] = at;
+                failure_count += 1;
+            }
+            if (right_guard) |at| {
+                failures[failure_count] = at;
+                failure_count += 1;
+            }
+
+            return self.cold.add(self, failures[0..failure_count], ins.op, pc, .{ .builtin = self.hooks.deopt });
         }
     }
 
@@ -577,7 +646,7 @@ pub const Assembler = struct {
             try self.cold.add(self, &.{materialized}, ins.op, pc, .{});
             return;
         }
-        const generic, const outside, const fraction = try self.exactIndex(ins.c);
+        const outside, const fraction = try self.exactIndex(ins.c);
         try self.emit(&.{ 0x49, 0x3b }); // cmp rcx,[r12+args.len]
         try self.callFrame(1, offset + sliceOffset([]const V, "len"));
         const missing = try self.branch(&.{ 0x0f, 0x83 });
@@ -585,7 +654,7 @@ pub const Assembler = struct {
         try self.callFrame(0, offset + sliceOffset([]const V, "ptr"));
         try self.emit(&.{ 0x48, 0x8b, 0x04, 0xc8 }); // mov rax,[rax+8*rcx]
         try self.store(ins.a);
-        try self.cold.add(self, &.{ materialized, generic, outside, fraction, missing }, ins.op, pc, .{});
+        try self.cold.add(self, &.{ materialized, outside, fraction, missing }, ins.op, pc, .{});
     }
 
     pub fn argument(self: *Assembler, ins: bc.Inst) !void {
@@ -605,15 +674,31 @@ pub const Assembler = struct {
         try self.store(ins.a);
     }
 
-    fn exactIndex(self: *Assembler, src: Index) ![3]u32 {
-        const generic = try self.guard(src);
+    // RCX already holds the converted index. Check fractional
+    // inputs independently of that conversion. The unsigned bound
+    // still rejects both negative numbers and the CVTT sentinel.
+    fn exactKeyFlags(self: *Assembler, src: u8) !void {
+        std.debug.assert(src != 1);
+        if (comptime std.Target.x86.featureSetHas(@import("builtin").cpu.features, .sse4_1)) {
+            try self.emit(&.{0x66});
+            try self.rex(1, src);
+            try self.emit(&.{ 0x0f, 0x3a, 0x0b, 0xc8 | (src & 7), 11 }); // roundsd xmm1,src,trunc
+        } else {
+            try self.emit(&.{ 0xf2, 0x48, 0x0f, 0x2a, 0xc9 }); // cvtsi2sd xmm1,rcx
+        }
+        try self.sse(0x66, 0x2e, src, 1);
+    }
+
+    fn exactIndex(self: *Assembler, src: Index) ![2]u32 {
+        // Every non-number tag is a quiet NaN. The signed conversion
+        // returns INT64_MIN, excluded by the unsigned index limit.
         try self.xmmMemory(0x10, 0, src);
-        const outside, const fraction = try self.indexRange(0xffffffff);
-        return .{ generic, outside, fraction };
+        return self.indexRange(0xffffffff);
     }
 
     // Convert xmm0 to an index in rcx. The unsigned bound rejects
-    // negatives and failed conversions. A round trip rejects fractions.
+    // negatives and failed conversions. Compare with the truncated
+    // value to exclude fractions.
     fn indexRange(self: *Assembler, limit: u32) ![2]u32 {
         try self.emit(&.{ 0xf2, 0x48, 0x0f, 0x2c, 0xc8 }); // cvttsd2si rcx,xmm0
         if (limit <= 127) {
@@ -624,7 +709,7 @@ pub const Assembler = struct {
             try self.emit(&.{ 0x48, 0x39, 0xd1 });
         }
         const outside = try self.branch(&.{ 0x0f, 0x83 });
-        try self.emit(&.{ 0xf2, 0x48, 0x0f, 0x2a, 0xc9, 0x66, 0x0f, 0x2e, 0xc1 });
+        try self.exactKeyFlags(0);
         const fraction = try self.branch(&.{ 0x0f, 0x85 });
         return .{ outside, fraction };
     }
@@ -634,9 +719,27 @@ pub const Assembler = struct {
         // before any later access can observe the converted key.
         try self.load(ins.c);
         const nullish = try self.ifLoadedNullish();
-        const generic, const outside, const fraction = try self.exactIndex(ins.b);
+        // Unfused index_key keeps the tagged key and never needs a
+        // machine integer. Unsigned comparison of the raw bits rejects
+        // negative values (including -0), non-finite values and tags.
+        // The ordinary handler supplies the canonical zero for -0.
+        const bound: u64 = @bitCast(@as(f64, 0xffffffff));
+        if (comptime std.Target.x86.featureSetHas(@import("builtin").cpu.features, .sse4_1)) {
+            try self.load(ins.b);
+            try self.emit(&.{ 0x48, 0xb9 });
+            try self.imm(u64, bound);
+            try self.emit(&.{ 0x48, 0x39, 0xc8 }); // cmp rax,rcx
+            const outside = try self.branch(&.{ 0x0f, 0x83 });
+            try self.emit(&.{ 0x66, 0x48, 0x0f, 0x6e, 0xc0 });
+            try self.exactKeyFlags(0);
+            const fraction = try self.branch(&.{ 0x0f, 0x85 });
+            if (ins.a != ins.b) try self.store(ins.a);
+            try self.cold.add(self, &.{ nullish, outside, fraction }, .index_key, pc, .{});
+            return;
+        }
+        const outside, const fraction = try self.exactIndex(ins.b);
         try self.move(ins.a, ins.b);
-        try self.cold.add(self, &.{ nullish, generic, outside, fraction }, .index_key, pc, .{});
+        try self.cold.add(self, &.{ nullish, outside, fraction }, .index_key, pc, .{});
     }
 
     // rdx is the object, ecx is its shape. Leave r8 on the matching
@@ -646,7 +749,13 @@ pub const Assembler = struct {
         // Cache entries hold a literal key, shape, and byte displacement.
         // The receiver can change even on a hit.
         try self.emit(&.{ 0x49, 0xb8 }); // movabs r8, site
-        try self.imm(u64, @intFromPtr(&cache.entries));
+        // A cold site can acquire its own array after this image is
+        // published. Only embed a stable address for a trained site.
+        const pending = cache.entries[0].shape == 0;
+        if (pending) {
+            try self.imm(u64, @intFromPtr(&cache.entries));
+            try self.emit(&.{ 0x4d, 0x8b, 0x00 });
+        } else try self.imm(u64, @intFromPtr(cache.entries));
         const probe = self.position();
         try self.emit(&.{ 0x41, 0x3b, 0x48, @offsetOf(bc.PropertyEntry, "shape") });
         const hit = if (key == bc.none) try self.branch(&.{ 0x0f, 0x84 }) else blk: {
@@ -660,7 +769,11 @@ pub const Assembler = struct {
         try self.emit(&.{ 0x41, 0x83, 0x78, @offsetOf(bc.PropertyEntry, "shape"), 0 });
         try misses.append(a, try self.branch(&.{ 0x0f, 0x84 }));
         try self.emit(&.{ 0x49, 0x83, 0xc0, @sizeOf(bc.PropertyEntry), 0x48, 0xb8 }); // add r8,16; movabs rax,end
-        try self.imm(u64, @intFromPtr(&cache.entries) + @sizeOf(@TypeOf(cache.entries)));
+        const span = @sizeOf(@TypeOf(cache.entries.*));
+        if (pending) {
+            try self.imm(u64, @intFromPtr(&cache.entries));
+            try self.emit(&.{ 0x48, 0x8b, 0x00, 0x48, 0x83, 0xc0, span });
+        } else try self.imm(u64, @intFromPtr(cache.entries) + span);
         try self.emit(&.{ 0x49, 0x39, 0xc0 }); // cmp r8,rax
         self.patch(try self.branch(&.{ 0x0f, 0x85 }), probe);
         try misses.append(a, try self.branch(&.{0xe9}));
@@ -1053,6 +1166,28 @@ pub const Assembler = struct {
         try self.appendReceiver(misses);
     }
 
+    fn guardInput(self: *Assembler, input_check: @FieldType(@import("jit_transition.zig").Fixed, "input_guard"), misses: *std.ArrayList(u32)) !void {
+        switch (input_check) {
+            .none => {},
+            .number => {
+                try self.emit(&.{ 0x4c, 0x39, 0xe8 }); // cmp rax,r13
+                try misses.append(self.allocator, try self.branch(&.{ 0x0f, 0x83 }));
+            },
+            .small => {
+                // Reject out-of-range values before comparing the round
+                // trip bit for bit, including the two signs of zero.
+                try self.emit(&.{ 0x66, 0x48, 0x0f, 0x6e, 0xc0 }); // movq xmm0,rax
+                try self.emit(&.{ 0xf2, 0x0f, 0x2c, 0xc8 }); // cvttsd2si ecx,xmm0
+                try self.emit(&.{ 0xf2, 0x0f, 0x2a, 0xc1 }); // cvtsi2sd xmm0,ecx
+                try self.emit(&.{ 0x81, 0xc1, 0, 0, 0, 0x40 }); // add ecx,1<<30
+                try misses.append(self.allocator, try self.branch(&.{ 0x0f, 0x88 }));
+                try self.emit(&.{ 0x66, 0x48, 0x0f, 0x7e, 0xc1 }); // movq rcx,xmm0
+                try self.emit(&.{ 0x48, 0x39, 0xc1 }); // cmp rcx,rax
+                try misses.append(self.allocator, try self.branch(&.{ 0x0f, 0x85 }));
+            },
+        }
+    }
+
     pub fn ssaAppend(self: *Assembler, base: recovery.Source, input: recovery.Source, fixed: @import("jit_transition.zig").Fixed, misses: *std.ArrayList(u32)) !void {
         const target = fixed.target;
         const layout = @offsetOf(Object, "props") + @offsetOf(memory_layout.Properties, "layout");
@@ -1095,25 +1230,7 @@ pub const Assembler = struct {
             try misses.append(self.allocator, try self.branch(&.{ 0x0f, 0x85 }));
         }
         try self.ssaLoad(input);
-        switch (fixed.input_guard) {
-            .none => {},
-            .number => {
-                try self.emit(&.{ 0x4c, 0x39, 0xe8 }); // cmp rax,r13
-                try misses.append(self.allocator, try self.branch(&.{ 0x0f, 0x83 }));
-            },
-            .small => {
-                // Reject out-of-range values before comparing the round
-                // trip bit for bit, including the two signs of zero.
-                try self.emit(&.{ 0x66, 0x48, 0x0f, 0x6e, 0xc0 }); // movq xmm0,rax
-                try self.emit(&.{ 0xf2, 0x0f, 0x2c, 0xc8 }); // cvttsd2si ecx,xmm0
-                try self.emit(&.{ 0xf2, 0x0f, 0x2a, 0xc1 }); // cvtsi2sd xmm0,ecx
-                try self.emit(&.{ 0x81, 0xc1, 0, 0, 0, 0x40 }); // add ecx,1<<30
-                try misses.append(self.allocator, try self.branch(&.{ 0x0f, 0x88 }));
-                try self.emit(&.{ 0x66, 0x48, 0x0f, 0x7e, 0xc1 }); // movq rcx,xmm0
-                try self.emit(&.{ 0x48, 0x39, 0xc1 }); // cmp rcx,rax
-                try misses.append(self.allocator, try self.branch(&.{ 0x0f, 0x85 }));
-            },
-        }
+        try self.guardInput(fixed.input_guard, misses);
         try self.emit(&.{ 0x48, 0x8b });
         try self.memSlot(7, 2, Object.values_offset);
         try self.emit(&.{ 0x48, 0x89 });
@@ -1469,6 +1586,17 @@ pub const Assembler = struct {
     }
 
     fn ssaCompare(self: *Assembler, op: Op, x: u8, y: u8, edge: ?*ssa.Edge) !void {
+        if (x == y) {
+            const cond: u8 = switch (op) {
+                .eq, .strict_eq, .ge, .le => 11, // ordered
+                .ne, .strict_ne => 10, // unordered
+                else => 0,
+            };
+            if (cond != 0) {
+                try self.sse(0x66, 0x2e, x, y);
+                return self.ssaCondition(cond, false, edge);
+            }
+        }
         const cc = try self.compareFlags(op, x, y);
         try self.ssaCondition(cc & 15, false, edge);
     }
@@ -1791,8 +1919,7 @@ pub const Assembler = struct {
                         // Unordered sets ZF. CVTTSD2SI also returns
                         // INT64_MIN in that case, so the unsigned bounds
                         // check below rejects NaNs and all tagged keys.
-                        try self.emit(&.{ 0xf2, 0x48, 0x0f, 0x2a, 0xc9 });
-                        try self.sse(0x66, 0x2e, src, 1);
+                        try self.exactKeyFlags(src);
                         try misses.append(a, try self.branch(&.{ 0x0f, 0x85 }));
                     }
                 }
@@ -2456,7 +2583,6 @@ pub const Assembler = struct {
             try self.pendingCollection(fail);
         }
         self.bindChain(self.records[1]);
-        const pool = @FieldType(RecordHeap, "objects");
         // Keep layout feedback changes, heap pressure and budgets on the
         // normal path.
         try self.emit(&.{0x80});
@@ -2475,6 +2601,17 @@ pub const Assembler = struct {
         try self.memSlot(2, 7, @offsetOf(record_vm.Realm, "prototypes") + @as(u32, @backingInt(record_vm.Proto.object)) * @sizeOf(V));
         try self.missIf(fail, 0x84);
 
+        try self.cacheLoad(6, @offsetOf(constructs.Program, "layout"));
+        try self.placeRecord(false, fail);
+        for (failures.items) |at| self.resolveCall(at);
+        try self.emit(&.{ 0xf9, 0xc3 });
+    }
+
+    // Both literal and constructor fast paths reserve an interior
+    // slot. RDI, RDX and RSI still hold the realm, prototype and
+    // layout. A miss leaves the heap untouched.
+    fn takeSlot(self: *Assembler, comptime kind: []const u8, fail: *std.ArrayList(u32)) !void {
+        const pool = @FieldType(RecordHeap, kind);
         try self.heapPlace(&.{ 0x49, 0x8b, 0x87 }, "live");
         const members = @offsetOf(RecordEngine, "heap") + @offsetOf(RecordHeap, "members");
         try self.emit(&.{ 0x49, 0x3b, 0x87 });
@@ -2483,7 +2620,7 @@ pub const Assembler = struct {
         // Leave the first and final slot in a page to the normal allocator
         // so the available and spare page lists never need a native edit.
         try self.emit(&.{ 0x4d, 0x8b, 0x87 });
-        try self.imm(u32, @offsetOf(RecordEngine, "heap") + @offsetOf(RecordHeap, "objects") + @offsetOf(pool, "available"));
+        try self.imm(u32, @offsetOf(RecordEngine, "heap") + @offsetOf(RecordHeap, kind) + @offsetOf(pool, "available"));
         try self.emit(&.{ 0x4d, 0x85, 0xc0 });
         try self.missIf(fail, 0x84);
         try self.emit(&.{ 0x49, 0x8b });
@@ -2510,7 +2647,102 @@ pub const Assembler = struct {
         try self.imm(u32, pool.slot_bytes);
         try self.emit(&.{ 0x4c, 0x01, 0xc0 });
         self.resolveCall(taken);
-        const model = Object{ .header = .{ .kind = .object, .storage = .record }, .proto = V.nil, .data = .{ .ordinary = undefined } };
+    }
+
+    fn publishSlot(self: *Assembler) !void {
+        const members = @offsetOf(RecordEngine, "heap") + @offsetOf(RecordHeap, "members");
+        try self.emit(&.{ 0x49, 0x8b, 0xbf });
+        try self.imm(u32, members + sliceOffset(@FieldType(RecordHeap, "members"), "ptr"));
+        try self.heapPlace(&.{ 0x49, 0x8b, 0x8f }, "live");
+        try self.emit(&.{ 0x48, 0x89, 0x04, 0xcf });
+        try self.heapPlace(&.{ 0x49, 0xff, 0x87 }, "live");
+        try self.emit(&.{ 0x41, 0xc6, 0x84, 0x24 });
+        try self.imm(u32, @offsetOf(record_vm.Frame, "needs_poll"));
+        try self.imm(u8, 1);
+        try self.emit(&.{ 0xf8, 0xc3 });
+    }
+
+    // With the trained field layout in rsi, create an ordinary record
+    // using the active realm's prototype. No pool state changes on a miss.
+    fn literalReceiver(self: *Assembler, comptime small: bool) !void {
+        var failures: std.ArrayList(u32) = .empty;
+        defer failures.deinit(self.allocator);
+        self.bindChain(self.literal_calls[@intFromBool(small)]);
+        try self.heapPlace(&.{ 0x49, 0x83, 0xbf }, "budget");
+        try self.imm(u8, 0);
+        try self.missIf(&failures, 0x85);
+        try self.emit(&.{ 0x48, 0x83 }); // cmp qword [rsi+wider],0
+        try self.memSlot(7, 6, @offsetOf(RecordLayout, "wider"));
+        try self.imm(u8, 0);
+        try self.missIf(&failures, 0x85);
+        try self.vmPlace(&.{ 0x49, 0x8b, 0xbf }, "realm");
+        try self.heapPlace(&.{ 0x49, 0x3b, 0xbf }, "realm");
+        try self.missIf(&failures, 0x85);
+        try self.emit(&.{ 0x48, 0x8b });
+        try self.memSlot(2, 7, @offsetOf(record_vm.Realm, "prototypes") + @as(u32, @backingInt(record_vm.Proto.object)) * @sizeOf(V));
+        try self.placeRecord(small, &failures);
+        for (failures.items) |at| self.resolveCall(at);
+        try self.emit(&.{ 0xf9, 0xc3 });
+    }
+
+    // The bytecode already evaluated all field values. Check their
+    // representations and the site's current layout before taking a
+    // slot. There are no calls or safepoints between publication and
+    // the final field copy. The slow path can update the field types.
+    pub fn objectLiteral(self: *Assembler, code: *const bc.Code, ins: bc.Inst, pc: Index) !bool {
+        if (self.hooks.counters == null or self.hooks.tier_controls or ins.slot == .literal_store) return false;
+        const vm = self.hooks.engine orelse return false;
+        const table = vm.heap.shapes_table orelse return false;
+        if (vm.heap.budget != null or vm.options.profile) return false;
+        const shapes = @import("shapes.zig");
+        if (ins.c > shapes.record_capacity) return false;
+        const site = if (ins.c == 0) null else &code.tables().literals[ins.d];
+        const layout = if (site) |s| s.layout orelse return false else &table.root;
+        if (layout.table != table or !shapes.inlineSlots(layout.id) or layout.wider != null or layout.names.len != ins.c) return false;
+        if (site) |s| if (s.sparse_indices) return false;
+        const small = layout.inline_capacity == shapes.pair_count;
+        if (ins.c > layout.inline_capacity or (!small and layout.inline_capacity != shapes.record_capacity)) return false;
+        const mask = (@as(u32, 1) << @intCast(ins.c)) - 1;
+        const check = mask & ~layout.generic;
+        if (@popCount(check) > 1) return false;
+        var local: std.ArrayList(u32) = .empty;
+        defer local.deinit(self.allocator);
+        if (check != 0) {
+            const slot = @ctz(check);
+            try self.load(ins.b + slot);
+            try self.guardInput(if (layout.doubles & (@as(u32, 1) << @intCast(slot)) != 0) .number else .small, &local);
+        }
+
+        try self.ssaPoint(layout);
+        if (site) |s| {
+            try self.immRax(@intFromPtr(&s.layout));
+            try self.emit(&.{ 0x48, 0x39, 0x30 }); // cmp [rax],rsi
+            try self.missIf(&local, 0x85);
+        }
+        try self.emit(&.{0xe8});
+        const at = self.position();
+        const chain = &self.literal_calls[@intFromBool(small)];
+        try self.imm(u32, chain.*);
+        chain.* = at;
+        try self.missIf(&local, 0x82);
+        for (0..ins.c) |i| {
+            try self.emit(&.{ 0x48, 0x8b });
+            try self.frameSlot(1, ins.b + @as(Index, @intCast(i)), 0);
+            try self.emit(&.{ 0x48, 0x89 });
+            try self.memSlot(1, 0, Object.payloadOffset(.ordinary) + @as(u32, @intCast(i)) * 8);
+        }
+        try self.emit(&.{ 0x4c, 0x09, 0xf0 }); // or rax,r14
+        try self.store(ins.a);
+        const end = try self.branch(&.{0xe9});
+        for (local.items) |fix| self.resolveCall(fix);
+        try self.slow(ins.op, pc);
+        self.resolveCall(end);
+        return true;
+    }
+
+    fn placeRecord(self: *Assembler, comptime small: bool, fail: *std.ArrayList(u32)) !void {
+        try self.takeSlot(if (small) "pairs" else "objects", fail);
+        const model = Object{ .header = .{ .kind = .object, .storage = if (small) .pair else .record }, .proto = V.nil, .data = .{ .ordinary = undefined } };
         const h = @offsetOf(Object, "header");
         const a = @offsetOf(Object, "array_flags");
         comptime {
@@ -2524,7 +2756,7 @@ pub const Assembler = struct {
         try self.memSlot(7, 0, @offsetOf(Object, "realm"));
         try self.emit(&.{ 0x48, 0x89 });
         try self.memSlot(2, 0, @offsetOf(Object, "proto"));
-        try self.cacheLoad(1, @offsetOf(constructs.Program, "layout"));
+        try self.emit(&.{ 0x48, 0x89, 0xf1 }); // mov rcx,rsi
         try self.emit(&.{ 0x48, 0x89 });
         try self.memSlot(1, 0, @offsetOf(Object, "props") + @offsetOf(memory_layout.Properties, "layout"));
         try self.emit(&.{ 0x48, 0x8d });
@@ -2538,17 +2770,7 @@ pub const Assembler = struct {
         try self.emit(&.{0xc7});
         try self.memSlot(0, 0, a);
         try self.emit(std.mem.asBytes(&model)[a .. a + 4]);
-        try self.emit(&.{ 0x49, 0x8b, 0xbf });
-        try self.imm(u32, members + sliceOffset(@FieldType(RecordHeap, "members"), "ptr"));
-        try self.heapPlace(&.{ 0x49, 0x8b, 0x8f }, "live");
-        try self.emit(&.{ 0x48, 0x89, 0x04, 0xcf });
-        try self.heapPlace(&.{ 0x49, 0xff, 0x87 }, "live");
-        try self.emit(&.{ 0x41, 0xc6, 0x84, 0x24 });
-        try self.imm(u32, @offsetOf(record_vm.Frame, "needs_poll"));
-        try self.imm(u8, 1);
-        try self.emit(&.{ 0xf8, 0xc3 });
-        for (failures.items) |at| self.resolveCall(at);
-        try self.emit(&.{ 0xf9, 0xc3 });
+        try self.publishSlot();
     }
 
     // Keep the bump allocation, index insertion and field stores in one
@@ -2878,7 +3100,7 @@ pub const Assembler = struct {
         }
     }
 
-    pub fn primitiveRead(self: *Assembler, ins: bc.Inst, cache: *bc.PrimitiveCache) !u32 {
+    pub fn primitiveRead(self: *Assembler, ins: bc.Inst, cache: *const bc.PrimitiveCache) !u32 {
         const P = bc.PrimitiveCache;
         const tag = P.tag(cache.kind);
         const wrong_type = switch (tag) {
@@ -3087,7 +3309,7 @@ pub const Assembler = struct {
     pub fn fixedProperty(self: *Assembler, ins: bc.Inst, pc: Index, entries: []const bc.PropertyEntry, table: ?*const bc.ShapeTable, paths: []const @import("access_path.zig").Path, loaded: bool, key: ?@import("jit.zig").IndexInput, numeric_store: bool, typed_entry: ?*u32, _: bool) !void {
         const write = ins.op == .set;
         const base = if (write) ins.a else ins.b;
-        const prototype = !write and ins.cache().?.prototype.revision != 0;
+        const prototype = !write and ins.cache().?.readPrototype().revision != 0;
         var misses: std.ArrayList(u32) = .empty;
         var join: std.ArrayList(u32) = .empty;
         if (key) |k| {
@@ -3297,7 +3519,7 @@ pub const Assembler = struct {
         // A stable static name can check the holder directly. The slot
         // address is weak. Check the live holder's nonzero revision
         // before loading its current value, even on a monomorphic site.
-        const link = ins.cache().?.prototype;
+        const link = ins.cache().?.readPrototype().*;
         if (ins.e != 0 and link.revision != 0 and link.address != 0 and link.layout == 0 and !link.descriptor) {
             try self.emit(&.{0x81});
             try self.memSlot(7, 2, @offsetOf(Object, "header") + @offsetOf(@import("value.zig").Header, "revision"));
@@ -3311,7 +3533,7 @@ pub const Assembler = struct {
         // A null layout selects the receiver's own dictionary.
         // A non-null layout also proves absence on the receiver.
         try self.emit(&.{ 0x49, 0xb8 });
-        try self.imm(u64, @intFromPtr(&ins.cache().?.prototype));
+        try self.imm(u64, @intFromPtr(ins.cache().?.readPrototype()));
         if (ins.e == 0) {
             try self.load(ins.c);
             try self.emit(&.{ 0x49, 0x3b, 0x40, @offsetOf(Cache, "key") });
@@ -3389,6 +3611,12 @@ pub const Assembler = struct {
         const base = if (write) ins.a else ins.b;
         const a = self.allocator;
         var misses: std.ArrayList(u32) = .empty;
+        // Start the conversion while checking the receiver. The guards
+        // below preserve the original key in xmm0 and the index in rcx.
+        if (input.fixed == null) {
+            try self.xmmMemory(0x10, 0, input.source);
+            try self.emit(&.{ 0xf2, 0x48, 0x0f, 0x2c, 0xc8 });
+        }
         try self.keyReceiver(base, &misses);
 
         try self.emit(&.{0x83});
@@ -3396,7 +3624,10 @@ pub const Assembler = struct {
         try self.emit(&.{@import("shapes.zig").array});
         try misses.append(a, try self.branch(&.{ 0x0f, 0x85 }));
         if (write and !numeric_store) try self.writeBarrier(&misses);
-        if (!input.number) try misses.append(a, try self.guard(input.source));
+        // As in SSA element loads, truncation changes fractional
+        // keys and CVTTSD2SI maps tagged keys and NaN to INT64_MIN.
+        // An unsigned array bound rejects that sentinel before use.
+        if (input.fixed != null and !input.number) try misses.append(a, try self.guard(input.source));
         var access = ins;
         if (input.direct_return) access.a = 0;
         if (input.fixed) |data| {
@@ -3478,12 +3709,14 @@ pub const Assembler = struct {
         }
         const items = Object.items_offset + @offsetOf(std.ArrayList(V), "items");
         const insert = input != null and @import("jit_indexed.zig").inlineInsert(ins, self.hooks);
-        try self.xmmMemory(0x10, 0, key);
-        try self.emit(&.{ 0xf2, 0x48, 0x0f, 0x2c, 0xc8 });
+        if (input == null) {
+            try self.xmmMemory(0x10, 0, key);
+            try self.emit(&.{ 0xf2, 0x48, 0x0f, 0x2c, 0xc8 });
+        }
         if (input != null) {
-            // Require an exact round trip for fractional indexes. The
+            // Reject any index changed by truncation. The
             // unsigned bound rejects negatives and nonfinite inputs.
-            try self.emit(&.{ 0xf2, 0x48, 0x0f, 0x2a, 0xc9, 0x66, 0x0f, 0x2e, 0xc1 });
+            try self.exactKeyFlags(0);
             try misses.append(a, try self.branch(&.{ 0x0f, 0x85 }));
         }
         try self.emit(&.{ 0x48, 0x3b, 0x8a });
@@ -3677,9 +3910,8 @@ pub const Assembler = struct {
         const dictionary = try self.branch(&.{ 0x0f, 0x84 });
         if (write) try misses.append(a, dictionary);
         const index = if (ins.e == 0) blk: {
-            try self.emit(&.{ 0x66, 0x81 });
-            try self.frameSlot(7, key, 6);
-            try self.imm(u16, @intCast(V.boundary >> 48));
+            try self.emit(&.{ 0x4c, 0x39 }); // cmp [rbx+slot],r13
+            try self.frameSlot(5, key, 0);
             break :blk try self.branch(&.{ 0x0f, 0x82 });
         } else null;
 
@@ -4718,8 +4950,7 @@ pub const Assembler = struct {
             else => unreachable,
         }
         if (number) {
-            try self.emit(&.{ 0x66, 0x81, 0x78, 6 });
-            try self.imm(u16, @intCast(V.boundary >> 48));
+            try self.emit(&.{ 0x4c, 0x39, 0x28 }); // cmp [rax],r13
             try misses.append(a, try self.branch(&.{ 0x0f, 0x83 }));
         } else {
             try self.emit(&.{ 0x49, 0x8d, 0x55, 4, 0x48, 0x39, 0x10 }); // cmp [rax],empty
@@ -4810,8 +5041,7 @@ pub const Assembler = struct {
     fn saveCallField(self: *Assembler, slot: u32, number: bool, misses: *std.ArrayList(u32)) !void {
         const a = self.allocator;
         if (number) {
-            try self.emit(&.{ 0x66, 0x81, 0x78, 6 });
-            try self.imm(u16, @intCast(V.boundary >> 48));
+            try self.emit(&.{ 0x4c, 0x39, 0x28 }); // cmp [rax],r13
             try misses.append(a, try self.branch(&.{ 0x0f, 0x83 }));
         }
         try self.emit(&.{ 0x49, 0x89 });
@@ -5714,6 +5944,7 @@ pub const Assembler = struct {
         const epilogue = as.position();
         if (as.hooks.counters != null) try as.emit(&.{ 0x41, 0x5f, 0x41, 0x5e });
         try as.emit(&.{ 0x41, 0x5d, 0x41, 0x5c, 0x5b, 0xc3 });
+        for (as.unordered_paths.items) |path| try as.checkUnordered(path);
         try as.cold.emit(as);
         try as.barriers.emit(as);
         for (as.proofs, 0..) |head, i| {
@@ -5722,6 +5953,8 @@ pub const Assembler = struct {
             try as.checkPrototype(i == 1);
         }
         if (as.records[0] != 0 or as.records[1] != 0) try as.allocateRecord();
+        if (as.literal_calls[0] != 0) try as.literalReceiver(false);
+        if (as.literal_calls[1] != 0) try as.literalReceiver(true);
         for (as.word_overflow, 0..) |head, src| {
             if (head == 0) continue;
             as.bindChain(head);
@@ -5813,8 +6046,7 @@ pub const Assembler = struct {
         try self.callFrame(6, offset + sliceOffset([]const V, "ptr"));
         for (0..p.params) |i| {
             const arg: u8 = @intCast(i);
-            try self.emit(&.{ 0x66, 0x81, 0x7e, arg * 8 + 6 });
-            try self.imm(u16, @intCast(V.boundary >> 48));
+            try self.emit(&.{ 0x4c, 0x39, 0x6e, arg * 8 }); // cmp [rsi+arg],r13
             try guards.append(a, try self.branch(&.{ 0x0f, 0x83 }));
             try self.emit(&.{ 0xf2, 0x0f, 0x10, 0x46 | (arg << 3), arg * 8 });
         }
@@ -6030,7 +6262,10 @@ pub const Assembler = struct {
     }
 
     fn mathCall(self: *Assembler, target: usize) !void {
-        try self.immRax(target);
+        if (@import("math_ops.zig").Powers.target(target)) |cached| {
+            try self.emit(&.{ 0x4c, 0x89, 0xe7 }); // mov rdi,r12
+            try self.immRax(cached);
+        } else try self.immRax(target);
         try self.emit(&.{ 0xff, 0xd0 });
     }
     fn mathOp(self: *Assembler, p: *const LoopPlan, i: usize, target: usize, dst: u8, x: u8, y: u8) !void {

@@ -70,3 +70,35 @@ for (const method of ["indexOf","lastIndexOf","includes"]) {
     print(proxy[method]("hit"),log.join());
 }
 
+// Sparse integer keys are sorted numerically even when they came
+// from different levels of a prototype chain.
+(function () {
+    const a = [], inherited = [], list = [];
+    for (let i = 0; i < 263; ++i) {
+        const key = 29 + (i * 131 % 263) * 127;
+        list.push(key);
+        a[key] = "own:" + key;
+        inherited[key] = "hidden:" + key;
+        inherited[key + 5] = "parent:" + key;
+    }
+    list.sort((x, y) => x - y);
+    a.length = list[list.length - 1] + 9;
+    Object.setPrototypeOf(a, inherited);
+    const seen = Object.keys(a);
+    if (seen.join() !== list.join()) throw Error("integer order");
+    let count = 0;
+    for (let k in a) count++;
+    if (count !== list.length * 2) throw Error("prototype order");
+    const own = {};
+    for (let i = list.length; i--; ) own[list[i]] = true;
+    if (Reflect.ownKeys(own).join() !== list.join()) throw Error("own keys");
+    const text = a.join("/");
+    if (text.includes("hidden")) throw Error("shadowed element");
+    const copy = a.concat([]);
+    for (const i of list) {
+        if (copy[i] !== "own:" + i || copy[i + 5] !== "parent:" + i) throw Error("copy");
+    }
+    const tail = a.splice(0, a.length);
+    for (const i of list) if (tail[i] !== copy[i] || tail[i + 5] !== copy[i + 5]) throw Error("splice");
+    print(count, text.length, tail.length);
+})();
