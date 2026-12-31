@@ -1,11 +1,18 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-labelledby="title">
   <title id="title">Bubali</title>
-  <!-- A water buffalo, Bubalus bubalis. The eyes and nostrils are holes, so
-       the background shows through on light and dark pages alike. -->
-  <g fill="#12808a">
-    <path d="M88 122C70 116 48 124 34 144C54 156 78 154 94 144Z"/>
-    <path d="M168 122C186 116 208 124 222 144C202 156 178 154 162 144Z"/>
-    <path fill-rule="evenodd" d="M86 114C102 106 116 104 128 104C140 104 154 106 170 114C174 142 166 160 162 184C164 214 150 234 128 234C106 234 92 214 94 184C90 160 82 142 86 114ZM98 142L118 152C114 162 100 158 98 142ZM158 142L138 152C142 162 156 158 158 142ZM106 200a7 7 0 1 0 14 0a7 7 0 1 0-14 0ZM136 200a7 7 0 1 0 14 0a7 7 0 1 0-14 0Z"/>
+  <!-- A white egret wading in the Bubali lagoon, Aruba, at sunset. The disc
+       carries its own colours, so it reads on light and dark pages alike. -->
+  <clipPath id="disc"><circle cx="128" cy="128" r="122"/></clipPath>
+  <g clip-path="url(#disc)">
+    <path fill="#e8583f" d="M0 0H256V256H0Z"/>
+    <path fill="#0e8490" d="M0 190C22 180 42 180 64 190S106 200 128 190S170 180 192 190S234 200 256 190V256H0Z"/>
   </g>
-  <path fill="#788791" d="M128 62C104 62 84 78 64 74C42 69 38 46 52 18C20 38 2 74 20 100C38 126 80 112 100 100C110 95 118 94 128 94C138 94 146 95 156 100C176 112 218 126 236 100C254 74 236 38 204 18C218 46 214 69 192 74C172 78 152 62 128 62Z"/>
+  <g fill="none" stroke="#fff8ec" stroke-linecap="round" stroke-linejoin="round">
+    <path stroke-width="8" d="M116 160V216M140 156V216"/>
+    <path stroke-width="17" d="M160 62C140 50 122 64 128 84C134 104 166 106 160 134"/>
+  </g>
+  <path fill="#fff8ec" d="M168 128C172 156 150 174 122 174C94 174 70 178 44 186C62 154 92 120 128 114C146 111 164 114 168 128Z"/>
+  <circle cx="158" cy="62" r="14" fill="#fff8ec"/>
+  <path fill="#ffc247" d="M168 51L220 70L166 74Z"/>
+  <circle cx="161" cy="60" r="4" fill="#123c46"/>
 </svg>
