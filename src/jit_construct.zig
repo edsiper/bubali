@@ -349,6 +349,24 @@ pub const Program = struct {
         return proto;
     }
 
+    /// The same proof for a forwarding constructor inside an SSA region.
+    /// The region's entry established the realm and the available depth.
+    inline fn quick(p: *const Program, vm: *const rt.Engine, ctor: *const Object) ?V {
+        if (!p.pair or !vm.protectors.function_apply) return null;
+        std.debug.assert(p.prototype.revision != 0 and p.forwarded.?.builtin_revision != 0);
+        if (ctor.header.revision != p.prototype.revision) return null;
+        const proto = p.prototype.load();
+        if (!proto.isObject()) return null;
+        const parent = Object.from(proto);
+        if (parent.header.revision != p.revisions[0]) return null;
+        const last = Object.from(parent.proto);
+        if (last.header.revision != p.revisions[1]) return null;
+        const m = &p.forwarded.?;
+        const method = m.method.load();
+        if (!method.isObject() or Object.from(method).header.revision != m.method_revision or m.code.tiering.request != .normal) return null;
+        return proto;
+    }
+
     fn validate(p: *Program, vm: *rt.Engine, ctor: *Object) ?V {
         if (ctor.realm != vm.realm) return null;
         if (p.forwarded != null and vm.options.max_call_depth -| vm.call_depth < 3) return null;
@@ -662,9 +680,43 @@ pub const Inline = struct {
                 }).bits;
             }
             inline fn allocate(f: *rt.Frame, spills: [*]const V, inner: *Parent, ctor: *Object, proto: V, outer: anytype, parent: anytype, base: anytype) rt.Error!V {
-                const empty = comptime arrays.Input.init(&.{}).?;
-                const child = try @call(.always_inline, arrays.Input.allocate, .{ empty, f, true });
-                const result = try inner.program.createFields(f, ctor, proto, &.{child});
+                if (comptime kind == .wide) fast: {
+                    const engine = f.vm;
+                    if (engine.options.dialect.native_syntax or inner.program.numbers != 0) break :fast;
+                    // A newly allocated child has the same classification
+                    // as a live prototype. No identities enter the proofs.
+                    std.debug.assert(proto.isObject() and inner.program.count == 1);
+                    const inside = inner.program.fixedRecord(engine, ctor, proto, &.{proto}) orelse break :fast;
+                    const extra = outer.extra.?;
+                    const index = extra.child_index;
+                    if (outer.program.numbers & (@as(u8, 1) << @intCast(index)) != 0) break :fast;
+                    var values: [shapes.record_capacity]V = undefined;
+                    for (extra.fields, 0..) |src, i| values[i] = if (i == index) proto else src.read(f, spills);
+                    const layout = outer.program.fixedRecord(engine, parent, base, &values) orelse break :fast;
+                    const ready = engine.heap.nestedArray(engine.proto(.array), proto, inside, inner.program.sparse, base, layout, outer.program.sparse, &values, index) orelse break :fast;
+                    engine.stats.array_allocations += 1;
+                    inner.program.recordHit(engine);
+                    outer.program.recordHit(engine);
+                    f.needs_poll = true;
+                    return ready;
+                }
+                const result = blk: {
+                    const vm = f.vm;
+                    if (kind == .single and !vm.options.dialect.native_syntax and inner.program.numbers == 0) fast: {
+                        // The only field contains a freshly created array.
+                        // An object prototype has the same classification.
+                        std.debug.assert(proto.isObject() and inner.program.count == 1);
+                        const layout = inner.program.fixedRecord(vm, ctor, proto, &.{proto}) orelse break :fast;
+                        const wrapped = vm.heap.wrappedEmpty(vm.proto(.array), proto, layout, inner.program.sparse) orelse break :fast;
+                        f.needs_poll = true;
+                        vm.stats.array_allocations += 1;
+                        inner.program.recordHit(vm);
+                        break :blk wrapped;
+                    }
+                    const empty = comptime arrays.Input.init(&.{}).?;
+                    const child = try @call(.always_inline, arrays.Input.allocate, .{ empty, f, true });
+                    break :blk try inner.program.createFields(f, ctor, proto, &.{child});
+                };
                 switch (kind) {
                     .single => return result,
                     .pair => return outer.program.createFields(f, parent, base, &.{result}),
@@ -697,6 +749,14 @@ pub const Inline = struct {
     /// Resolve the source kinds once when lowering, including the
     /// location of the live callee and the shape of enclosing calls.
     pub fn entry(site: *const Inline) usize {
+        if (site.program == .instance and site.callee == .spill and site.literal == null and
+            site.prior_result == null and site.parents.len == 1 and site.parents[0].extra == null and
+            !site.program.instance.sparse and !site.parents[0].program.sparse and
+            site.parents[0].program.count == 1 and site.parents[0].program.numbers == 0 and
+            (site.fields == .constants or site.fields == .spills) and site.program.instance.forwarded != null and site.parents[0].program.forwarded != null)
+        {
+            inline for (2..shapes.inline_count + 1) |n| if (site.program.instance.count == n) return nestedEntry(n);
+        }
         if (site.program == .instance and site.literal == null and site.callee == .spill and
             site.parents.len == 0 and site.fields == .mapped and site.program.instance.count == 2)
             return @intFromPtr(&mappedPair);
@@ -716,6 +776,44 @@ pub const Inline = struct {
                 return direct(site.program.instance.count, true);
         }
         return @intFromPtr(&Inline.commit);
+    }
+
+    // Resolve the field width at lowering. On a hot proof neither
+    // constructor can run JS and neither layout needs observation.
+    // Reserve two interior slots or perform the ordinary operation
+    // from its beginning, with no partial allocation or side effect.
+    fn nestedEntry(comptime width: u8) usize {
+        return @intFromPtr(&struct {
+            fn run(f: *rt.Frame, site: *Inline, slots: [*]const V) callconv(.c) u64 {
+                const vm = f.vm;
+                if (vm.needsSafepoint()) return V.empty.bits;
+                const outer = &site.parents[0];
+                const p = &site.program.instance;
+                const parent = Object.from(outer.callee.read(f, slots));
+                const ctor = Object.from(slots[site.callee.spill]);
+                const values = if (site.fields == .constants) site.fields.constants.ptr else slots + site.fields.spills;
+                fast: {
+                    if (!p.inline_record or ctor.hasPrivateSlots() or parent.hasPrivateSlots()) break :fast;
+                    const layout = p.layout.?;
+                    if (layout.wider != null) break :fast;
+                    const base = outer.program.quick(vm, parent) orelse break :fast;
+                    const proto = p.quick(vm, ctor) orelse break :fast;
+                    if (proto.is(vm.proto(.object))) break :fast;
+                    // A fresh child and its live prototype are both objects.
+                    // Only this classification matters for a one-field wrapper.
+                    const target = outer.program.fixedRecord(vm, parent, base, &.{proto}) orelse break :fast;
+                    const result = vm.heap.wrappedRecords(proto, layout, values[0..width], false, base, target, false) orelse break :fast;
+                    f.needs_poll = true;
+                    p.recordHit(vm);
+                    outer.program.recordHit(vm);
+                    return result.bits;
+                }
+                return fallback(f, site, slots);
+            }
+            noinline fn fallback(f: *rt.Frame, site: *Inline, slots: [*]const V) u64 {
+                return contiguous(f, site, slots, true, width);
+            }
+        }.run);
     }
 
     // Resolve both the inner width and a one-field outer allocation

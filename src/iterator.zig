@@ -81,6 +81,17 @@ pub fn plainEnumeration(vm: *VM, value: V) Error!?V {
     // Keep the receiver and the shape at the start of enumeration.
     // Only the null-prototype case needs a separate list of holders.
     std.debug.assert(obj.props.layout == null or obj.shape != shapes.dictionary);
+    const compact = !proto.is(V.nil) and obj.props.layout != null;
+    if (compact) if (vm.heap.enumeration_record) |record| {
+        const prior = record.data.iterator;
+        if (prior.done and record.realm == vm.realm) {
+            // Every collection drops the reference, so the record is
+            // still young and these writes need no barrier.
+            std.debug.assert(!record.header.old and record.header.storage == .record_keys);
+            prior.* = .{ .target = keys, .kind = .enumerate, .next_method = value, .extra = V.int(obj.shape) };
+            return record.valueOf();
+        }
+    };
     const iter = vm.heap.iteratorRecord(vm.proto(prototypeKind(.enumerate)), .{
         .target = keys,
         .kind = .enumerate,
@@ -89,10 +100,11 @@ pub fn plainEnumeration(vm: *VM, value: V) Error!?V {
     }) catch |err| return vm.allocationError(err);
     if (proto.is(V.nil)) {
         try Object.from(iter).itemList().append(vm.heap.payloadAllocator(), value);
-    } else if (obj.props.layout != null) {
+    } else if (compact) {
         // The cursor holds a compact receiver, its shape, and a fixed
         // list of its original own keys. It cannot escape to user code.
         Object.from(iter).header.storage = .record_keys;
+        vm.heap.enumeration_record = Object.from(iter);
     }
     return iter;
 }

@@ -15,8 +15,16 @@ pub const Pages = struct {
     const Slot = *align(page_bytes) Block;
     a: Allocator,
     idle: std.ArrayList(Slot) = .empty,
+    /// Pages come from progressively larger blocks. An aligned request to
+    /// the system for each page costs several calls and a separate mapping.
+    /// The tail of the newest block has not been touched.
+    blocks: std.ArrayList([]align(page_bytes) u8) = .empty,
+    fresh: []align(page_bytes) u8 = &.{},
     /// Every page obtained from the allocator, in use or idle.
     total: usize = 0,
+    /// Ask for transparent huge pages once the heap is large. Only for
+    /// hosts that permit this advice: the sandbox filter does not.
+    huge: bool = false,
     /// The first pages in the list no longer have physical memory.
     released: usize = 0,
     /// The fewest idle resident pages at any time in the current window of
@@ -28,6 +36,9 @@ pub const Pages = struct {
     /// pages back in costs more than allocating from them, so a busy program
     /// only gives up memory after a long run without using it.
     const window = 16;
+    const max_block = 32;
+    const large_heap = 16 * 1024 * 1024 / page_bytes;
+    const huge_page = 2 * 1024 * 1024;
 
     fn take(self: *Pages) !Slot {
         if (self.idle.pop()) |page| {
@@ -37,9 +48,34 @@ pub const Pages = struct {
         }
         // Returning any page must succeed during a sweep.
         try self.idle.ensureTotalCapacity(self.a, self.total + 1);
-        const page = try self.a.alignedAlloc(u8, .fromByteUnits(page_bytes), page_bytes);
+        if (self.fresh.len == 0) try self.grow();
+        const page = self.fresh[0..page_bytes];
+        self.fresh = @alignCast(self.fresh[page_bytes..]);
         self.total += 1;
-        return page[0..page_bytes];
+        return page;
+    }
+
+    // At most double the heap, up to 1 MiB at a time. A host with little
+    // memory left can still satisfy a request for a single page.
+    noinline fn grow(self: *Pages) !void {
+        try self.blocks.ensureUnusedCapacity(self.a, 1);
+        if (builtin.os.tag == .linux and self.huge and self.total >= large_heap) {
+            if (self.a.alignedAlloc(u8, .fromByteUnits(huge_page), huge_page)) |block| {
+                // Advice only. The kernel can still use ordinary pages.
+                _ = std.os.linux.madvise(block.ptr, block.len, std.os.linux.MADV.HUGEPAGE);
+                self.blocks.appendAssumeCapacity(@alignCast(block));
+                self.fresh = @alignCast(block);
+                return;
+            } else |_| {}
+        }
+        const count = std.math.clamp(self.total, 1, max_block);
+        const alignment = comptime std.mem.Alignment.fromByteUnits(page_bytes);
+        const block = self.a.alignedAlloc(u8, alignment, count * page_bytes) catch |err| retry: {
+            if (count == 1) return err;
+            break :retry try self.a.alignedAlloc(u8, alignment, page_bytes);
+        };
+        self.blocks.appendAssumeCapacity(block);
+        self.fresh = block;
     }
 
     fn give(self: *Pages, page: Slot) void {
@@ -88,7 +124,12 @@ pub const Pages = struct {
 
     pub fn deinit(self: *Pages) void {
         std.debug.assert(self.idle.items.len == self.total);
-        for (self.idle.items) |page| self.a.free(@as([]align(page_bytes) u8, page));
+        comptime std.debug.assert(huge_page > max_block * page_bytes);
+        for (self.blocks.items) |block| {
+            // Free with the alignment of the request, which the size tells.
+            if (block.len == huge_page) self.a.free(@as([]align(huge_page) u8, @alignCast(block))) else self.a.free(block);
+        }
+        self.blocks.deinit(self.a);
         self.idle.deinit(self.a);
         self.* = undefined;
     }
@@ -168,6 +209,56 @@ pub fn PoolWithMetadata(comptime T: type, comptime Metadata: type) type {
             self.push(p);
             self.pages += 1;
             return p;
+        }
+
+        /// Two ordinary allocations on the current page. Keep the
+        /// first and last slot, the boundaries between pages and all
+        /// charged allocations on create(). There is no partial take.
+        pub inline fn tryTwo(self: *Self) ?[2]*T {
+            if (self.budget != null) return null;
+            const page = self.available orelse return null;
+            const h = &page.info;
+            if (h.used == 0 or h.used + 2 >= capacity) return null;
+            if (h.free) |node| {
+                const next = node.next orelse return null;
+                std.debug.assert(h.holes >= 2);
+                h.free = next.next;
+                h.holes -= 2;
+                h.used += 2;
+                return .{ @ptrCast(@alignCast(node)), @ptrCast(@alignCast(next)) };
+            }
+            std.debug.assert(h.holes == 0);
+            const i = h.used;
+            h.used = i + 2;
+            return .{ &page.slots[i], &page.slots[i + 1] };
+        }
+
+        /// A successful probe stays valid until the next mutation
+        /// of THIS pool. A caller can check two distinct pools and
+        /// still fall back until both slots are known to be available.
+        pub const Interior = struct {
+            page: *Page,
+
+            pub inline fn take(check: Interior) *T {
+                const h = &check.page.info;
+                std.debug.assert(h.used != 0 and h.used + 1 < capacity);
+                h.used += 1;
+                if (h.free) |node| {
+                    h.free = node.next;
+                    h.holes -= 1;
+                    return @ptrCast(@alignCast(node));
+                }
+                std.debug.assert(h.free == null and h.holes == 0);
+                return &check.page.slots[h.used - 1];
+            }
+        };
+
+        pub inline fn interior(self: *const Self) ?Interior {
+            if (self.budget != null) return null;
+            const page = self.available orelse return null;
+            const h = &page.info;
+            if (h.used == 0 or h.used + 1 >= capacity) return null;
+            return .{ .page = page };
         }
 
         pub inline fn create(self: *Self, source: *Pages) !*T {
@@ -457,4 +548,51 @@ test "idle pages move between sizes and only unused ones are released" {
         try std.testing.expectEqual(@as([4]usize, @splat(i)), item.fields);
         small.destroy(&pages, item);
     }
+}
+
+test "pages come from growing blocks and fall back to a single page" {
+    var fail = std.testing.FailingAllocator.init(std.testing.allocator, .{});
+    var pages = Pages{ .a = fail.allocator() };
+    defer pages.deinit();
+    var taken: [9]Pages.Slot = undefined;
+    for (taken[0..4]) |*page| page.* = try pages.take();
+    // One, one and two pages. The next block would hold four.
+    try std.testing.expectEqual(3, pages.blocks.items.len);
+    try std.testing.expectEqual(0, pages.fresh.len);
+    try pages.blocks.ensureTotalCapacity(pages.a, 16);
+    try pages.idle.ensureTotalCapacity(pages.a, 16);
+    fail.fail_index = fail.alloc_index;
+    try std.testing.expectError(error.OutOfMemory, pages.take());
+    try std.testing.expectEqual(4, pages.total);
+    fail.fail_index = std.math.maxInt(usize);
+    for (taken[4..]) |*page| page.* = try pages.take();
+    try std.testing.expectEqual(5, pages.blocks.items.len);
+    for (taken, 0..) |page, i| {
+        try std.testing.expect(std.mem.isAligned(@intFromPtr(page), page_bytes));
+        for (taken[0..i]) |other| try std.testing.expect(other != page);
+        pages.give(page);
+    }
+    try std.testing.expectEqual(9, pages.total);
+}
+
+test "a large heap grows by aligned huge pages where the host permits it" {
+    const a = std.testing.allocator;
+    var pages = Pages{ .a = a, .huge = true };
+    defer pages.deinit();
+    var taken: [Pages.large_heap + 65]Pages.Slot = undefined;
+    for (&taken) |*page| page.* = try pages.take();
+    var huge: usize = 0;
+    for (pages.blocks.items) |block| {
+        if (block.len == Pages.huge_page and std.mem.isAligned(@intFromPtr(block.ptr), Pages.huge_page)) huge += 1;
+    }
+    try std.testing.expect(if (builtin.os.tag == .linux) huge != 0 else huge == 0);
+    for (taken) |page| {
+        page[0] = 1;
+        pages.give(page);
+    }
+    // Idle memory inside such a block can still be returned and reused.
+    pages.trim();
+    const again = try pages.take();
+    if (builtin.os.tag == .linux and std.heap.pageSize() <= page_bytes) try std.testing.expectEqual(0, again[0]);
+    pages.give(again);
 }

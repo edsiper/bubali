@@ -1,8 +1,10 @@
 # Measurements and past verification
 
-The [current comparison with V8](bubali-v8-20261231-2/README.md) measures 15 applications against standalone d8 and Bubali at `1eecf21b507b`. It includes CPU time, elapsed time, peak resident memory and a [replay with full string checks](bubali-v8-20261231-2/README.md#full-string-checks).
+The [current comparison with V8](bubali-v8-20261231-3/README.md) measures 15 applications against standalone d8 and Bubali at `4fd19fe140b7`. It includes CPU time, elapsed time, peak resident memory and a [replay with full string checks](bubali-v8-20261231-3/README.md#full-string-checks).
 
-The [previous comparison with V8](bubali-v8-20261231/README.md) measures 15 applications against standalone d8 and Bubali at `75372b2d3a9f`. It includes CPU time, elapsed time, peak resident memory and a [replay with full string checks](bubali-v8-20261231/README.md#full-string-checks). For the archived source, use [Bubali at `1eecf21b507b`](https://github.com/edsiper/bubali/commit/1eecf21b507b4a035e534eaef549d1c770aa6488).
+The [previous comparison with V8](bubali-v8-20261231-2/README.md) measures 15 applications against standalone d8 and Bubali at `1eecf21b507b`. It includes CPU time, elapsed time, peak resident memory and a [replay with full string checks](bubali-v8-20261231-2/README.md#full-string-checks). For the archived source, use [Bubali at `4fd19fe`](https://github.com/edsiper/bubali/commit/4fd19fe).
+
+The [first December 31 comparison with V8](bubali-v8-20261231/README.md) measures 15 applications against standalone d8 and Bubali at `75372b2d3a9f`. It includes CPU time, elapsed time, peak resident memory and a [replay with full string checks](bubali-v8-20261231/README.md#full-string-checks). For the archived source, use [Bubali at `1eecf21b507b`](https://github.com/edsiper/bubali/commit/1eecf21b507b4a035e534eaef549d1c770aa6488).
 
 The [fourth December 30 comparison with V8](bubali-v8-20261230-4/README.md) measures 15 applications against standalone d8 and Bubali at `c3c6ca1bace4`. It includes CPU time, elapsed time, peak resident memory and a [replay with full string checks](bubali-v8-20261230-4/README.md#full-string-checks). For the archived source, use [Bubali at `75372b2d3a9f`](https://github.com/edsiper/bubali/commit/75372b2d3a9f857e827dc410e3492c8f77b7cbb8).
 

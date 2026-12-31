@@ -1916,6 +1916,10 @@ pub const Heap = struct {
     // takes a reference. Shape IDs and object revisions are heap-local.
     enumeration_keys: [32]struct { shape: u32 = shapes.dictionary, keys: V = V.undef } = @splat(.{}),
     enumeration_parent: u32 = 0,
+    // The latest private for-in record, weak until the next collection.
+    // Once exhausted no code can step it again, so a later loop in the
+    // same realm can start over in the same storage.
+    enumeration_record: ?*Object = null,
     cells: Pool(val.Cell) = .{},
     bigints: Pool(BigInt) = .{},
     last_revision: u32 = 0,
@@ -1934,6 +1938,9 @@ pub const Heap = struct {
     byte_threshold: usize = min_nursery * bytes_per_entry,
     collections: u64 = 0,
     freed: u64 = 0,
+    /// Elements of old owners that the current or last minor read again.
+    /// Fields read by native allocation keep their offsets above.
+    rescanned_items: usize = 0,
 
     pub fn setBudget(self: *Heap, b: *Budget) void {
         std.debug.assert(self.live == 0);
@@ -2134,6 +2141,12 @@ pub const Heap = struct {
     pub inline fn fixedWideRecord(self: *Heap, proto: V, layout: *shapes.Layout, values: []const V, sparse: bool) !V {
         try self.reserve(1);
         const obj = &(try self.objects.create(&self.pages)).object;
+        self.initWide(obj, proto, layout, values, sparse);
+        self.publish(&obj.header);
+        return obj.valueOf();
+    }
+
+    inline fn initWide(self: *Heap, obj: *Object, proto: V, layout: *shapes.Layout, values: []const V, sparse: bool) void {
         std.debug.assert(layout.inline_capacity == shapes.record_capacity and shapes.inlineSlots(layout.id));
         std.debug.assert(layout.names.len == values.len and values.len <= shapes.record_capacity);
         obj.* = .{
@@ -2148,8 +2161,77 @@ pub const Heap = struct {
         const slots = obj.inlineSlots();
         obj.props.storage = .{ .slots = slots.ptr };
         @memcpy(slots[0..values.len], values);
-        self.publish(&obj.header);
-        return obj.valueOf();
+    }
+
+    /// Reserve and initialize a record inside a single-field wrapper.
+    /// Both layouts have been validated. No allocation, safepoint or
+    /// call into JavaScript can occur before both live slots are visible.
+    pub inline fn wrappedRecords(self: *Heap, proto: V, layout: *shapes.Layout, values: []const V, sparse: bool, base: V, wrapper: *shapes.Layout, indexed: bool) ?V {
+        if (self.members.len - self.live < 2) return null;
+        const pair = self.objects.tryTwo() orelse return null;
+        const inner = &pair[0].object;
+        const outer = &pair[1].object;
+        self.initWide(inner, proto, layout, values, sparse);
+        self.initWide(outer, base, wrapper, &.{inner.valueOf()}, indexed);
+        self.publish(&inner.header);
+        self.publish(&outer.header);
+        return outer.valueOf();
+    }
+
+    /// Both prototypes and the stable one-field layout are known.
+    /// Probe both pools before changing either. Neither initialization
+    /// can fail, transfer control or request a collection.
+    pub inline fn wrappedEmpty(self: *Heap, array_proto: V, proto: V, layout: *shapes.Layout, sparse: bool) ?V {
+        const table = self.shapes_table orelse return null;
+        if (self.members.len - self.live < 2) return null;
+        const storage = self.small_arrays.interior() orelse return null;
+        const record = self.objects.interior() orelse return null;
+        const child = &storage.take().base.object;
+        const wrapper = &record.take().object;
+        child.* = .{
+            .header = .{ .kind = .object, .storage = .small_array },
+            .realm = self.realm,
+            .proto = array_proto,
+            .shape = shapes.array,
+            .data = .{ .array = .{ .elements = .embedded } },
+            .props = .{ .layout = &table.array_root, .storage = .{ .slots = @constCast(&[_]V{}) } },
+        };
+        child.itemList().* = .initBuffer(child.localSlots());
+        self.initWide(wrapper, proto, layout, &.{child.valueOf()}, sparse);
+        self.publish(&child.header);
+        self.publish(&wrapper.header);
+        return wrapper.valueOf();
+    }
+
+    // Reserve all three objects before the first write. The probe in
+    // small_arrays remains valid until take, even if the record pool
+    // consumes a pair. Neither path grows the pool or charges a budget.
+    pub inline fn nestedArray(self: *Heap, array_proto: V, proto: V, layout: *shapes.Layout, sparse: bool, base: V, parent: *shapes.Layout, indexed: bool, values: []V, index: usize) ?V {
+        const table = self.shapes_table orelse return null;
+        if (self.members.len - self.live < 3) return null;
+        const storage = self.small_arrays.interior() orelse return null;
+        const records = self.objects.tryTwo() orelse return null;
+        const child = &storage.take().base.object;
+        const wrapper = &records[0].object;
+        const outer = &records[1].object;
+        child.* = .{
+            .header = .{ .kind = .object, .storage = .small_array },
+            .realm = self.realm,
+            .proto = array_proto,
+            .shape = shapes.array,
+            .data = .{ .array = .{ .elements = .embedded } },
+            .props = .{ .layout = &table.array_root, .storage = .{ .slots = @constCast(&[_]V{}) } },
+        };
+        child.itemList().* = .initBuffer(child.localSlots());
+        self.initWide(wrapper, proto, layout, &.{child.valueOf()}, sparse);
+        values[index] = wrapper.valueOf();
+        self.initWide(outer, base, parent, values, indexed);
+        const n = self.live;
+        self.members[n] = &child.header;
+        self.members[n + 1] = &wrapper.header;
+        self.members[n + 2] = &outer.header;
+        self.live = n + 3;
+        return outer.valueOf();
     }
 
     inline fn allocateRecord(self: *Heap, proto: V, cached: *const shapes.Layout) !*Object {
@@ -3197,7 +3279,6 @@ pub const Heap = struct {
         const bytes = std.math.clamp(self.old_count *| 16, external_limit, 64 * 1024 * 1024);
         return self.target_interval == 0 and self.budget == null and
             self.minors_since_major < minors and
-            (self.old_count >= min_nursery or (self.batch_nursery and self.repeatedBatches())) and
             self.old_count < self.promotion_limit and
             self.external_in_minors +| self.external_since_gc < bytes;
     }
@@ -3205,6 +3286,7 @@ pub const Heap = struct {
     fn rescanOwner(self: *Heap, obj: *Object) !bool {
         std.debug.assert(obj.header.old and !obj.flags.clean);
         self.rescanned += 1;
+        self.rescanned_items +|= obj.itemSlice().len;
         try self.trace(obj);
         // Aging can leave young children in the nursery.
         if (self.age_survivors or !obj.trackable()) return true;
@@ -3216,9 +3298,13 @@ pub const Heap = struct {
         std.debug.assert(!age_survivors or young_only);
         self.minor = young_only;
         // A small old generation can afford more nursery collections.
-        // Give its short-lived survivors one more cycle before promotion.
+        // Give its short-lived survivors one more cycle before promotion:
+        // always on the smallest heaps, on every other minor above that.
+        // An owner stays on the list while its children age. After reading
+        // large arrays again, promote once to take them off the list.
         self.age_survivors = age_survivors or (young_only and self.batch_nursery and self.repeatedBatches()) or
-            (young_only and self.target_interval == 0 and self.budget == null and self.old_count >= min_nursery and self.old_count < max_nursery and self.minors_since_major & 1 != 0);
+            (young_only and self.target_interval == 0 and self.budget == null and self.old_count < max_nursery and ((self.old_count < min_nursery and self.rescanned_items < min_nursery) or self.minors_since_major & 1 != 0));
+        self.rescanned_items = 0;
         if (young_only) {
             try set.traceIndices(self);
             // Only cells written since the last collection are listed.
@@ -3527,6 +3613,7 @@ pub const Heap = struct {
         @memset(&self.key_slots, .{});
         @memset(&self.dictionary_slots, .{});
         @memset(&self.enumeration_keys, .{});
+        self.enumeration_record = null;
         // Sweep in reverse allocation order so whole dead runs can be
         // returned to a pool. Survivors accumulate at the high end, never
         // overwriting an unvisited entry. Only index entries move.
@@ -3621,7 +3708,7 @@ pub const Heap = struct {
     /// An explicit count applies once. Later collections return to the
     /// configured allocation interval or the adaptive nursery size.
     pub fn scheduleCollection(self: *Heap, after: usize) void {
-        const interval = if (self.target_interval == 0) std.math.clamp(self.live / 8, min_nursery, max_nursery) else self.target_interval;
+        const interval = if (self.target_interval == 0) std.math.clamp(@max(self.live / 8, @min(self.live / 4, 2 * min_nursery)), min_nursery, max_nursery) else self.target_interval;
         self.threshold = self.live +| (if (after == 0) interval else after);
         // A few string builders or typed arrays can grow much faster than
         // the allocation count. Scale external growth with the last live
@@ -3870,16 +3957,17 @@ test "extra nursery cycles require stable old and external storage" {
     try expect(!heap.canCollectYoung());
 }
 
-test "a small nursery defers full collections only during repeated low-survival batches" {
+test "a small old generation defers full collections within the same bounds" {
     const a = std.testing.allocator;
     var heap = Heap{ .a = a, .pages = .{ .a = a } };
     defer heap.deinit();
     for (0..100) |i| try heap.mark(try heap.cell(V.int(i)));
     try heap.sweep();
     heap.minors_since_major = Heap.usual_minors;
-    heap.batch_records = Heap.min_nursery;
+    try std.testing.expect(heap.canCollectYoung());
+    heap.minors_since_major = 24;
     try std.testing.expect(!heap.canCollectYoung());
-    heap.batch_nursery = true;
+    heap.minors_since_major = 23;
     try std.testing.expect(heap.canCollectYoung());
     heap.target_interval = 100;
     try std.testing.expect(!heap.canCollectYoung());
@@ -3888,8 +3976,29 @@ test "a small nursery defers full collections only during repeated low-survival 
     heap.budget = &budget;
     try std.testing.expect(!heap.canCollectYoung());
     heap.budget = null;
-    heap.batch_records = 0;
+    // Promoting a quarter of the live set calls for a full trace.
+    heap.promotion_limit = heap.old_count;
     try std.testing.expect(!heap.canCollectYoung());
+}
+
+test "a small heap ages its survivors until old arrays cost too much to read again" {
+    const a = std.testing.allocator;
+    const expect = std.testing.expect;
+    var heap = Heap{ .a = a, .pages = .{ .a = a } };
+    defer heap.deinit();
+    for (0..100) |i| try heap.mark(try heap.cell(V.int(i)));
+    try heap.sweep();
+    var set = Remembered{ .allocator = a };
+    defer set.deinit();
+    for ([_]struct { usize, bool }{ .{ 0, true }, .{ Heap.min_nursery - 1, true }, .{ Heap.min_nursery, false }, .{ 0, true } }) |step| {
+        heap.minors_since_major = 2;
+        heap.rescanned_items = step[0];
+        try heap.beginCollection(&set, true, false);
+        try expect(heap.age_survivors == step[1] and heap.rescanned_items == 0);
+    }
+    heap.target_interval = 100;
+    try heap.beginCollection(&set, true, false);
+    try expect(!heap.age_survivors);
 }
 
 test "high nursery survival combines intervals within the normal major limit" {

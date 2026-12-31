@@ -662,7 +662,18 @@ pub fn compile(a: Allocator, code: *const bc.Code, tier: bc.Tier, hooks: *const 
             specialized += 1;
         }
         if (tier == .optimized and pc != code.forward_pc and hooks.engine != null and @import("jit_cold.zig").unobserved(code, ins, known)) {
-            try as.guardedBuiltin(@import("jit_cold.zig").collect, pc);
+            // Directly use the ordinary native helper for a previously
+            // untaken call. The helper observes the target and requests
+            // new code only when the new feedback supports specialization.
+            const vm = hooks.engine.?;
+            if (ins.op == .call and code.interpreted_feedback and code.tiering.stable() and
+                vm.options.jit == .auto and vm.options.threshold == @import("vm.zig").default_threshold and
+                vm.options.adaptive_osr and !vm.options.baseline_first and
+                !vm.options.profile and !hooks.tier_controls and !vm.metered() and
+                vm.options.parent_interrupt == null and vm.options.dialect.coverage == .off)
+            {
+                try as.slow(ins.op, pc);
+            } else try as.guardedBuiltin(@import("jit_cold.zig").collect, pc);
             @memset(known, false);
             continue;
         }
@@ -920,7 +931,20 @@ pub fn compile(a: Allocator, code: *const bc.Code, tier: bc.Tier, hooks: *const 
                         const wrapper = @import("jit_array_wrapper.zig");
                         if (wrapper.analyze(ins)) |plan| {
                             const loaded = try as.cold.forward(&as, code, pc, ins.b, offsets);
-                            try as.knownCall(wrapper.stub(plan), ins, .{ .pc = pc, .result = @intCast(ins.a), .count = @bitCast(plan) }, loaded);
+                            var done: std.ArrayList(u32) = .empty;
+                            if (enable_ssa and pc != fused_closure and pc >= chain_end and !hooks.tier_controls and plan.field and plan.object == 15) {
+                                _ = inline_arena.reset(.retain_capacity);
+                                if (try @import("jit_inline.zig").Graph.analyzeWithLocals(inline_arena.allocator(), code, pc, ins, hooks.engine.?, locals)) |*graph| choose: {
+                                    if (graph.next_pc != bc.none) break :choose;
+                                    for (graph.steps.items) |step| {
+                                        if (step.op == .resize) break;
+                                    } else break :choose;
+                                    const storage = try @import("jit_resume.zig").Storage.ensure(a, &inline_data);
+                                    try @import("jit_inline_lower.zig").lower(&as, graph, ins.a, storage, &done, loaded, null);
+                                }
+                            }
+                            try as.knownCall(wrapper.stub(plan), ins, .{ .pc = pc, .result = @intCast(ins.a), .count = @bitCast(plan) }, loaded and done.items.len == 0);
+                            for (done.items) |adr| as.resolveCall(adr);
                             inline_sites += 1;
                             @memset(known, false);
                             continue;

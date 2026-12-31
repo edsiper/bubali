@@ -1336,6 +1336,7 @@ pub const supported = (builtin.cpu.arch == .x86_64 or builtin.cpu.arch == .aarch
 pub const Image = struct {
     // Feedback belongs to this image. Its replacement starts at zero.
     refresh_pressure: u8 = 0,
+    trained_at: u32 = 0,
     memory: []align(std.heap.page_size_min) u8,
     offsets: []u32,
     specializations: u32,

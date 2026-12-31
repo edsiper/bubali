@@ -394,6 +394,24 @@ pub const Retry = struct {
         while (outer.parent) |parent| outer = parent;
         r.transfer_pc = outer.first_tail;
         r.attempts += 1;
+        // Four consecutive misses starting at installation are
+        // unlikely to benefit from changing only numeric guards.
+        if (r.attempts == 1 and r.absence == null and r.transfer_pc == bc.none and
+            code.optimized != null and code.interpreted_feedback and r.start +| 3 == code.heat and
+            code.heat < std.math.maxInt(u32) and switch (at.op) {
+            .index_key, .call, .get => true,
+            else => false,
+        }) {
+            const vm = root.vm;
+            const image = code.optimized.?;
+            if (r.start == image.trained_at and vm.options.jit == .auto and vm.options.adaptive_osr and
+                vm.options.threshold == rt.default_threshold and !vm.options.profile and
+                !vm.options.dialect.native_syntax and !vm.options.baseline_first and
+                !vm.metered() and vm.options.parent_interrupt == null)
+            {
+                r.attempts = limit;
+            }
+        }
         code.tiering.invalidated = true;
         root.vm.stats.ssa_retrains += 1;
         if (r.attempts >= limit) root.vm.stats.ssa_disabled += 1;

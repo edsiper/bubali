@@ -3009,16 +3009,22 @@ test "minor GC remembers old functions and new class fields only on mutation" {
         e.heap.threshold = e.heap.live;
         try e.safepoint();
         try std.testing.expectEqual(1, e.heap.minor_collections);
-        try std.testing.expect(obj.flags.clean);
+        // The new method stays young for one more cycle.
+        try std.testing.expect(!obj.flags.clean);
+        e.heap.threshold = e.heap.live;
+        try e.safepoint();
+        try std.testing.expectEqual(2, e.heap.minor_collections);
         const first = try e.eval(
             \\[C.f().answer,C.x,C.marker.i,new C().n,literal()===saved].join()
         , "read-functions.js");
         try std.testing.expectEqualStrings("17,5,6,100,true", first.bytes());
+        try e.collect();
+        try std.testing.expect(obj.flags.clean);
         _ = try e.eval("closures[100]({i:54});", "cell.js");
         try std.testing.expect(obj.flags.clean);
         e.heap.threshold = e.heap.live;
         try e.safepoint();
-        try std.testing.expectEqual(2, e.heap.minor_collections);
+        try std.testing.expectEqual(3, e.heap.minor_collections);
         try e.collect();
         const next = try e.eval("[C.x,new C().n,literal()===saved].join()", "read-after-major.js");
         try std.testing.expectEqualStrings("5,54,true", next.bytes());
@@ -3507,7 +3513,8 @@ test "fresh literal batches preserve late property storage and young edges acros
         try std.testing.expect(e.heap.freed >= before + n - 2);
         try std.testing.expect(e.heap.batch_nursery);
         const held = try e.get(owner, "x");
-        try std.testing.expectEqual(pass == 0, Object.from(held).header.old);
+        // Each owner is replaced after a single cycle and stays young.
+        try std.testing.expect(!Object.from(held).header.old);
         try std.testing.expectEqual(Value.int(pass + 41).bits, (try e.get(held, "x")).bits);
         const child = try e.get(held, "y");
         try std.testing.expectEqual(Value.int(2 * n - 2).bits, (try e.get(child, "y")).bits);
@@ -8074,7 +8081,8 @@ test "array wrappers inline receiver and argument calls with actual return value
         \\}
         \\for(let i=0;i<100;i++)run(i&1?bag:extra,i);
     , "array-wrapper-warm.js");
-    try std.testing.expect(e.stats.array_wrappers > 600);
+    // A resize that SSA can prove replaces the shared adapter.
+    try std.testing.expect(e.stats.array_wrappers + e.stats.ssa_array_calls > 600);
     try e.collect();
     const result = try e.eval(
         \\bag.items=[];
@@ -10372,6 +10380,8 @@ test "remembered set recovers after allocation failure across realms and explici
 
     e.heap.threshold = e.heap.live;
     try e.safepoint();
+    try std.testing.expect((try e.get(first, "child")).is(child));
+    try e.collect();
     try std.testing.expect(Object.from(first).flags.clean and Object.from(second).flags.clean);
     const count = set.owners.items.len;
     for (0..100) |i| try e.set(first, "child", Value.int(i));

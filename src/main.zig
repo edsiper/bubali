@@ -288,6 +288,7 @@ pub fn main(init: std.process.Init) !u8 {
             std.debug.print("bubali: {t}\n", .{err});
             return 1;
         };
+    vm.heap.pages.huge = true;
     defer vm.deinit();
     defer shell.deinit(&vm);
     if (snapshot_in == null or arg_start < args.len) {

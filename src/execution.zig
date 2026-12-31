@@ -674,6 +674,7 @@ noinline fn image(f: *Frame, tier: bc.Tier) Error!?*const bc.Image {
     errdefer img.deinit(vm.a);
     const entry = try vm.a.create(bc.Image);
     entry.* = img;
+    entry.trained_at = code.heat;
     slot.* = entry;
     if (entry.global_call_sites or entry.binding_guard != null) @import("jit_global.zig").attach(vm, code, entry);
     if (tier == .baseline) vm.stats.baseline_compilations += 1 else vm.stats.optimized_compilations += 1;
@@ -3236,6 +3237,26 @@ fn openIterator(f: *Frame, receiver: V) Error!V {
     return iterator.fromMethod(vm, receiver, method);
 }
 
+// A hot first loop can cross the threshold before a large later
+// call graph has ever run. Let a following loop collect its first
+// observations too. The upper bound allows a long first loop to tier up.
+fn deferTraining(f: *const Frame) bool {
+    const code = f.code;
+    if (f.backedges < 16 or code.heat >= 256 or code.call_sites < 6 or code.insts.len < 64 or code.insts.len > 1024 or
+        f.pc + 8 >= code.insts.len or code.optimized != null or !code.interpreted_feedback or
+        code.tiering.request != .normal or f.feedback_tries != 0) return false;
+    const vm = f.vm;
+    if (vm.options.jit != .auto or !vm.options.adaptive_osr or vm.options.threshold != rt.default_threshold or
+        vm.options.dialect.native_syntax or vm.options.baseline_first or vm.options.profile or
+        vm.options.parent_interrupt != null or vm.metered()) return false;
+    var later = false;
+    for (code.insts[f.pc + 1 ..]) |op| {
+        if (op.op == .loop and later) return true;
+        if ((op.op == .call or op.op == .construct) and op.slot == .empty and op.feedback == .cold and op.e != bc.none) later = true;
+    }
+    return false;
+}
+
 // A short loop near the end of a large initializer can reach the
 // automatic threshold after touching only a fraction of the body.
 // Compiling the whole caller also builds inline regions for untaken
@@ -3286,7 +3307,7 @@ fn execute(f: *Frame, comptime hint: ?bc.Op) Error!bc.Status {
         }
         const replace = f.optimized and code.tiering.invalidated and code.optimized_depth == 1;
         if ((!f.optimized or replace) and !f.deoptimized and !code.jit_failed and bc.supported and hot(vm, code)) {
-            if (!recovering and deferInitialOSR(f, a)) return .done;
+            if (!recovering and (deferInitialOSR(f, a) or deferTraining(f))) return .done;
             f.pc = a;
             if (recovering) vm.stats.ssa_osr += 1;
             return .optimize;

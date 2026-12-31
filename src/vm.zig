@@ -625,7 +625,11 @@ pub const Frame = struct {
             !options.adaptive_osr or options.threshold != default_threshold or
             options.dialect.native_syntax or options.profile or options.baseline_first) return false;
         const img = code.optimized orelse return false;
-        const capacity: u8 = 3;
+        // An additional shape makes a future image more useful but
+        // never invalidates the generic path. Let larger bodies gather
+        // more observations before paying to lower them again.
+        const cost = if (code.insts.len >= 128 and code.peak_backedges == 0) img.memory.len / 4096 else 0;
+        const capacity: u8 = @intCast(@min(16, 3 + cost));
         img.refresh_pressure +|= 1;
         return img.refresh_pressure < capacity;
     }
