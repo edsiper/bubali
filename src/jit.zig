@@ -871,11 +871,8 @@ pub fn compile(a: Allocator, code: *const bc.Code, tier: bc.Tier, hooks: *const 
                             data_written += 1;
                             if (guard != null) view_sites += 1;
                         }
-                    } else if (ins.builtinCall().intrinsic == .push and ins.feedback == .generic and
-                        enable_ssa and !hooks.tier_controls and ins.c != bc.none and ins.d != bc.none and
-                        ins.e > 0 and ins.e <= @import("jit_builtin.zig").max_push)
-                    {
-                        try @import("jit_builtin.zig").sparePush(&as, ins, pc, hooks.builtin_stub.?(.push));
+                    } else if (enable_ssa and !hooks.tier_controls and @import("jit_builtin.zig").canInlineArray(ins)) {
+                        try @import("jit_builtin.zig").arrayCall(&as, ins, pc, hooks.builtin_stub.?(ins.builtinCall().intrinsic));
                     } else if (ins.builtinCall().intrinsic == .push and ins.feedback == .number) {
                         try @import("jit_builtin.zig").numericPush(&as, ins, pc, known, hooks.builtin_stub.?(.push));
                     } else if (ins.feedback == .generic and (ins.builtinCall().intrinsic == .math_call or ins.builtinCall().intrinsic == .math_bound or ins.builtinCall().intrinsic.arrayMath() or ins.builtinCall().intrinsic == .array_sort or ins.builtinCall().intrinsic == .array_for_each or ins.builtinCall().intrinsic.arraySearch() or ins.builtinCall().intrinsic.stringSearch())) {
@@ -1157,10 +1154,23 @@ pub fn compile(a: Allocator, code: *const bc.Code, tier: bc.Tier, hooks: *const 
                             specialized += 1;
                         } else if (ins.op == .get and primitive == null) as.cold.keep(ins.a, entries);
                         shape_sites += 1;
-                    } else if (ins.d == bc.none and ins.e != 0 and ins.hasTransition() and
+                    } else if (ins.d == bc.none and (ins.e != 0 or input == null) and ins.hasTransition() and
                         hooks.engine != null and !hooks.engine.?.options.profile)
                     {
-                        try as.guardedBuiltin(@import("execution.zig").transitionStub, pc);
+                        const transition = @import("jit_transition.zig");
+                        const sites = cache.paths.?;
+                        const computed = ins.e == 0;
+                        const key = if (computed) bc.Value.empty else code.constants[ins.e - 1];
+                        var field_branches: transition.Branches = .{};
+                        if (transition.Plan.accepts(sites, key) and
+                            (!computed or ins.indexed != .dense or (cache.array_access == .mixed and
+                                (cache.mixed_keys or cache.key.computed.is(bc.Value.undef)))))
+                        {
+                            try field_branches.emit(&as, sites, .full, .{ .input = ins.a }, .{ .input = ins.c }, if (computed) .{ .input = ins.b } else null);
+                        }
+                        const execution = @import("execution.zig");
+                        try as.guardedBuiltin(if (computed) execution.computedTransitionStub else execution.transitionStub, pc);
+                        field_branches.finish(&as);
                         specialized += 1;
                     } else if (@import("jit_view.zig").accessor(ins.feedback)) |accessor| {
                         std.debug.assert(ins.op == .get and ins.e != 0 and ins.d == bc.none);

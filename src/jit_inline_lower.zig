@@ -1264,12 +1264,18 @@ pub fn lower(as: anytype, g: *const ir.Graph, dest: bc.Index, storage: *recovery
             const v = g.sources.items;
             plan.* = .{ .kind = s.op.builtin_op, .repeating = nesting != 0, .receiver = v[s.x], .first = v[s.y], .second = v[s.z] };
             var done: ?u32 = null;
-            if (plan.kind.readsCharacter()) {
-                var slow: [2]u32 = undefined;
-                try as.ssaAscii(plan.receiver, plan.first, &slow);
+            if ((plan.kind == .charCodeAt or plan.kind == .codePointAt) and as.hooks.characters != null) {
+                var slow: [3]u32 = undefined;
+
+                try as.ssaCharacter(plan.receiver, plan.first, plan.kind == .codePointAt, &slow);
                 try as.ssaSave(v[s.result].spill, true);
                 done = try as.decisionJump();
                 for (slow) |at| as.resolveCall(at);
+            } else if (plan.kind == .is_array) {
+                const uncertain = try as.ssaIsArray(plan.first);
+                if (s.result != 0) try as.ssaSave(v[s.result].spill, false);
+                done = try as.decisionJump();
+                as.resolveCall(uncertain);
             }
             try as.ssaLeaf(s.live_regs, @intFromPtr(plan), plan.entry(), failures);
             if (s.result != 0) try as.ssaSave(v[s.result].spill, false);
@@ -1292,29 +1298,8 @@ pub fn lower(as: anytype, g: *const ir.Graph, dest: bc.Index, storage: *recovery
                 try as.ssaAppend(v[s.x], v[s.y], fixed, failures);
                 try as.ssaCount(@offsetOf(@import("vm.zig").Stats, "transition_hits"));
             } else {
-                var completed: [bc.PropertyCache.ways]u32 = undefined;
-                var count: usize = 0;
-                if (t.check != .full and t.cache.count > 1) {
-                    // Only fixed additions can run without allocation.
-                    // Each guard precedes every write. A miss retries the
-                    // next layout and finally the complete helper.
-                    var next: std.ArrayList(u32) = .empty;
-                    for (t.cache.entries[0..t.cache.count]) |*path| {
-                        const target = path.next.?.fixedAppend(path.layout.?) orelse continue;
-                        next.clearRetainingCapacity();
-                        var guard = path.*;
-                        if (t.check == .first) guard.depth = @min(1, guard.depth);
-                        try as.ssaAppend(v[s.x], v[s.y], .{
-                            .path = &guard,
-                            .target = target,
-                            .guard = if (t.check == .layout) .layout else .path,
-                        }, &next);
-                        try as.ssaCount(@offsetOf(@import("vm.zig").Stats, "transition_hits"));
-                        completed[count] = try as.decisionJump();
-                        count += 1;
-                        for (next.items) |at| as.resolveCall(at);
-                    }
-                }
+                var field_branches: @import("jit_transition.zig").Branches = .{};
+                if (!t.key.is(bc.Value.empty)) try field_branches.emit(as, t.cache, t.check, v[s.x], v[s.y], null);
                 const plan = try storage.arena.allocator().create(Plan);
                 plan.* = .{
                     .cache = try t.cache.snapshot(storage.arena.allocator()),
@@ -1323,7 +1308,7 @@ pub fn lower(as: anytype, g: *const ir.Graph, dest: bc.Index, storage: *recovery
                     .input = v[s.y],
                 };
                 try as.ssaLeaf(s.live_regs, @intFromPtr(plan), plan.entry(t.check), failures);
-                for (completed[0..count]) |at| as.resolveCall(at);
+                field_branches.finish(as);
             }
             if (as.hooks.inline_counters) try as.ssaCount(@offsetOf(@import("vm.zig").Stats, "ssa_transitions"));
             if (stored) |at| as.resolveCall(at);

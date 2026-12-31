@@ -608,6 +608,12 @@ pub const Assembler = struct {
         self.here(wrong_tag);
     }
 
+    pub fn appendName(self: *Assembler, key: recovery.Source, text: ShortString, misses: *std.ArrayList(u32)) !void {
+        try self.ssaLoad(key);
+        try self.shortStringFlags(text);
+        try misses.append(self.allocator, try self.branch(.ne));
+    }
+
     pub fn shortStringEqual(self: *Assembler, ins: bc.Inst, other: Index, text: ShortString, consumer: ?bc.Inst) !void {
         try self.load(0, other);
         try self.shortStringFlags(text);
@@ -1079,6 +1085,34 @@ pub const Assembler = struct {
         try misses.append(self.allocator, try self.branch(.ne));
     }
 
+    // Match the ordinary, extensible flag word, current realm and
+    // both global identities before attempting the first write.
+    fn appendReceiver(self: *Assembler, misses: *std.ArrayList(u32)) !void {
+        const Realm = @import("vm.zig").Realm;
+        const transition = @import("jit_transition.zig");
+        const off = transition.flags_offset;
+        try self.memory(.ldrw, 1, 0, off);
+        try self.loadImm(2, transition.ordinaryFlags());
+        try self.cmp(1, 2);
+        try misses.append(self.allocator, try self.branch(.ne));
+        try self.memory(.ldr, 2, 0, @offsetOf(Object, "realm"));
+        try self.memory(.ldr, 1, 23, self.hooks.global.?.realm);
+        try self.cmp(1, 2);
+        try misses.append(self.allocator, try self.branch(.ne));
+        try self.word(0xaa0003e2); // mov x2,x0
+        try self.word(0xf2e00002 | (@as(u32, @backingInt(@import("value.zig").Tag.object)) << 5)); // movk x2,tag,lsl #48
+        inline for (.{ "global", "detached_bindings" }) |key| {
+            try self.memory(.ldr, 3, 1, @offsetOf(Realm, key));
+            try self.cmp(3, 2);
+            try misses.append(self.allocator, try self.branch(.eq));
+        }
+    }
+
+    pub fn appendGuards(self: *Assembler, base: recovery.Source, misses: *std.ArrayList(u32)) !void {
+        try self.ssaReceiver(base, true, misses);
+        try self.appendReceiver(misses);
+    }
+
     pub fn ssaAppend(self: *Assembler, base: recovery.Source, input: recovery.Source, fixed: @import("jit_transition.zig").Fixed, misses: *std.ArrayList(u32)) !void {
         const target = fixed.target;
         const layout = @offsetOf(Object, "props") + @offsetOf(heap.Properties, "layout");
@@ -1089,20 +1123,53 @@ pub const Assembler = struct {
             try self.memory(.ldr, 2, 0, layout);
             try self.cmp(1, 2);
             try misses.append(self.allocator, try self.branch(.ne));
-            if (fixed.guard == .path) {
+            if (fixed.versioned) {
+                const Layout = @import("shapes.zig").Layout;
+                if (fixed.parent_mask != 0) {
+                    try self.memory(.ldrw, 1, 1, @offsetOf(Layout, "generic"));
+                    try self.loadImm(2, fixed.parent_mask);
+                    try self.word(0x6a020021); // ands w1,w1,w2
+                    try misses.append(self.allocator, try self.branch(.ne));
+                }
+                try self.loadImm(1, @intFromPtr(target));
+                try self.memory(.ldr, 1, 1, @offsetOf(Layout, "wider"));
+                try self.cmpImm(1, 0);
+                try misses.append(self.allocator, try self.branch(.ne));
+            }
+
+            if (fixed.guard == .path or fixed.guard == .full) {
                 const holder = try self.guardLinks(path, misses);
                 if (path.depth == 0 or path.links[path.depth - 1] == 0)
                     try self.guardNullTail(holder, misses);
             }
             // Leave enrollment and revision invalidation to baseline.
             // Every exit precedes the first write to the receiver.
-            try self.writeBarrier(misses);
+            if (fixed.guard != .full) try self.writeBarrier(misses);
             try self.memory(.ldrw, 1, 0, @offsetOf(Object, "header") + @offsetOf(@import("value.zig").Header, "revision"));
             try self.cmpImm(1, 0);
             try misses.append(self.allocator, try self.branch(.ne));
         }
         try self.word(0xaa0003e4); // mov x4,x0
         try self.ssaLoad(input);
+        switch (fixed.input_guard) {
+            .none => {},
+            .number => {
+                try self.word(0xd370fc02); // lsr x2,x0,#48
+                try self.cmpImm(2, @intCast(V.boundary >> 48));
+                try misses.append(self.allocator, try self.branch(.hs));
+            },
+            .small => {
+                try self.word(0x9e670000); // fmov d0,x0
+                try self.word(0x1e780001); // fcvtzs w1,d0
+                try self.word(0x1e620020); // scvtf d0,w1
+                try self.loadImm(2, 1 << 30);
+                try self.word(0x2b020021); // adds w1,w1,w2
+                try misses.append(self.allocator, try self.branch(.mi));
+                try self.word(0x9e660002); // fmov x2,d0
+                try self.cmp(0, 2);
+                try misses.append(self.allocator, try self.branch(.ne));
+            },
+        }
         try self.memory(.ldr, 1, 4, Object.values_offset);
         try self.memory(.str, 0, 1, @intCast((target.names.len - 1) * 8));
         try self.loadImm(1, @intFromPtr(target));
@@ -1356,6 +1423,25 @@ pub const Assembler = struct {
         try self.ssaLoad(src);
         try self.cmp(0, 21);
         return self.branch(if (yes) .ne else .eq);
+    }
+
+    // Nonobjects cannot be arrays. Dictionary receivers include
+    // proxies, so keep their existing call and exception behavior.
+    pub fn ssaIsArray(self: *Assembler, source: recovery.Source) !u32 {
+        const shapes = @import("shapes.zig");
+        comptime std.debug.assert(shapes.dictionary == 0 and shapes.array == 1);
+        try self.ssaLoad(source);
+        const primitive = try self.guardLoadedObject();
+        try self.memory(.ldrw, 0, 0, @offsetOf(Object, "shape"));
+        try self.cmpImm(0, shapes.dictionary);
+        const uncertain = try self.branch(.eq);
+        try self.cmpImm(0, shapes.array);
+        try self.ssaCondition(.eq, null);
+        const done = try self.decisionJump();
+        self.resolveCall(primitive);
+        try self.constant(V.no);
+        self.resolveCall(done);
+        return uncertain;
     }
 
     fn ssaBool(self: *Assembler, cond: Cond) !void {
@@ -1962,10 +2048,43 @@ pub const Assembler = struct {
         try self.ssaInvoke(lowering.registerMask(slots), @intFromPtr(&recovery.bailout));
         try self.ssaStack(lowering.registers * 8 + bytes, false);
     }
+    // The receiver and position have passed the UTF-16 bounds check.
+    // Reload the weak window key and block start on every lookup. The
+    // extra unit is the next code unit, or zero at the end of the string.
+    fn characterWindow(self: *Assembler, point: bool, miss: *[2]u32) !void {
+        const Window = @import("value.zig").CharacterWindow;
+        const location = self.hooks.characters.?;
+        try self.word(0xaa1703e3); // mov x3,x23
+        try self.memory(.ldr, 4, 3, location + @offsetOf(Window, "key"));
+        try self.cmp(0, 4);
+        miss[0] = try self.branch(.ne);
+        try self.memory(.ldr, 4, 3, location + @offsetOf(Window, "start"));
+        try self.word(0xcb040021); // sub x1,x1,x4
+        try self.cmpImm(1, Window.count);
+        miss[1] = try self.branch(.hs);
+        try self.loadImm(4, location + @offsetOf(Window, "units"));
+        try self.word(0x8b040063); // add x3,x3,x4
+        try self.word(0x78617860); // ldrh w0,[x3,x1,lsl #1]
+        if (point) {
+            try self.word(0x530a7c05); // lsr w5,w0,#10
+            try self.cmpImm(5, 0x36);
+            const single = try self.branch(.ne);
+            try self.word(0x91000426); // add x6,x1,#1
+            try self.word(0x78667864); // ldrh w4,[x3,x6,lsl #1]
+            try self.word(0x530a7c85); // lsr w5,w4,#10
+            try self.cmpImm(5, 0x37);
+            const unpaired = try self.branch(.ne);
+            try self.word(0x0b002880); // add w0,w4,w0,lsl #10
+            try self.loadImm(4, 0x35fdc00);
+            try self.word(0x4b040000); // sub w0,w0,w4
+            self.here(single);
+            self.here(unpaired);
+        }
+    }
 
     // fcvtzs implements truncation and converts NaN to position zero.
     // Use the UTF-16 length for bounds, and bytes only on ASCII strings.
-    pub fn ssaAscii(self: *Assembler, recv: recovery.Source, position_arg: recovery.Source, leaf_misses: *[2]u32) !void {
+    pub fn ssaCharacter(self: *Assembler, recv: recovery.Source, position_arg: recovery.Source, point: bool, leaf_misses: *[3]u32) !void {
         const String = @import("value.zig").String;
         try self.ssaFloat(position_arg, 0);
         try self.ssaLoad(recv);
@@ -1976,9 +2095,13 @@ pub const Assembler = struct {
         try self.cmp(1, 2);
         leaf_misses[0] = try self.branch(.hs);
         try self.cmp(2, 3);
-        leaf_misses[1] = try self.branch(.ne);
+        const wide = try self.branch(.ne);
         try self.memory(.ldr, 2, 0, @offsetOf(String, "data") + sliceOffset([]const u8, "ptr"));
         try self.word(0x38616840); // ldrb w0,[x2,x1]
+        const ascii_done = try self.branch(.al);
+        self.here(wide);
+        try self.characterWindow(point, leaf_misses[1..]);
+        self.here(ascii_done);
         try self.word(0x1e630000); // ucvtf d0,w0
     }
 
@@ -2049,6 +2172,42 @@ pub const Assembler = struct {
         try self.memory(.str, 2, 4, items + sliceOffset([]V, "len"));
         try self.word(0x1e630040); // ucvtf d0,w2
         try self.word(0x9e660000); // fmov x0,d0
+    }
+
+    // Require an ordinary array with an own value in its final
+    // tagged slot. No property lookup, callback or allocation can
+    // intervene between the last guard and the two length stores.
+    pub fn popPacked(self: *Assembler, receiver: recovery.Source, misses: *std.ArrayList(u32)) !void {
+        const Resize = @import("jit_indexed.zig").Resize;
+        const items = Object.items_offset + @offsetOf(std.ArrayList(V), "items");
+        const a = self.allocator;
+        try self.ssaBase(receiver, true, true, misses);
+        try self.ssaVariant(@import("shapes.zig").array, misses);
+        try self.memory(.ldrh, 1, 0, @offsetOf(Object, "array_flags"));
+        try self.loadImm(2, Resize.flags_mask);
+        try self.word(0x0a020021); // and w1,w1,w2
+        try self.cmpImm(1, Resize.flags_required);
+        try misses.append(a, try self.branch(.ne));
+        try self.memory(.ldrw, 2, 0, Object.lengthOffset());
+        try self.memory(.ldr, 1, 0, items + sliceOffset([]V, "len"));
+        try self.cmp(1, 2);
+        try misses.append(a, try self.branch(.ne));
+        try self.cmpImm(2, 0);
+        const exhausted = try self.branch(.eq);
+        try self.memory(.ldr, 3, 0, items + sliceOffset([]V, "ptr"));
+        try self.word(0x51000442); // sub w2,w2,#1
+        try self.word(0xf8627863); // ldr x3,[x3,x2,lsl #3]
+        try self.word(0x910012a1); // add x1,x21,#4 (hole)
+        try self.cmp(3, 1);
+        try misses.append(a, try self.branch(.eq));
+        try self.memory(.strw, 2, 0, Object.lengthOffset());
+        try self.memory(.str, 2, 0, items + sliceOffset([]V, "len"));
+        try self.word(0xaa0303e0); // mov x0,x3
+
+        const done = try self.decisionJump();
+        self.resolveCall(exhausted);
+        try self.constant(V.undef);
+        self.resolveCall(done);
     }
 
     // The dominating push proved a writable, contiguous, non-empty
@@ -2230,34 +2389,9 @@ pub const Assembler = struct {
         try self.word(0x38616840); // ldrb w0,[x2,x1]
         const ascii_done = try self.branch(.al);
         self.here(wide);
-        const Window = @import("value.zig").CharacterWindow;
-        const location = self.hooks.characters.?;
-        try self.word(0xaa1703e3); // mov x3,x23
-        try self.memory(.ldr, 4, 3, location + @offsetOf(Window, "key"));
-        try self.cmp(0, 4);
-        try misses.append(a, try self.branch(.ne));
-        try self.memory(.ldr, 4, 3, location + @offsetOf(Window, "start"));
-        try self.word(0xcb040021); // sub x1,x1,x4
-        try self.cmpImm(1, Window.count);
-        try misses.append(a, try self.branch(.hs));
-        try self.loadImm(4, location + @offsetOf(Window, "units"));
-        try self.word(0x8b040063); // add x3,x3,x4
-        try self.word(0x78617860); // ldrh w0,[x3,x1,lsl #1]
-        if (ins.builtinCall().intrinsic == .codePointAt) {
-            try self.word(0x530a7c05); // lsr w5,w0,#10
-            try self.cmpImm(5, 0x36);
-            const single = try self.branch(.ne);
-            try self.word(0x91000426); // add x6,x1,#1
-            try self.word(0x78667864); // ldrh w4,[x3,x6,lsl #1]
-            try self.word(0x530a7c85); // lsr w5,w4,#10
-            try self.cmpImm(5, 0x37);
-            const unpaired = try self.branch(.ne);
-            try self.word(0x0b002880); // add w0,w4,w0,lsl #10
-            try self.loadImm(4, 0x35fdc00);
-            try self.word(0x4b040000); // sub w0,w0,w4
-            self.here(single);
-            self.here(unpaired);
-        }
+        var uncached: [2]u32 = undefined;
+        try self.characterWindow(ins.builtinCall().intrinsic == .codePointAt, &uncached);
+        try misses.appendSlice(a, &uncached);
         var lookup: u32 = undefined;
         if (ins.builtinCall().intrinsic.returnsCharacter()) {
             // The Latin-1 slots are weak and cleared on each collection.

@@ -2024,3 +2024,28 @@ test "SSA sort wrappers release the comparison frame on success and exception" {
     try std.testing.expectEqual(0, code.optimized_depth);
     try std.testing.expectEqual(0, vm.stats.fallbacks);
 }
+
+test "inlined character reads reload a wide window and check the trailing surrogate" {
+    if (!bc.supported) return error.SkipZigTest;
+    var vm = try rt.Engine.init(std.testing.allocator, .{});
+    defer vm.deinit();
+    const warm = try vm.eval(
+        \\function pair(s, i) { return s.charCodeAt(i) + s.codePointAt(i); }
+        \\function read(s, i) { return pair(s, i); }
+        \\function text(a, b) { return "a".repeat(255) + a + b + "b".repeat(300); }
+        \\let errors = 0;
+        \\for (let i = 0; i < 800; ++i) {
+        \\    const s = text("\ud83d", "\ude00");
+        \\    if (read(s, 255) !== 0xd83d + 0x1f600 || read(s, 256) !== 2 * 0xde00) ++errors;
+        \\}
+        \\errors
+    , "characters.js");
+    try std.testing.expectEqual(0, warm.asNum());
+    try vm.collect();
+    const result = try vm.eval(
+        \\const first = text("\ud83d", "x"), other = text("\ud83d", "\ude01");
+        \\[read(first,255), read(other,255.75), read(first,255), read(other,512),
+        \\ read("\ud83d",0), read("",0), read(other,-1)].join()
+    , "window.js");
+    try std.testing.expectEqualStrings("110714,183870,110714,196,110714,NaN,NaN", result.bytes());
+}

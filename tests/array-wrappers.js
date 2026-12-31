@@ -89,3 +89,29 @@
         print(list.length,list[2].x,list.pop(),literal().join());
     }
 })();
+
+// A packed receiver may be followed by a hole, an overridden method
+// or a proxy. Neither a failed guard nor a resumed call may repeat work.
+(function () {
+    let checks = 0, gets = 0, total = 0;
+    function take(a) { return a.pop(); }
+    function check(a) { ++checks; return Array.isArray(a); }
+    for (let i = 0; i < 800; ++i) {
+        const a = [0, i];
+        if (check(a)) total += take(a);
+    }
+    const inherited = Object.create(Array.prototype, {
+        1: { get() { ++gets; return 42; } }
+    });
+    const hole = Object.setPrototypeOf([1, ,], inherited);
+    print(total, take([]), take(hole), hole.length, gets);
+    const own = [3];
+    own.pop = function() { ++gets; return this[0] + 1; };
+    print(take(own), own.length, take([9]), gets);
+    const p = Proxy.revocable([], {});
+    print(check(p.proxy), check(Object.create([])), check({}), check(null));
+    p.revoke();
+    try { check(p.proxy); } catch (e) { print(e.name, checks); }
+    const locked = Object.freeze([5]);
+    try { take(locked); } catch (e) { print(e.name, locked.length, locked[0]); }
+})();

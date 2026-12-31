@@ -1,8 +1,10 @@
 # Measurements and past verification
 
-The [current comparison with V8](bubali-v8-20261230-4/README.md) measures 15 applications against standalone d8 and Bubali at `c3c6ca1bace4`. It includes CPU time, elapsed time, peak resident memory and a [replay with full string checks](bubali-v8-20261230-4/README.md#full-string-checks).
+The [current comparison with V8](bubali-v8-20261231/README.md) measures 15 applications against standalone d8 and Bubali at `75372b2d3a9f`. It includes CPU time, elapsed time, peak resident memory and a [replay with full string checks](bubali-v8-20261231/README.md#full-string-checks).
 
-The [previous comparison with V8](bubali-v8-20261230-3/README.md) measures 15 applications against standalone d8 and Bubali at `e7a207911266`. It includes CPU time, elapsed time, peak resident memory and a [replay with full string checks](bubali-v8-20261230-3/README.md#full-string-checks). For the archived source, use [Bubali at `b97fc1984e7f`](https://github.com/edsiper/bubali/commit/b97fc1984e7fa6e76ec9f04c8c64db7c2321e72c).
+The [previous comparison with V8](bubali-v8-20261230-4/README.md) measures 15 applications against standalone d8 and Bubali at `c3c6ca1bace4`. It includes CPU time, elapsed time, peak resident memory and a [replay with full string checks](bubali-v8-20261230-4/README.md#full-string-checks). For the archived source, use [Bubali at `75372b2d3a9f`](https://github.com/edsiper/bubali/commit/75372b2d3a9f857e827dc410e3492c8f77b7cbb8).
+
+The [third December 30 comparison with V8](bubali-v8-20261230-3/README.md) measures 15 applications against standalone d8 and Bubali at `e7a207911266`. It includes CPU time, elapsed time, peak resident memory and a [replay with full string checks](bubali-v8-20261230-3/README.md#full-string-checks). For the archived source, use [Bubali at `b97fc1984e7f`](https://github.com/edsiper/bubali/commit/b97fc1984e7fa6e76ec9f04c8c64db7c2321e72c).
 
 The [second December 30 comparison with V8](bubali-v8-20261230-2/README.md) measures 15 applications against standalone d8 and Bubali at `97e4bbcfcbe4`. It includes CPU time, elapsed time, peak resident memory and links to the offline verifier.
 

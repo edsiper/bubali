@@ -54,7 +54,9 @@ pub const ShortString = struct {
 
     pub fn init(value: V) ?ShortString {
         if (!value.isString()) return null;
-        const bytes = value.bytes();
+        return fromBytes(value.bytes());
+    }
+    pub fn fromBytes(bytes: []const u8) ?ShortString {
         if (bytes.len > 16) return null;
         inline for (.{ u64, u32, u16, u8 }) |T| {
             const n = @sizeOf(T);

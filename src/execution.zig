@@ -525,6 +525,14 @@ pub fn arrayFallback(ptr: *anyopaque, pc: Index) bc.Status {
 /// Cache.transition checks the current layout, realm, extensibility
 /// and each prototype before committing the write and its barrier.
 pub fn transitionStub(ptr: *anyopaque, pc: Index) callconv(.c) bc.Status {
+    return transition(ptr, pc, false);
+}
+
+pub fn computedTransitionStub(ptr: *anyopaque, pc: Index) callconv(.c) bc.Status {
+    return transition(ptr, pc, true);
+}
+
+inline fn transition(ptr: *anyopaque, pc: Index, comptime computed: bool) bc.Status {
     const f: *Frame = @ptrCast(@alignCast(ptr));
     const ins = &f.code.insts[pc];
     const receiver = f.registers[ins.a];
@@ -532,7 +540,8 @@ pub fn transitionStub(ptr: *anyopaque, pc: Index) callconv(.c) bc.Status {
         if (ins.cache().?.paths) |paths| {
             f.pc = pc;
             f.needs_poll = true;
-            const key = f.code.constants[ins.e - 1];
+            const key = if (computed) f.registers[ins.b] else f.code.constants[ins.e - 1];
+            if (computed) observeIndex(f, ins.*, receiver, key);
             const hit = paths.transition(f.vm, Object.from(receiver), key, f.registers[ins.c]) catch |err| {
                 f.failure = err;
                 return .failed;

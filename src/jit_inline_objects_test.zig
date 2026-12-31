@@ -2583,3 +2583,40 @@ test "SSA virtual receiver checks two inherited methods against one live prototy
     , "two-methods-changed.js");
     try std.testing.expectEqualStrings("2,402,2,true,4,5", changed.bytes());
 }
+
+test "computed additions keep the exact name and remember a promoted receiver" {
+    if (!bc.supported) return error.SkipZigTest;
+    var vm = try rt.Engine.init(std.testing.allocator, .{});
+    defer vm.deinit();
+    const warm = try vm.eval(
+        \\function add(target, key, value) { target[key] = value; return target; }
+        \\function attach(target, key, value) { return add(target, key, value); }
+        \\const older = {id: 1};
+        \\let misses = 0;
+        \\for (let i = 0; i < 700; ++i) {
+        \\    const name = (i & 1 ? "!field-a" : "!field-b").slice(1);
+        \\    const o = attach({id: i}, name, i);
+        \\    if (o[name] !== i || o.id !== i || Object.keys(o)[1] !== name) ++misses;
+        \\}
+        \\misses
+    , "append.js");
+    try std.testing.expectEqual(0, warm.asNum());
+    try std.testing.expect(vm.stats.transition_hits > 0);
+    try vm.collect();
+    _ = try vm.eval(
+        \\attach(older, "field-a", {n: 17}); void 0
+    , "promoted.js");
+    try vm.requestCollection(true);
+    try vm.requestCollection(true);
+    const result = try vm.eval(
+        \\const log = [older["field-a"].n];
+        \\Object.defineProperty(Object.prototype, "field-b", {
+        \\    configurable: true, set(v) { log.push(v); this.seen = v; }
+        \\});
+        \\const o = attach({id: 3}, "field-b", 4);
+        \\delete Object.prototype["field-b"];
+        \\log.push(o.seen, Object.hasOwn(o, "field-b"), attach({id: 5}, "field-b", 6)["field-b"]);
+        \\log.join()
+    , "inherited.js");
+    try std.testing.expectEqualStrings("17,4,4,false,6", result.bytes());
+}

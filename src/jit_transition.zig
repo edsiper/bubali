@@ -20,17 +20,50 @@ pub const Check = enum {
     layout,
 };
 
-/// A fixed addition uses a spare slot with a final generic layout.
-/// The constructor or a preceding addition proved the receiver is
-/// ordinary, extensible and in the current realm. This store cannot
-/// allocate or invoke JavaScript. A miss resumes before [[Set]].
+/// A fixed addition uses a spare slot without allocating or calling
+/// JavaScript. A full check verifies the receiver once before trying
+/// the arms. A constructor or earlier addition may already have proved
+/// the receiver, its prototype chain, or the exact layout.
 pub const Fixed = struct {
     const Step = @import("jit_inline.zig").Step;
     const Layout = @import("shapes.zig").Layout;
 
     path: *const paths.Path,
     target: *const Layout,
-    guard: enum { path, layout, installed },
+    guard: enum { full, path, layout, installed },
+
+    // A non-generic slot can still use the preallocated field when the
+    // receiver has no new generic feedback and the write does not widen
+    // the chosen layout. Recheck both assumptions on the taken path.
+    versioned: bool = false,
+    parent_mask: u32 = 0,
+    input_guard: enum { none, number, small } = .none,
+
+    pub fn forArm(path: *const paths.Path, check: Check, input: Source) ?Fixed {
+        const prev = path.layout.?;
+        const dest = path.next.?;
+        const guard: @FieldType(Fixed, "guard") = switch (check) {
+            .full => .full,
+            .path, .first => .path,
+            .layout => .layout,
+        };
+        if (dest.fixedAppend(prev)) |layout| return .{ .path = path, .target = layout, .guard = guard };
+        if (prev.names.len >= prev.capacity() or prev.external or dest.external or dest.table.inspect_fields) return null;
+        const layout = dest.current();
+        if (layout.names.len != prev.names.len + 1 or layout.names.len >= 32) return null;
+        if (prev.doubles & ~(layout.doubles | layout.generic) != 0 or prev.generic & ~layout.generic != 0) return null;
+        const bit = @as(u32, 1) << @intCast(prev.names.len);
+        const mask = ~layout.generic & (bit - 1);
+        var result = Fixed{ .path = path, .target = layout, .guard = guard, .versioned = true, .parent_mask = mask };
+        if (layout.generic & bit == 0) {
+            const wide = layout.doubles & bit != 0;
+            if (input == .literal) {
+                if (!input.literal.isNumber() or (!wide and !input.literal.isSmallInteger())) return null;
+            } else result.input_guard = if (wide) .number else .small;
+        }
+
+        return result;
+    }
 
     fn destination(s: *const Step) ?*const Layout {
         const t = s.op.transition;
@@ -54,6 +87,58 @@ pub const Fixed = struct {
                 destination(prev) == path.layout) result.guard = .installed;
         }
         return result;
+    }
+};
+
+// Compare the flags and the storage tag together. A fresh ordinary
+// receiver is extensible, unwatched and already dirty. Old clean objects
+// need the helper to enter the remembered set before a pointer store.
+pub const flags_offset = @offsetOf(Object, "array_flags");
+pub fn ordinaryFlags() u32 {
+    comptime std.debug.assert(@offsetOf(Object, "flags") == flags_offset + 2 and
+        @offsetOf(Object, "data") == flags_offset + 3);
+    const model = Object{ .proto = V.nil, .data = .{ .ordinary = undefined } };
+    return std.mem.readInt(u32, std.mem.asBytes(&model)[flags_offset..][0..4], .little);
+}
+
+/// Emit the same bounded set of field additions for a frame or an inline
+/// call. Only the slow path needs a snapshot or a call to the runtime.
+pub const Branches = struct {
+    done: [bc.PropertyCache.ways]u32 = undefined,
+    count: usize = 0,
+
+    pub fn emit(self: *Branches, as: anytype, cache: *const paths.Cache, check: Check, base: Source, input: Source, key: ?Source) !void {
+        if (check == .full and (as.hooks.counters == null or as.hooks.global == null or as.hooks.tier_controls)) return;
+        std.debug.assert((key != null) == (cache.key == V.empty.bits));
+        std.debug.assert(cache.count <= self.done.len);
+        var blocked: std.ArrayList(u32) = .empty;
+        defer blocked.deinit(as.allocator);
+        var misses: std.ArrayList(u32) = .empty;
+        defer misses.deinit(as.allocator);
+        for (cache.entries[0..cache.count]) |*path| {
+            var guard = path.*;
+            if (check == .first) guard.depth = @min(1, guard.depth);
+            const fixed = Fixed.forArm(&guard, check, input) orelse continue;
+            // A computed name belongs to this layout. Compare the bytes
+            // before committing the slot, even if two layouts share a parent.
+            const name = if (key != null) @import("jit_equality.zig").ShortString.fromBytes(
+                guard.next.?.names[guard.layout.?.names.len],
+            ) orelse continue else null;
+
+            if (check == .full and self.count == 0) try as.appendGuards(base, &blocked);
+            misses.clearRetainingCapacity();
+            if (name) |text| try as.appendName(key.?, text, &misses);
+            try as.ssaAppend(base, input, fixed, &misses);
+            try as.ssaCount(@offsetOf(rt.Stats, "transition_hits"));
+            self.done[self.count] = try as.decisionJump();
+            self.count += 1;
+            for (misses.items) |at| as.resolveCall(at);
+        }
+        for (blocked.items) |at| as.resolveCall(at);
+    }
+
+    pub fn finish(self: *const Branches, as: anytype) void {
+        for (self.done[0..self.count]) |at| as.resolveCall(at);
     }
 };
 

@@ -394,7 +394,7 @@ pub const Program = struct {
     inline fn fixedRecord(p: *const Program, vm: *rt.Engine, ctor: *Object, proto: V, values: []const V) ?*shapes.Layout {
         const layout = p.layout orelse return null;
         if (values.len == 0 or values.len > shapes.record_capacity or !shapes.inlineSlots(layout.id) or layout.inline_capacity != shapes.record_capacity) return null;
-        if (!layout.acceptsInline(values.len, p.numbers)) return null;
+        if (!layout.acceptsValues(values, p.numbers)) return null;
         if (values.len > 1) return if (proto.is(vm.proto(.object))) null else layout;
         const family = ctor.functionCode().?.field_family orelse return null;
         if (!family.base.sameNames(layout)) return layout;

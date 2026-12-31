@@ -207,6 +207,18 @@ pub const Layout = struct {
         return self.wider == null and (self.generic | (self.doubles & numbers)) & mask == mask;
     }
 
+    pub inline fn acceptsValues(self: *const Layout, fields: []const V, numbers: u8) bool {
+        std.debug.assert(fields.len <= record_capacity and fields.len == self.names.len);
+        if (self.wider != null) return false;
+        const mask = (@as(u32, 1) << @intCast(fields.len)) - 1;
+        const pending = mask & ~(self.generic | (self.doubles & numbers));
+        if (pending == 0) return true;
+        // Constructors often initialize a single field to zero. A
+        // positive zero fits both integer and double slots. Compare
+        // bits so that negative zero still goes through profiling.
+        if (!std.math.isPowerOfTwo(pending)) return false;
+        return fields[@ctz(pending)].bits == V.num(0).bits;
+    }
     pub fn observeRecord(self: *Layout, fields: []const V) *Layout {
         if (self.external or Family.profiled(self.id)) return self;
         const layout = self.current();

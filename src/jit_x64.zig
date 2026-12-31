@@ -1023,6 +1023,36 @@ pub const Assembler = struct {
         try misses.append(self.allocator, try self.branch(&.{ 0x0f, 0x85 }));
     }
 
+    // A layout alone does not prove an extensible ordinary object.
+    // Match a fresh flag word, excluding clean, observed or batched
+    // slots. Check the current realm and both global identities as
+    // the general transition helper does.
+    fn appendReceiver(self: *Assembler, misses: *std.ArrayList(u32)) !void {
+        const Realm = @import("vm.zig").Realm;
+        const transition = @import("jit_transition.zig");
+        const off = transition.flags_offset;
+        try self.emit(&.{0x81});
+        try self.memSlot(7, 2, off);
+        try self.imm(u32, transition.ordinaryFlags());
+        try misses.append(self.allocator, try self.branch(&.{ 0x0f, 0x85 }));
+        try self.emit(&.{ 0x49, 0x8b, 0x8f }); // mov rcx,[r15+realm]
+        try self.imm(u32, self.hooks.global.?.realm);
+        try self.emit(&.{ 0x48, 0x39 });
+        try self.memSlot(1, 2, @offsetOf(Object, "realm"));
+        try misses.append(self.allocator, try self.branch(&.{ 0x0f, 0x85 }));
+        try self.emit(&.{ 0x4a, 0x8d, 0x04, 0x32 }); // lea rax,[rdx+r14]
+        inline for (.{ "global", "detached_bindings" }) |key| {
+            try self.emit(&.{ 0x48, 0x39 });
+            try self.memSlot(0, 1, @offsetOf(Realm, key));
+            try misses.append(self.allocator, try self.branch(&.{ 0x0f, 0x84 }));
+        }
+    }
+
+    pub fn appendGuards(self: *Assembler, base: recovery.Source, misses: *std.ArrayList(u32)) !void {
+        try self.ssaReceiver(base, true, misses);
+        try self.appendReceiver(misses);
+    }
+
     pub fn ssaAppend(self: *Assembler, base: recovery.Source, input: recovery.Source, fixed: @import("jit_transition.zig").Fixed, misses: *std.ArrayList(u32)) !void {
         const target = fixed.target;
         const layout = @offsetOf(Object, "props") + @offsetOf(memory_layout.Properties, "layout");
@@ -1034,20 +1064,56 @@ pub const Assembler = struct {
             try self.emit(&.{ 0x48, 0x39 });
             try self.memSlot(0, 2, layout);
             try misses.append(self.allocator, try self.branch(&.{ 0x0f, 0x85 }));
-            if (fixed.guard == .path) {
+            if (fixed.versioned) {
+                // RAX still holds the parent's layout. The new layout's
+                // numeric mask stays fixed until a wider version appears.
+                const Layout = @import("shapes.zig").Layout;
+                if (fixed.parent_mask != 0) {
+                    try self.emit(&.{0xf7}); // test dword [rax+generic], mask
+                    try self.memSlot(0, 0, @offsetOf(Layout, "generic"));
+                    try self.imm(u32, fixed.parent_mask);
+                    try misses.append(self.allocator, try self.branch(&.{ 0x0f, 0x85 }));
+                }
+                try self.immRax(@intFromPtr(target));
+                try self.emit(&.{ 0x48, 0x83 }); // cmp qword [rax+wider], 0
+                try self.memSlot(7, 0, @offsetOf(Layout, "wider"));
+                try self.emit(&.{0});
+                try misses.append(self.allocator, try self.branch(&.{ 0x0f, 0x85 }));
+            }
+
+            if (fixed.guard == .path or fixed.guard == .full) {
                 const holder = try self.guardLinks(path, misses);
                 if (path.depth == 0 or path.links[path.depth - 1] == 0)
                     try self.guardNullTail(holder, misses);
             }
             // Leave enrollment and revision invalidation to baseline.
             // Every exit precedes the first write to the receiver.
-            try self.writeBarrier(misses);
+            if (fixed.guard != .full) try self.writeBarrier(misses);
             try self.emit(&.{0x83});
             try self.memSlot(7, 2, @offsetOf(Object, "header") + @offsetOf(@import("value.zig").Header, "revision"));
             try self.emit(&.{0});
             try misses.append(self.allocator, try self.branch(&.{ 0x0f, 0x85 }));
         }
         try self.ssaLoad(input);
+        switch (fixed.input_guard) {
+            .none => {},
+            .number => {
+                try self.emit(&.{ 0x4c, 0x39, 0xe8 }); // cmp rax,r13
+                try misses.append(self.allocator, try self.branch(&.{ 0x0f, 0x83 }));
+            },
+            .small => {
+                // Reject out-of-range values before comparing the round
+                // trip bit for bit, including the two signs of zero.
+                try self.emit(&.{ 0x66, 0x48, 0x0f, 0x6e, 0xc0 }); // movq xmm0,rax
+                try self.emit(&.{ 0xf2, 0x0f, 0x2c, 0xc8 }); // cvttsd2si ecx,xmm0
+                try self.emit(&.{ 0xf2, 0x0f, 0x2a, 0xc1 }); // cvtsi2sd xmm0,ecx
+                try self.emit(&.{ 0x81, 0xc1, 0, 0, 0, 0x40 }); // add ecx,1<<30
+                try misses.append(self.allocator, try self.branch(&.{ 0x0f, 0x88 }));
+                try self.emit(&.{ 0x66, 0x48, 0x0f, 0x7e, 0xc1 }); // movq rcx,xmm0
+                try self.emit(&.{ 0x48, 0x39, 0xc1 }); // cmp rcx,rax
+                try misses.append(self.allocator, try self.branch(&.{ 0x0f, 0x85 }));
+            },
+        }
         try self.emit(&.{ 0x48, 0x8b });
         try self.memSlot(7, 2, Object.values_offset);
         try self.emit(&.{ 0x48, 0x89 });
@@ -1328,6 +1394,26 @@ pub const Assembler = struct {
         try self.ssaLoad(src);
         try self.emit(&.{ 0x4c, 0x39, 0xe8 });
         return self.branch(&.{ 0x0f, if (yes) 0x85 else 0x84 });
+    }
+
+    // Nonobjects cannot be arrays. Dictionary receivers include
+    // proxies, so keep their existing call and exception behavior.
+    pub fn ssaIsArray(self: *Assembler, source: recovery.Source) !u32 {
+        const shapes = @import("shapes.zig");
+        comptime std.debug.assert(shapes.dictionary == 0 and shapes.array == 1);
+        try self.ssaLoad(source);
+        const primitive = try self.guardLoadedObject();
+        try self.emit(&.{0x8b});
+        try self.memSlot(0, 0, @offsetOf(Object, "shape"));
+        try self.emit(&.{ 0x85, 0xc0 }); // test eax,eax
+        const uncertain = try self.branch(&.{ 0x0f, 0x84 });
+        try self.emit(&.{ 0x83, 0xf8, shapes.array });
+        try self.ssaCondition(4, false, null);
+        const done = try self.decisionJump();
+        self.resolveCall(primitive);
+        try self.constant(V.no);
+        self.resolveCall(done);
+        return uncertain;
     }
 
     fn ssaBool(self: *Assembler, invert: bool) !void {
@@ -1997,10 +2083,41 @@ pub const Assembler = struct {
         try self.ssaInvoke(lowering.registerMask(slots), @intFromPtr(&recovery.bailout));
         try self.ssaStack(lowering.registers * 8 + bytes, false);
     }
+    // The receiver and position have passed the UTF-16 bounds check.
+    // Reload the weak window key and block start on every lookup. The
+    // extra unit is the next code unit, or zero at the end of the string.
+    fn characterWindow(self: *Assembler, point: bool, miss: *[2]u32) !void {
+        const Window = @import("value.zig").CharacterWindow;
+        const location = self.hooks.characters.?;
+        try self.emit(&.{ 0x4c, 0x89, 0xfa }); // mov rdx,r15
+        try self.emit(&.{ 0x48, 0x39, 0x82 });
+        try self.imm(u32, location + @offsetOf(Window, "key"));
+        miss[0] = try self.branch(&.{ 0x0f, 0x85 });
+        try self.emit(&.{ 0x48, 0x2b, 0x8a }); // rcx -= block start
+        try self.imm(u32, location + @offsetOf(Window, "start"));
+        try self.emit(&.{ 0x48, 0x81, 0xf9 });
+        try self.imm(u32, Window.count);
+        miss[1] = try self.branch(&.{ 0x0f, 0x83 });
+        const units = location + @offsetOf(Window, "units");
+        try self.emit(&.{ 0x0f, 0xb7, 0x84, 0x4a }); // movzx eax,word [rdx+2*rcx+units]
+        try self.imm(u32, units);
+        if (point) {
+            try self.emit(&.{ 0x89, 0xc7, 0xc1, 0xef, 10, 0x83, 0xff, 0x36 });
+            const single = try self.branch(&.{ 0x0f, 0x85 });
+            try self.emit(&.{ 0x0f, 0xb7, 0xbc, 0x4a });
+            try self.imm(u32, units + 2);
+            try self.emit(&.{ 0x89, 0xfe, 0xc1, 0xee, 10, 0x83, 0xfe, 0x37 });
+            const unpaired = try self.branch(&.{ 0x0f, 0x85 });
+            try self.emit(&.{ 0xc1, 0xe0, 10, 0x01, 0xf8, 0x2d });
+            try self.imm(u32, 0x35fdc00); // (high << 10) + low - bias
+            self.patch(single, self.position());
+            self.patch(unpaired, self.position());
+        }
+    }
 
     // The SSA string and number proofs dominate this read. An unsigned
     // check also routes negative, NaN and overflow indices to the leaf.
-    pub fn ssaAscii(self: *Assembler, recv: recovery.Source, position_arg: recovery.Source, leaf_misses: *[2]u32) !void {
+    pub fn ssaCharacter(self: *Assembler, recv: recovery.Source, position_arg: recovery.Source, point: bool, leaf_misses: *[3]u32) !void {
         const String = @import("value.zig").String;
         try self.ssaFloat(position_arg, 0);
         try self.ssaLoad(recv);
@@ -2012,10 +2129,15 @@ pub const Assembler = struct {
         leaf_misses[0] = try self.branch(&.{ 0x0f, 0x83 });
         try self.emit(&.{ 0x48, 0x3b, 0x90 });
         try self.imm(u32, @offsetOf(String, "data") + sliceOffset([]const u8, "len"));
-        leaf_misses[1] = try self.branch(&.{ 0x0f, 0x85 });
+        const wide = try self.branch(&.{ 0x0f, 0x85 });
         try self.emit(&.{ 0x48, 0x8b, 0x80 });
         try self.imm(u32, @offsetOf(String, "data") + sliceOffset([]const u8, "ptr"));
-        try self.emit(&.{ 0x0f, 0xb6, 0x04, 0x08, 0xf2, 0x0f, 0x2a, 0xc0 }); // movzx eax,byte [rax+rcx]; cvtsi2sd xmm0,eax
+        try self.emit(&.{ 0x0f, 0xb6, 0x04, 0x08 });
+        const ascii_done = try self.branch(&.{0xe9});
+        self.patch(wide, self.position());
+        try self.characterWindow(point, leaf_misses[1..]);
+        self.patch(ascii_done, self.position());
+        try self.emit(&.{ 0xf2, 0x0f, 0x2a, 0xc0 }); // cvtsi2sd xmm0,eax
     }
 
     // The caller proved array layout. Only insert into spare, writable
@@ -2091,6 +2213,45 @@ pub const Assembler = struct {
         try self.emit(&.{ 0x48, 0x89 });
         try self.memSlot(1, 2, items + sliceOffset([]V, "len"));
         try self.emit(&.{ 0xf2, 0x48, 0x0f, 0x2a, 0xc1, 0x66, 0x48, 0x0f, 0x7e, 0xc0 });
+    }
+
+    // Require an ordinary array with an own value in its final
+    // tagged slot. No property lookup, callback or allocation can
+    // intervene between the last guard and the two length stores.
+    pub fn popPacked(self: *Assembler, receiver: recovery.Source, misses: *std.ArrayList(u32)) !void {
+        const Resize = @import("jit_indexed.zig").Resize;
+        const items = Object.items_offset + @offsetOf(std.ArrayList(V), "items");
+        const a = self.allocator;
+        try self.ssaBase(receiver, true, true, misses);
+        try self.ssaVariant(@import("shapes.zig").array, misses);
+        try self.emit(&.{ 0x0f, 0xb7 });
+        try self.memSlot(1, 2, @offsetOf(Object, "array_flags"));
+        try self.emit(&.{ 0x81, 0xe1 });
+        try self.imm(u32, Resize.flags_mask);
+        try self.emit(&.{ 0x81, 0xf9 });
+        try self.imm(u32, Resize.flags_required);
+        try misses.append(a, try self.branch(&.{ 0x0f, 0x85 }));
+        try self.emit(&.{0x8b});
+        try self.memSlot(1, 2, Object.lengthOffset());
+        try self.emit(&.{ 0x48, 0x39 });
+        try self.memSlot(1, 2, items + sliceOffset([]V, "len"));
+        try misses.append(a, try self.branch(&.{ 0x0f, 0x85 }));
+        try self.emit(&.{ 0x85, 0xc9 }); // test ecx,ecx
+        const exhausted = try self.branch(&.{ 0x0f, 0x84 });
+        try self.emit(&.{ 0xff, 0xc9, 0x48, 0x8b }); // dec ecx; mov rdi,items.ptr
+        try self.memSlot(7, 2, items + sliceOffset([]V, "ptr"));
+        try self.emit(&.{ 0x48, 0x8b, 0x04, 0xcf }); // mov rax,[rdi+rcx*8]
+        try self.emit(&.{ 0x49, 0x8d, 0x7d, 4, 0x48, 0x39, 0xf8 }); // cmp rax,hole
+        try misses.append(a, try self.branch(&.{ 0x0f, 0x84 }));
+        try self.emit(&.{0x89});
+        try self.memSlot(1, 2, Object.lengthOffset());
+        try self.emit(&.{ 0x48, 0x89 });
+        try self.memSlot(1, 2, items + sliceOffset([]V, "len"));
+
+        const done = try self.decisionJump();
+        self.resolveCall(exhausted);
+        try self.constant(V.undef);
+        self.resolveCall(done);
     }
 
     // The dominating push proved a writable, contiguous, non-empty
@@ -2632,32 +2793,9 @@ pub const Assembler = struct {
         try self.emit(&.{ 0x0f, 0xb6, 0x04, 0x08 });
         const ascii_done = try self.branch(&.{0xe9});
         self.patch(wide, self.position());
-        const Window = @import("value.zig").CharacterWindow;
-        const location = self.hooks.characters.?;
-        try self.emit(&.{ 0x4c, 0x89, 0xfa }); // mov rdx,r15
-        try self.emit(&.{ 0x48, 0x39, 0x82 });
-        try self.imm(u32, location + @offsetOf(Window, "key"));
-        try misses.append(a, try self.branch(&.{ 0x0f, 0x85 }));
-        try self.emit(&.{ 0x48, 0x2b, 0x8a }); // rcx -= block start
-        try self.imm(u32, location + @offsetOf(Window, "start"));
-        try self.emit(&.{ 0x48, 0x81, 0xf9 });
-        try self.imm(u32, Window.count);
-        try misses.append(a, try self.branch(&.{ 0x0f, 0x83 }));
-        const units = location + @offsetOf(Window, "units");
-        try self.emit(&.{ 0x0f, 0xb7, 0x84, 0x4a }); // movzx eax,word [rdx+2*rcx+units]
-        try self.imm(u32, units);
-        if (ins.builtinCall().intrinsic == .codePointAt) {
-            try self.emit(&.{ 0x89, 0xc7, 0xc1, 0xef, 10, 0x83, 0xff, 0x36 });
-            const single = try self.branch(&.{ 0x0f, 0x85 });
-            try self.emit(&.{ 0x0f, 0xb7, 0xbc, 0x4a });
-            try self.imm(u32, units + 2);
-            try self.emit(&.{ 0x89, 0xfe, 0xc1, 0xee, 10, 0x83, 0xfe, 0x37 });
-            const unpaired = try self.branch(&.{ 0x0f, 0x85 });
-            try self.emit(&.{ 0xc1, 0xe0, 10, 0x01, 0xf8, 0x2d });
-            try self.imm(u32, 0x35fdc00); // (high << 10) + low - bias
-            self.patch(single, self.position());
-            self.patch(unpaired, self.position());
-        }
+        var uncached: [2]u32 = undefined;
+        try self.characterWindow(ins.builtinCall().intrinsic == .codePointAt, &uncached);
+        try misses.appendSlice(a, &uncached);
         var lookup: u32 = undefined;
         if (ins.builtinCall().intrinsic.returnsCharacter()) {
             // Heap.shortKey assigns each Latin-1 unit its own weak entry.
@@ -5353,6 +5491,12 @@ pub const Assembler = struct {
             self.patch(wrong_len, self.position());
         }
         self.patch(wrong_tag, self.position());
+    }
+
+    pub fn appendName(self: *Assembler, key: recovery.Source, text: ShortString, misses: *std.ArrayList(u32)) !void {
+        try self.ssaLoad(key);
+        try self.shortStringFlags(text);
+        try misses.append(self.allocator, try self.branch(&.{ 0x0f, 0x85 }));
     }
 
     pub fn shortStringEqual(self: *Assembler, ins: bc.Inst, other: Index, text: ShortString, consumer: ?bc.Inst) !void {

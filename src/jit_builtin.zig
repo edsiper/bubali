@@ -208,15 +208,32 @@ pub fn observePush(f: *rt.Frame, site: *bc.Inst) void {
     site.feedback = .number;
 }
 
-// This path only writes to existing tagged storage. Guard the original
-// builtin, its realm, the receiver and the entire argument range before
-// writing. Any miss can retry the complete operation in the builtin stub.
-pub fn sparePush(as: anytype, ins: bc.Inst, pc: bc.Index, stub_fn: jit.Stub) !void {
+pub fn canInlineArray(ins: bc.Inst) bool {
+    const call = ins.builtinCall();
+    return switch (call.intrinsic) {
+        .pop => call.revision != 0 and ins.c != bc.none and ins.e == 0,
+        .is_array => call.revision != 0 and ins.d != bc.none and ins.e == 1,
+        .push => ins.feedback == .generic and ins.c != bc.none and ins.d != bc.none and
+            ins.e > 0 and ins.e <= max_push,
+        else => false,
+    };
+}
+
+// Guard the original builtin and its realm first. Push and pop also check
+// the receiver and all affected slots before the first write. A miss can
+// retry the entire operation, including proxy traps, in the builtin stub.
+pub fn arrayCall(as: anytype, ins: bc.Inst, pc: bc.Index, stub_fn: jit.Stub) !void {
     var guards: [4]u32 = undefined;
     var failed: std.ArrayList(u32) = .empty;
+    defer failed.deinit(as.allocator);
     const guard_count = try as.planGuards(ins, true, &guards);
     try as.builtinRealm(&failed);
-    try as.pushSpare(.{ .input = ins.c }, .{ .input = ins.d }, false, &failed, @intCast(ins.e));
+    switch (ins.builtinCall().intrinsic) {
+        .pop => try as.popPacked(.{ .input = ins.c }, &failed),
+        .is_array => try failed.append(as.allocator, try as.ssaIsArray(.{ .input = ins.d })),
+        .push => try as.pushSpare(.{ .input = ins.c }, .{ .input = ins.d }, false, &failed, @intCast(ins.e)),
+        else => unreachable,
+    }
     try as.store(ins.a);
     if (as.hooks.inline_counters) try as.nestedHits(1, 0);
     const end = try as.decisionJump();
@@ -461,7 +478,19 @@ pub const Inline = struct {
             .array_index_of => @intFromPtr(&Search(.index_of).invoke),
             .array_last_index_of => @intFromPtr(&Search(.last_index_of).invoke),
             .array_includes => @intFromPtr(&Search(.includes).invoke),
+            inline .is_array, .own_call, .own_method, .has_own => |op| @intFromPtr(&Read(op).invoke),
             else => @intFromPtr(&run),
+        };
+    }
+    fn Read(comptime op: Kind) type {
+        return struct {
+            pub fn invoke(f: *rt.Frame, plan: *const Inline, spills: [*]const V) callconv(.c) u64 {
+                const recv = plan.receiver.read(f, spills);
+                const first = plan.first.read(f, spills);
+                const second = plan.second.read(f, spills);
+
+                return (@call(.always_inline, read, .{ f.vm, op, recv, first, second }) orelse V.empty).bits;
+            }
         };
     }
     fn Search(comptime mode: @import("array_search.zig").Mode) type {
@@ -633,7 +662,7 @@ fn apply(comptime kind: Kind, f: *rt.Frame, ins: *bc.Inst, comptime projected: b
         },
         .sum_precise, .is_array, .own_method, .has_own, .own_call, .map_get, .map_has, .set_has => {
             const second = if (ins.e >= 2) regs[ins.d + 1] else V.undef;
-            return read(vm, kind, recv, first, second);
+            return @call(.always_inline, read, .{ vm, kind, recv, first, second });
         },
         .object_keys => return ownKeys(f, first),
         .object_freeze, .object_seal => return integrity(f, first, kind == .object_freeze),
