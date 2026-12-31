@@ -240,15 +240,15 @@ pub fn lockdown(config: *const sandbox.Config, strict: bool, filtered: bool) san
     // Descriptors that the host forgot to mark close-on-exec.
     if (!ok(linux.close_range(3, std.math.maxInt(i32), .{ .UNSHARE = false, .CLOEXEC = false }))) setupFailed("close_range");
     if (!ok(linux.prctl(@backingInt(linux.PR.SET_PDEATHSIG), @backingInt(linux.SIG.KILL), 0, 0, 0))) setupFailed("parent death signal");
-    if (!ok(linux.prctl(@backingInt(linux.PR.SET_DUMPABLE), 0, 0, 0, 0))) setupFailed("dumpable");
-    if (!ok(linux.prctl(@backingInt(linux.PR.SET_NO_NEW_PRIVS), 1, 0, 0, 0))) setupFailed("no_new_privs");
     // Best effort: with too little memory in the machine, this process goes
-    // before the host does.
+    // before the host does. Once it is not dumpable, the file is root's.
     const oom = linux.open("/proc/self/oom_score_adj", .{ .ACCMODE = .WRONLY, .CLOEXEC = true }, 0);
     if (ok(oom)) {
         _ = linux.write(@intCast(oom), "1000", 4);
         _ = linux.close(@intCast(oom));
     }
+    if (!ok(linux.prctl(@backingInt(linux.PR.SET_DUMPABLE), 0, 0, 0, 0))) setupFailed("dumpable");
+    if (!ok(linux.prctl(@backingInt(linux.PR.SET_NO_NEW_PRIVS), 1, 0, 0, 0))) setupFailed("no_new_privs");
     reserveStack();
     const thread_bytes = 20 * 1024 * 1024;
     const memory = programSize() +| config.memory +| @as(u64, config.workers) * thread_bytes;
@@ -262,6 +262,13 @@ pub fn lockdown(config: *const sandbox.Config, strict: bool, filtered: bool) san
     // The system call list below already denies their use.
     const C = linux.CLONE;
     layers.namespaces = ok(linux.unshare(C.NEWUSER | C.NEWNET | C.NEWIPC | C.NEWUTS));
+    // In a user namespace of its own, only this process's threads count. The
+    // slack is for threads that were joined but have not quite exited.
+    // Without one the limit would count everything the user runs.
+    if (config.workers != 0 and layers.namespaces) {
+        const threads = 2 * @as(u64, config.workers) + 4;
+        limit(.NPROC, threads, threads);
+    }
     dropCapabilities();
     layers.speculation = restrictSpeculation(strict);
     if (!landlock()) setupFailed("landlock");
@@ -425,7 +432,7 @@ fn filter(jit: bool, threads: bool) bool {
     p.require(audit_arch);
     p.number();
     for ([_]linux.SYS{
-        .munmap, .sched_yield, .sched_getaffinity, .rt_sigreturn, .rt_sigprocmask, .exit, .exit_group,
+        .munmap, .sched_yield, .rt_sigreturn, .rt_sigprocmask, .exit, .exit_group,
     }) |call| p.any(call);
     var rule = p.begin(.futex);
     // Waiting and waking. Robust, priority and requeue operations have a
@@ -436,6 +443,10 @@ fn filter(jit: bool, threads: bool) bool {
     p.add(0x15, 1, 3, 0);
     p.add(0x15, 9, 2, 0);
     p.require(10);
+    p.end(rule);
+    // The processor count, and nothing about other processes.
+    rule = p.begin(.sched_getaffinity);
+    p.argument(0, 0);
     p.end(rule);
     rule = p.begin(.madvise);
     p.argument(2, linux.MADV.DONTNEED);

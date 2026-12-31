@@ -34,6 +34,9 @@ pub const Probe = enum {
     remap_fixed,
     advise,
     other_clock,
+    other_affinity,
+    many_threads,
+    empty_output,
     x32,
     i386,
     flood,
@@ -49,6 +52,11 @@ fn say(kind: sandbox.ToHost, body: []const u8) void {
     const h = sandbox.header(@backingInt(kind), @intCast(body.len));
     _ = linux.write(1, &h, h.len);
     _ = linux.write(1, body.ptr, body.len);
+}
+
+fn hang() void {
+    var word: u32 = 0;
+    while (true) _ = linux.syscall6(.futex, @intFromPtr(&word), 128, 0, 0, 0, 0);
 }
 
 pub fn run(source: []const u8) void {
@@ -85,6 +93,17 @@ pub fn run(source: []const u8) void {
         .remap_fixed => result = linux.syscall5(.mremap, memory, 4096, 4096, 3, memory + (1 << 20)),
         .advise => result = linux.syscall3(.madvise, memory, 4096, 14),
         .other_clock => result = linux.syscall2(.clock_gettime, @as(usize, @bitCast(@as(isize, -6))), memory),
+        .other_affinity => result = linux.syscall3(.sched_getaffinity, @as(u32, @bitCast(linux.getppid())), 128, memory),
+        .many_threads => {
+            var n: usize = 0;
+            while (n < 200) : (n += 1) {
+                const t = std.Thread.spawn(.{ .stack_size = 64 * 1024 }, hang, .{}) catch break;
+                t.detach();
+            }
+            say(.out, if (n < 200) "limited" else "unlimited");
+            say(.done, "\x00");
+        },
+        .empty_output => while (true) say(.out, ""),
         // The same call through the kernel's other two entry points.
         .x32 => result = if (x86) asm volatile ("syscall"
             : [ret] "={rax}" (-> usize),

@@ -32,9 +32,24 @@ Items are in order of what they would block. A gap in containment comes before a
 | 6. Evidence | Messages from the process were tested by hand-picked cases. | 20,000 random message streams per test run. | `zig build test` |
 | 6. Evidence | The isolation had only been tested on x86-64. | The same tests and fuzzer pass on a native ARM64 kernel. | CI, on every change |
 
+## Found by the review of December 31, 2026
+
+An AI model that had not worked on this code reviewed the runner, its filter and the message parser by reading them against the threat model. It found no way out of the filter and no memory error in the parser. It is not a substitute for an audit by a security firm. These defects were confirmed and fixed:
+
+| Priority | Defect | Now | Checked by |
+| --- | --- | --- | --- |
+| 1. Containment | Canceling the task that called `run` crashed a host with safety checks. Without them the kill used an undefined process number. | The host kills and reaps the process even when canceled. | Canceled runs |
+| 1. Containment | Native code could ask for the processors of any process, which tells whether that process exists. | The call accepts only the process itself. | A direct attack |
+| 2. Availability | With workers granted, native code could start threads without end. | A thread limit applies if the process has its own user namespace. | A direct attack |
+| 2. Availability | An endless stream of empty output never reached the output limit, and a message sent one byte at a time cost the host a full copy for each byte. | Empty output is a broken message. The host copies only after it consumed a message. | A direct attack |
+| 3. Reliability | The request to go first when memory runs out came after the process gave up the right to make it. | The order is reversed. | Reading only |
+| 3. Reliability | A host that keeps SIGPIPE blocked was left with a pending signal. | The host discards it, unless one was already pending. | Reading only |
+
+A failed start of the runner leaves two descriptors and a zombie behind, because of an error path in Zig's standard library. A script cannot cause it.
+
 ## Next
 
-1. **Independent review** of the runner, its filter and the message parser.
+1. **An audit by people** who specialize in sandboxes.
 2. **Fuzzing with coverage feedback.** The current fuzzer generates inputs without knowing which code they reach.
 
 These would improve the engine and are not needed for containment: interrupt checks inside optimized code, so that fuel and the JIT work together at full speed; pausing a script and resuming it later; and confining heap pointers to a reserved range, as a further obstacle inside the process.

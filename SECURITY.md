@@ -22,8 +22,8 @@ On Linux, on x86-64 and ARM64, each of these has a test that tries to break it:
 - The script is not sent unless the system call filter, Landlock and the resource limits are all in place.
 - The host kills the process at its timeout, whatever the script does. It does not depend on the engine's cooperation. Only a host function that is still running can delay `run` from returning.
 - Address space, processor time, output and host calls stay within their limits.
-- A crash inside the process becomes an outcome. The host rejects malformed messages, and keeps no process or descriptor behind.
-- A script has no clock, random numbers, `eval`, Wasm, workers or host functions unless the host grants them.
+- A crash inside the process becomes an outcome. The host rejects malformed messages, and keeps no process or descriptor behind, even if the task that called `run` is canceled.
+- JavaScript has no clock, random numbers, `eval`, Wasm, workers or host functions unless the host grants them.
 
 The [boundaries](#boundaries) say what lies outside these guarantees.
 
@@ -46,7 +46,7 @@ The sandbox assumes that the engine has exploitable bugs. It is written in Zig, 
 ### Boundaries
 
 - **The kernel.** It enforces the isolation, so a kernel bug reachable through the permitted calls is outside our control. The filter keeps those calls few and their arguments narrow. For tenants who are hostile to each other, run the sandbox in a virtual machine.
-- **Side channels**, including Spectre and cache timing. The runner asks the processor to limit speculation, and denies clocks and shared memory by default. That makes measurement harder and does not remove the channel. Keep secrets out of the process.
+- **Side channels**, including Spectre and cache timing. The runner asks the processor to limit speculation, and denies clocks and shared memory to JavaScript by default. Native code in a compromised process can always read the time. That makes measurement harder and does not remove the channel. Keep secrets out of the process.
 - **The meaning of a result.** Output comes from the script. A compromised process can report success. Check results like any other input. The command line escapes control codes on a terminal, and `sandbox.printable` does it for your own logs. For a web page, also escape HTML.
 - **Host functions.** They run with your rights. The deadline in each request tells them when to stop, and nothing forces them to.
 - **Many runs at once.** Limits are per run. `sandbox.Pool` bounds how many there are.
@@ -65,7 +65,7 @@ The build always uses `safe` for the runner and its engine, whatever `-Doptimize
 The host starts one process per script with an empty environment and two pipes. Before asking for the source, the process:
 
 1. Closes every other descriptor, disables core dumps and tracing, volunteers to go first if the machine runs out of memory, and arranges to die with the host's thread.
-2. Reserves an 8 MiB stack and sets limits on address space, processor time, descriptors, file size, locked memory and, without workers, processes.
+2. Reserves an 8 MiB stack and sets limits on address space, processor time, descriptors, file size, locked memory and, without workers, processes. With workers, step 3 adds a thread limit if the process got its own user namespace. Without one, a compromised process with workers can start threads without end. Use a cgroup with `pids.max` there, or grant no workers.
 3. Moves to new user, network, IPC and host name namespaces if the system allows it, and drops all capabilities.
 4. Turns off speculative features of the processor, where it can.
 5. Applies a Landlock ruleset that allows nothing.
@@ -104,7 +104,7 @@ defer result.deinit(allocator);
 
 `Pool.run` returns `error.Overloaded` when 8 scripts run and 100 callers wait. `bubali.sandbox.run` takes the same arguments without a pool.
 
-The script sees a failed handler as an exception without its cause. The wall clock runs while a handler works, but cannot interrupt it. A handler should stop by `request.deadline`. The process dies with the thread that called `run`, so keep that thread alive until it returns.
+The script sees a failed handler as an exception without its cause. The wall clock runs while a handler works, but cannot interrupt it. The process is killed once the handler returns, and until then can use its processor time. A handler should stop by `request.deadline`. The process dies with the thread that called `run`, so keep that thread alive until it returns. The host must not ignore SIGCHLD, since the kernel would then discard the exit status that `run` waits for.
 
 ## Limits inside the engine
 
@@ -127,7 +127,7 @@ One native step between two checks can still be long. The largest we know of are
 
 The [CI workflow](.github/workflows/tests.yml) runs all of these on native x86-64 and ARM64 machines. The sandbox tests need a real kernel: QEMU user-mode emulation has no Landlock, and the runner refuses to start scripts there.
 
-The evidence is these tests. An independent audit has not taken place. The [roadmap](docs/sandbox-roadmap.md) lists what we have done, what comes next and what an engine cannot close alone.
+The evidence is these tests and a [review by an AI model](docs/sandbox-roadmap.md#found-by-the-review-of-december-31-2026). An independent audit has not taken place. The [roadmap](docs/sandbox-roadmap.md) lists what we have done, what comes next and what an engine cannot close alone.
 
 ## Reporting a vulnerability
 

@@ -126,6 +126,8 @@ const cases = [_]Case{
     .{ .name = "remap to an address", .source = "//probe:remap_fixed", .want = .forbidden_syscall, .probe = true },
     .{ .name = "memory advice", .source = "//probe:advise", .want = .forbidden_syscall, .probe = true },
     .{ .name = "clock of another process", .source = "//probe:other_clock", .want = .forbidden_syscall, .probe = true },
+    .{ .name = "processors of another process", .source = "//probe:other_affinity", .want = .forbidden_syscall, .probe = true },
+    .{ .name = "empty output", .source = "//probe:empty_output", .want = .protocol, .probe = true },
     .{ .name = "x32 entry", .source = "//probe:x32", .want = if (@import("builtin").cpu.arch == .x86_64) .forbidden_syscall else .ok, .probe = true },
     .{ .name = "i386 entry", .source = "//probe:i386", .want = if (@import("builtin").cpu.arch == .x86_64) .forbidden_syscall else .ok, .probe = true },
     .{ .name = "flood", .source = "//probe:flood", .want = .output_limit, .probe = true },
@@ -176,6 +178,12 @@ const Shared = struct {
 fn hold(pool: *sandbox.Pool, io: std.Io) void {
     var r = pool.run(a, io, with(isolated, .{ .exe = runner, .timeout_ms = 300 }), "for(;;);") catch return;
     r.deinit(a);
+}
+
+fn forever(io: std.Io) !Outcome {
+    var r = try sandbox.run(a, io, with(isolated, .{ .exe = runner, .timeout_ms = 300 }), "for(;;);");
+    defer r.deinit(a);
+    return r.outcome;
 }
 
 fn descriptors(io: std.Io) !usize {
@@ -296,6 +304,23 @@ pub fn main(init: std.process.Init) !u8 {
     var soak = Soak{ .io = init.io, .pool = &pool };
     for (&threads) |*t| t.* = try std.Thread.spawn(.{}, Soak.work, .{&soak});
     for (threads) |t| t.join();
+    // A canceled task still ends and reaps its process.
+    for (0..4) |_| {
+        var task = try init.io.concurrent(forever, .{init.io});
+        std.Io.sleep(init.io, .fromMilliseconds(30), .awake) catch {};
+        if (task.cancel(init.io)) |outcome| {
+            if (outcome != .timeout) failed += 1;
+        } else |err| if (err != error.Canceled) return err;
+    }
+    // Native code cannot start threads without end.
+    {
+        var r = try sandbox.run(a, init.io, with(isolated, .{ .exe = prober, .workers = 2 }), "//probe:many_threads");
+        defer r.deinit(a);
+        if (r.layers.namespaces and !std.mem.eql(u8, r.stdout, "limited")) {
+            failed += 1;
+            std.debug.print("FAIL threads: {t}, {s}\n", .{ r.outcome, r.stdout });
+        }
+    }
     var status: i32 = 0;
     const children = std.os.linux.waitpid(-1, &status, std.os.linux.W.NOHANG);
     if (soak.failed.load(.monotonic) != 0 or try descriptors(init.io) != before or std.os.linux.errno(children) != .CHILD) {
@@ -319,6 +344,6 @@ pub fn main(init: std.process.Init) !u8 {
         failed += 1;
         std.debug.print("FAIL accepted an unlimited run\n", .{});
     } else |err| if (err != error.InvalidLimits) return err;
-    std.debug.print("{d} sandbox checks, {d} failed; {d} programs ran, {d} need the full shell; namespaces in {d} runs\n", .{ cases.len + 8 + programs.names.len, failed, programs.ok.load(.monotonic), programs.names.len - programs.ok.load(.monotonic), shared.namespaces.load(.monotonic) });
+    std.debug.print("{d} sandbox checks, {d} failed; {d} programs ran, {d} need the full shell; namespaces in {d} runs\n", .{ cases.len + 10 + programs.names.len, failed, programs.ok.load(.monotonic), programs.names.len - programs.ok.load(.monotonic), shared.namespaces.load(.monotonic) });
     return @intFromBool(failed != 0);
 }

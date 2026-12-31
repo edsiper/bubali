@@ -183,17 +183,18 @@ const Session = struct {
     /// Handles all complete frames. Returns the outcome once there is one.
     fn receive(s: *Session) !?Outcome {
         var pos: usize = 0;
-        defer {
+        // An incomplete frame can arrive one byte at a time.
+        defer if (pos != 0) {
             const rest = s.in.items.len - pos;
             std.mem.copyForwards(u8, s.in.items[0..rest], s.in.items[pos..]);
             s.in.shrinkRetainingCapacity(rest);
-        }
+        };
         while (s.in.items.len - pos >= header_size) {
             const bytes = s.in.items[pos..];
             const len = std.mem.readInt(u32, bytes[1..5], .little);
             if (len > s.o.max_message_bytes) return .protocol;
             if (bytes.len < header_size + @as(usize, len)) return null;
-            pos += header_size + len;
+            pos += header_size + @as(usize, len);
             if (try s.frame(bytes[0], bytes[header_size..][0..len])) |outcome| return outcome;
         }
         return null;
@@ -215,8 +216,10 @@ const Session = struct {
         };
         switch (tag) {
             .ready => return .protocol,
-            .out => return s.output(&s.stdout, body),
-            .err => return s.output(&s.stderr, body),
+            // The guest never sends empty output. An endless stream of it
+            // would not reach the output limit.
+            .out => return if (body.len == 0) .protocol else s.output(&s.stdout, body),
+            .err => return if (body.len == 0) .protocol else s.output(&s.stderr, body),
             .call => {
                 // The process waits for each reply. A second request before
                 // the last reply was read is not something the guest does.
@@ -318,9 +321,7 @@ fn start(a: Allocator, io: Io, o: Options, source: []const u8) !Result {
     });
     var reaped = false;
     defer if (!reaped) {
-        // Unlike Child.kill, this signal cannot be handled or delayed.
-        _ = linux.kill(child.id.?, .KILL);
-        _ = child.wait(io) catch {};
+        _ = end(&child, io) catch {};
     };
     const to = child.stdin.?.handle;
     const from = child.stdout.?.handle;
@@ -377,9 +378,8 @@ fn start(a: Allocator, io: Io, o: Options, source: []const u8) !Result {
     };
     // After end of file the process is already exiting, and keeps its own
     // status. In every other case it has nothing left to do.
-    _ = linux.kill(child.id.?, .KILL);
-    const term = try child.wait(io);
     reaped = true;
+    const term = try end(&child, io);
     var result = Result{ .outcome = outcome orelse .crashed, .layers = s.layers, .calls = s.calls };
     if (outcome == null) switch (term) {
         .signal => |sig| {
@@ -402,6 +402,16 @@ fn start(a: Allocator, io: Io, o: Options, source: []const u8) !Result {
     return result;
 }
 
+/// Kill and reap the process. A canceled task must do this as well: the wait
+/// would otherwise return at once, and leave a zombie without its number.
+fn end(child: *std.process.Child, io: Io) !std.process.Child.Term {
+    const protection = io.swapCancelProtection(.blocked);
+    defer _ = io.swapCancelProtection(protection);
+    // Unlike Child.kill, this signal cannot be handled or delayed.
+    _ = linux.kill(child.id.?, .KILL);
+    return child.wait(io);
+}
+
 /// The process may exit at any time. Writing to it then must not send the
 /// host a signal, whatever the host does with SIGPIPE.
 fn writeQuietly(fd: i32, bytes: []const u8) usize {
@@ -410,8 +420,11 @@ fn writeQuietly(fd: i32, bytes: []const u8) usize {
     var old: std.posix.sigset_t = undefined;
     std.posix.sigprocmask(linux.SIG.BLOCK, &set, &old);
     defer std.posix.sigprocmask(linux.SIG.SETMASK, &old, null);
+    // One that was already waiting belongs to the host.
+    var pending = std.posix.sigemptyset();
+    _ = linux.syscall2(.rt_sigpending, @intFromPtr(&pending), linux.NSIG / 8);
     const n = linux.write(fd, bytes.ptr, bytes.len);
-    if (linux.errno(n) == .PIPE and !std.posix.sigismember(&old, .PIPE)) {
+    if (linux.errno(n) == .PIPE and !std.posix.sigismember(&pending, .PIPE)) {
         // Take back the signal that this write raised, if any.
         const now = linux.timespec{ .sec = 0, .nsec = 0 };
         _ = linux.syscall4(.rt_sigtimedwait, @intFromPtr(&set), 0, @intFromPtr(&now), linux.NSIG / 8);
