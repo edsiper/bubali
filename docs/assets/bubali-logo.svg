@@ -8,7 +8,7 @@
     <path fill="#f58a7c" d="M0 204C22 195 42 195 64 204S106 213 128 204S170 195 192 204S234 213 256 204V256H0Z"/>
   </g>
   <g fill="none" stroke="#e8336d" stroke-linecap="round" stroke-linejoin="round">
-    <path stroke-width="8" d="M112 150V226M116 156L150 178L116 194"/>
+    <path stroke-width="8" d="M118 150V226M112 156L82 182L118 196"/>
     <path stroke-width="17" d="M146 128C184 122 178 96 160 84C140 70 144 40 170 42C182 43 188 50 189 60"/>
   </g>
   <path fill="#e8336d" d="M44 150C58 116 92 98 126 104C150 108 166 118 158 136C150 156 124 166 100 162C80 159 62 152 44 150Z"/>
