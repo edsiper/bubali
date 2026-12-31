@@ -1,12 +1,12 @@
 <p align="center">
-  <img src="docs/assets/bubali-logo.svg" alt="Bubali logo: a white egret wading in a lagoon at sunset" width="180">
+  <img src="docs/assets/bubali-logo.svg" alt="Bubali logo: a pink flamingo wading in a lagoon" width="180">
 </p>
 
 # Bubali
 
 Bubali is a JavaScript engine written in Zig. It runs scripts from the command line and embeds in Zig programs. It has its own parser, interpreter, JIT compiler and garbage collector, and depends only on the Zig standard library and the Unicode data in this repository.
 
-The name comes from Bubali, a place in Aruba known for its birds: egrets and herons [nest at its lagoon](https://edepot.wur.nl/384655), the Bubali Plas.
+The name comes from Bubali, a place in Aruba known for its birds: egrets and herons [nest at its lagoon](https://edepot.wur.nl/384655), the Bubali Plas, and flamingos have been [recorded there](https://www.gbif.org/occurrence/search?taxon_key=9691034&country=AW&decimal_latitude=12.55,12.572&decimal_longitude=-70.06,-70.04).
 
 There are two ways to run a script:
 

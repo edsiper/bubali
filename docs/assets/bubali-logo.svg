@@ -1,18 +1,20 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-labelledby="title">
   <title id="title">Bubali</title>
-  <!-- A white egret wading in the Bubali lagoon, Aruba, at sunset. The disc
-       carries its own colours, so it reads on light and dark pages alike. -->
+  <!-- A flamingo wading in the Bubali lagoon, Aruba. The disc carries its
+       own colours, so it reads on light and dark pages alike. -->
   <clipPath id="disc"><circle cx="128" cy="128" r="122"/></clipPath>
   <g clip-path="url(#disc)">
-    <path fill="#e8583f" d="M0 0H256V256H0Z"/>
-    <path fill="#0e8490" d="M0 190C22 180 42 180 64 190S106 200 128 190S170 180 192 190S234 200 256 190V256H0Z"/>
+    <path fill="#ffd3cb" d="M0 0H256V256H0Z"/>
+    <path fill="#f58a7c" d="M0 204C22 195 42 195 64 204S106 213 128 204S170 195 192 204S234 213 256 204V256H0Z"/>
   </g>
-  <g fill="none" stroke="#fff8ec" stroke-linecap="round" stroke-linejoin="round">
-    <path stroke-width="8" d="M116 160V216M140 156V216"/>
-    <path stroke-width="17" d="M160 62C140 50 122 64 128 84C134 104 166 106 160 134"/>
+  <g fill="none" stroke="#e8336d" stroke-linecap="round" stroke-linejoin="round">
+    <path stroke-width="8" d="M112 150V226M116 156L150 178L116 194"/>
+    <path stroke-width="17" d="M146 128C184 122 178 96 160 84C140 70 144 40 170 42C182 43 188 50 189 60"/>
   </g>
-  <path fill="#fff8ec" d="M168 128C172 156 150 174 122 174C94 174 70 178 44 186C62 154 92 120 128 114C146 111 164 114 168 128Z"/>
-  <circle cx="158" cy="62" r="14" fill="#fff8ec"/>
-  <path fill="#ffc247" d="M168 51L220 70L166 74Z"/>
-  <circle cx="161" cy="60" r="4" fill="#123c46"/>
+  <path fill="#e8336d" d="M44 150C58 116 92 98 126 104C150 108 166 118 158 136C150 156 124 166 100 162C80 159 62 152 44 150Z"/>
+  <path fill="#c41f58" d="M44 150C64 126 92 118 126 126C112 146 80 152 44 150Z"/>
+  <circle cx="184" cy="56" r="15" fill="#e8336d"/>
+  <path fill="#fff4ee" d="M196 47C210 54 214 66 210 80L193 76C194 71 191 69 185 70Z"/>
+  <path fill="#3b1626" d="M211 74C210 88 203 95 194 97C192 90 194 82 193 73Z"/>
+  <circle cx="184" cy="53" r="4" fill="#3b1626"/>
 </svg>
