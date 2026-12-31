@@ -4,6 +4,7 @@ const runner = @import("default_runner");
 
 pub const std_options = runner.std_options;
 pub const main = runner.main;
+pub const fuzz = runner.fuzz;
 
 pub const debug = struct {
     // In Zig 0.17.1 the default global arena retains unwind scratch space

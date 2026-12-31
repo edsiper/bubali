@@ -123,9 +123,10 @@ One native step between two checks can still be long. The largest we know of are
 | --- | --- |
 | `zig build test-sandbox` | Limits, permissions and outcomes. A second runner with the same isolation makes forbidden system calls directly, as a compromised process would. All programs in `tests/` run inside the sandbox, and 1,200 runs check that nothing accumulates in the host. |
 | `zig build fuzz-sandbox -- --seconds=60` | Random calls of built-ins, mutated programs, and generated programs compared with and without the JIT. It fails on a crash, a forbidden call, a broken message or a different result. A finding prints its seed. |
+| `zig build fuzz-coverage --fuzz=100K` | Scripts and message streams guided by the code they reach. |
 | `zig build test` | Permissions, fuel, memory, shared limits and random message streams. |
 
-The [CI workflow](.github/workflows/tests.yml) runs all of these on native x86-64 and ARM64 machines. The sandbox tests need a real kernel: QEMU user-mode emulation has no Landlock, and the runner refuses to start scripts there.
+The [CI workflow](.github/workflows/tests.yml) runs all but the coverage-guided search on native x86-64 and ARM64 machines. The sandbox tests need a real kernel: QEMU user-mode emulation has no Landlock, and the runner refuses to start scripts there.
 
 The evidence is these tests and a [review by an AI model](docs/sandbox-roadmap.md#found-by-the-review-of-december-31-2026). An independent audit has not taken place. The [roadmap](docs/sandbox-roadmap.md) lists what we have done, what comes next and what an engine cannot close alone.
 

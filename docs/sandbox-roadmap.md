@@ -50,7 +50,7 @@ A failed start of the runner leaves two descriptors and a zombie behind, because
 ## Next
 
 1. **An audit by people** who specialize in sandboxes.
-2. **Fuzzing with coverage feedback.** The current fuzzer generates inputs without knowing which code they reach.
+2. **Longer coverage-guided runs.** `zig build fuzz-coverage` guides scripts and messages by the code they reach. The first 216,000 scripts and 225,000 message streams found nothing. The scripts reached 8% of the instrumented points in the engine, so there is much left to explore: Wasm, modules and most built-ins.
 
 These would improve the engine and are not needed for containment: interrupt checks inside optimized code, so that fuel and the JIT work together at full speed; pausing a script and resuming it later; and confining heap pointers to a reserved range, as a further obstacle inside the process.
 

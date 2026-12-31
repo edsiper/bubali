@@ -37,6 +37,13 @@ zig build fuzz-sandbox -- --kind=compare --seed=42
 
 The [fuzzer](../tools/sandbox_fuzz.zig) runs random scripts inside the sandbox. `api` calls built-ins with awkward values, `mutate` changes programs from `tests/`, and `compare` generates programs and checks that the JIT and the interpreter agree. A quarter of the runs collect garbage constantly. Crashes, forbidden system calls, broken messages and different results are findings. Each one is saved in `fuzz-findings/` and names its seed. Memory, time and output limits are expected outcomes.
 
+```sh
+zig build fuzz-coverage
+zig build fuzz-coverage --fuzz=100K
+```
+
+These [targets](../tools/coverage_fuzz.zig) use the coverage-guided fuzzer in Zig, which keeps inputs that reach new code. One builds scripts from tokens and compares the interpreter with the optimizing JIT. The other sends message streams to the [host's parser](../src/sandbox.zig). Both run inside the test process, without the sandbox. The first command only checks that the targets work. The number after `--fuzz` limits the runs per target. The accumulated inputs stay in `.zig-cache/`.
+
 ## Test262
 
 The [runner](../tools/test262.zig) loads an external checkout and the harness bundled with it. Each variant uses a new engine. It reads metadata to select strict, default, raw and module tests. It checks parse and early errors at compilation, resolution errors at module linking and runtime errors by exception constructor. Async tests require a completion marker. The runner supplies `$262` host hooks, including multiple realms and [native agents](../tools/agents.zig).

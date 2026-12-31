@@ -71,6 +71,17 @@ pub fn build(b: *std.Build) void {
         fuzz.setCwd(b.path("."));
         fuzz.has_side_effects = true;
         b.step("fuzz-sandbox", "Look for crashes and JIT errors with random scripts (--seconds=N --seed=N)").dependOn(&fuzz.step);
+        const coverage = b.step("fuzz-coverage", "Search for failures with coverage feedback (add --fuzz)");
+        const fuzz_engine = b.createModule(.{ .root_source_file = b.path("src/root.zig"), .target = target, .optimize = mode, .fuzz = true });
+        for ([_][]const u8{ "tools/coverage_fuzz.zig", "src/sandbox.zig" }) |path| coverage.dependOn(&b.addRunArtifact(b.addTest(.{
+            .root_module = b.createModule(.{
+                .root_source_file = b.path(path),
+                .target = target,
+                .optimize = mode,
+                .imports = &.{.{ .name = "bubali", .module = fuzz_engine }},
+            }),
+            .filters = &.{ "scripts made of tokens", "fuzzed messages" },
+        })).step);
         b.step("test-sandbox", "Check the isolated runner's limits and system call filter").dependOn(&probes.step);
     }
     const run = b.addRunArtifact(exe);

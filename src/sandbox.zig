@@ -585,3 +585,31 @@ test "writing to a process that is gone raises no signal" {
     _ = linux.close(fds[0]);
     for (0..3) |_| try t.expectEqual(.PIPE, linux.errno(writeQuietly(fds[1], "x")));
 }
+
+test "fuzzed messages end in an outcome or a wait" {
+    const Target = struct {
+        fn call(_: ?*anyopaque, _: Allocator, request: Request) anyerror![]const u8 {
+            return if (request.argument.len % 3 == 0) error.No else request.argument;
+        }
+        fn one(_: void, smith: *std.testing.Smith) !void {
+            const t = std.testing;
+            const o = Options{ .exe = "", .max_message_bytes = 64, .max_output_bytes = 100, .max_calls = 3, .handler = .{ .names = &.{ "a", "bc" }, .call = call } };
+            var s = Session{ .a = t.allocator, .o = &o, .source = "x" };
+            defer inline for (.{ &s.in, &s.out, &s.stdout, &s.stderr, &s.message }) |list| list.deinit(t.allocator);
+            var had_source = false;
+            const outcome = while (!smith.eos()) {
+                var piece: [80]u8 = undefined;
+                try s.in.appendSlice(t.allocator, piece[0..smith.slice(&piece)]);
+                if (try s.receive()) |x| break x;
+                // Only an incomplete message may remain.
+                try t.expect(s.in.items.len < header_size + o.max_message_bytes);
+                had_source = had_source or s.ready;
+                if (smith.value(bool)) s.sent = s.out.items.len;
+            } else null;
+            try t.expect(s.stdout.items.len + s.stderr.items.len <= o.max_output_bytes and s.calls <= o.max_calls);
+            if (outcome == .setup) try t.expect(!had_source);
+        }
+    };
+    const ready = "\x01\x01\x00\x00\x00\x07";
+    try std.testing.fuzz({}, Target.one, .{ .corpus = &.{ ready, ready ++ "\x04\x03\x00\x00\x00\x01ahi", ready ++ "\x05\x01\x00\x00\x00\x00" } });
+}
