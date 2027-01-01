@@ -26,6 +26,7 @@ import tempfile
 import time
 from statistics import median
 
+sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 OCTANE = "deltablue navier-stokes raytrace richards splay".split()
