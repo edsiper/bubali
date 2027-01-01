@@ -237,7 +237,7 @@ test "SSA liveness drops overwritten var inputs but retains lexical and exceptio
     const a = std.testing.allocator;
     inline for (.{ 12, 96 }) |regs| {
         code.regs = regs;
-        var arena = std.heap.ArenaAllocator.init(a);
+        var arena = @import("arena.zig").init(a);
         defer arena.deinit();
         const facts = try analyze(arena.allocator(), &code, false);
         try std.testing.expectEqual(7 | bit(5) | bit(7), facts.slots.get(2));

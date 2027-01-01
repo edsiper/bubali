@@ -3,6 +3,7 @@
 //! slots for a greedy character run, independently of the input length.
 //! Other pattern graphs and work-limit exits use the full matching VM.
 const std = @import("std");
+const Arena = @import("arena.zig");
 const bc = @import("bytecode.zig");
 const re = @import("pattern.zig");
 const machine = @import("jit_pattern_asm.zig");
@@ -669,7 +670,7 @@ fn compile(a: Allocator, program: *const re.Program) !Memory {
 fn compileMode(a: Allocator, program: *const re.Program, alphabet: ?*classify.Alphabet) !Memory {
     if (comptime !bc.supported) return error.Unavailable;
     if (program.groups.len > 32 or program.source.len > 4096) return error.TooLarge;
-    var arena = std.heap.ArenaAllocator.init(a);
+    var arena = Arena.init(a);
     defer arena.deinit();
     const slots = program.groups.len * 2;
     var c = Compiler{ .m = .{ .a = arena.allocator() }, .slot_count = slots, .captures = slots, .groups = program.groups, .alphabet = alphabet };
@@ -682,7 +683,7 @@ fn compileMode(a: Allocator, program: *const re.Program, alphabet: ?*classify.Al
 test "native ASCII search agrees with the general matcher on captures, branches and all entry positions" {
     if (!bc.supported) return error.SkipZigTest;
     const a = std.testing.allocator;
-    var scratch = std.heap.ArenaAllocator.init(a);
+    var scratch = Arena.init(a);
     defer scratch.deinit();
     const programs = [_]struct { Name, Name }{
         .{ "", "" },               .{ "(ab|a*)b", "g" },                       .{ "^(\\w+):(\\d+)$", "im" },
@@ -695,7 +696,7 @@ test "native ASCII search agrees with the general matcher on captures, branches 
     };
     const matcher = @import("pattern_match.zig");
     for (programs) |pair| {
-        var arena = std.heap.ArenaAllocator.init(a);
+        var arena = Arena.init(a);
         defer arena.deinit();
         const program = try re.compile(arena.allocator(), pair[0], pair[1]);
         const memory = try compile(a, program);
@@ -720,7 +721,7 @@ test "classified native regexps preserve every Unicode start and capture offset"
     var vm = try @import("vm.zig").Engine.init(a, .{ .jit = .optimized });
     defer vm.deinit();
     const text = @import("text.zig");
-    var scratch = std.heap.ArenaAllocator.init(a);
+    var scratch = Arena.init(a);
     defer scratch.deinit();
     const matcher = @import("pattern_match.zig");
     for ([_]struct { Name, Name }{
@@ -736,7 +737,7 @@ test "classified native regexps preserve every Unicode start and capture offset"
         .{ "\\udc00", "" },                   .{ "\\udc00", "u" },
         .{ "(?i:K)(?-i:k)", "u" },
     }) |spec| {
-        var arena = std.heap.ArenaAllocator.init(a);
+        var arena = Arena.init(a);
         defer arena.deinit();
         const pattern = try text.fromUtf8(arena.allocator(), spec[0]);
         const program = try re.compile(arena.allocator(), pattern, spec[1]);
@@ -780,7 +781,7 @@ test "greedy group commits the first path or restarts with all choices available
         .{ "^prefix:([ab])+c", "prefix:abc", 2 },
     };
     for (cases) |tc| {
-        var arena = std.heap.ArenaAllocator.init(a);
+        var arena = Arena.init(a);
         defer arena.deinit();
         const program = try re.compile(arena.allocator(), tc[0], "");
         const memory = try compile(a, program);

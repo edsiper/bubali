@@ -91,6 +91,15 @@ pub const Inputs = union(enum) {
         return .{ .mapped = map };
     }
 
+    pub fn at(self: Inputs, i: usize) Source {
+        return switch (self) {
+            .registers => |start| .{ .input = start + @as(bc.Index, @intCast(i)) },
+            .spills => |start| .{ .spill = start + @as(u16, @intCast(i)) },
+            .constants => |values| .{ .literal = values[i] },
+            .mapped => |map| map[i],
+        };
+    }
+
     pub inline fn read(self: Inputs, root: *rt.Frame, spills: [*]const V, scratch: []V) []const V {
         return switch (self) {
             .registers => |start| root.registers[start..][0..scratch.len],
@@ -177,7 +186,7 @@ pub const GlobalWrite = struct { cache: *bc.GlobalCache, name: []const u8 };
 /// All snapshot recipes have the same lifetime as their caller's native
 /// image. Retiring a callee's optimized image cannot invalidate a recipe.
 pub const Storage = struct {
-    arena: std.heap.ArenaAllocator,
+    arena: @import("arena.zig"),
     stats: Statistics = .{},
     comparator_call: bc.Index = bc.none,
     comparison_checks: []const ComparisonCheck = &.{},

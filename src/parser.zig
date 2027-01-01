@@ -129,7 +129,7 @@ const Parser = struct {
     /// Nodes and their exact lists. Token text and everything else that can
     /// outlive a function body is allocated from the arena directly.
     tree: Tree,
-    scratch: std.heap.ArenaAllocator,
+    scratch: @import("arena.zig"),
     /// Source offset of the one function whose body the caller asked for.
     whole: usize = std.math.maxInt(usize),
     lexer: lex.Lexer,

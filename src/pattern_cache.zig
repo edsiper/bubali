@@ -12,7 +12,7 @@ const Name = []const u8;
 // in its own arena, allocated after the graph is complete.
 pub const Owner = struct {
     program: *const Program,
-    arena: std.heap.ArenaAllocator,
+    arena: @import("arena.zig"),
     dialect: Dialect,
     references: usize = 1,
 

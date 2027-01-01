@@ -54,7 +54,7 @@ fn now(vm: *VM) i64 {
 }
 
 const Recording = struct {
-    arena: std.heap.ArenaAllocator,
+    arena: @import("arena.zig"),
     start: i64,
     last: i64,
     scripts: std.StringHashMapUnmanaged(u32) = .empty,

@@ -184,7 +184,7 @@ fn compile(vm: *VM, source: Name, flags: Name) Error!mem.Pattern {
         vm.stats.regexp_cache_hits += 1;
         return .{ .program = owner.program, .owner = owner };
     }
-    var arena = std.heap.ArenaAllocator.init(vm.heap.payloadAllocator());
+    var arena = @import("arena.zig").init(vm.heap.payloadAllocator());
     errdefer arena.deinit();
     const a = arena.allocator();
     const code = pattern.compileWith(a, try a.dupe(u8, source), try a.dupe(u8, flags), vm.options.dialect) catch |err| switch (err) {

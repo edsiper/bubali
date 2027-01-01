@@ -157,9 +157,12 @@ timing, so reproduce tier bugs with the default settings too.
   for the physical storage and the layout's `capacity()` for growth.
   A compact literal grows on the third field and an ordinary record on
   the eighth. Short arrays and literal batches still use up to four slots.
-  The x86-64 record allocator can take a free slot or advance within a
-  page. Keep the first and last allocation on the pool path. Check member
-  capacity before taking a slot and allow no exit until all fields are set.
+  Both native backends can take a free slot or advance within a page for a
+  record, a receiver or a short array. Keep the first and last allocation
+  on the pool path. Check member capacity before taking a slot and allow no
+  exit until all fields are set. `Fresh.model` in `src/jit_literal.zig`
+  supplies the constant fields. Update both backends and
+  `tests/native-literals.js` when a field is added to `Object`.
   Keep `Heap.literalBatch`, page metadata and the GC's release path in sync.
   The pool cursor equals the live slot count plus the free list length.
   Test mixed widths with `tests/record-widths.js`, `tests/record-growth.js`,
@@ -169,8 +172,11 @@ timing, so reproduce tier bugs with the default settings too.
   offset and flag helpers on `Object` in both native backends. Check dense
   arrays, arguments, bound functions and typed views separately.
 - `src/cli_allocator.zig` serves the command-line VM. Only its owner thread
-  can use the cache. Workers may return buffers on another thread, and must
-  finish before teardown. Embedders supply their own allocator.
+  takes blocks from the slabs. Workers may release them on another thread,
+  and must finish before teardown. `release` reads all free blocks. Call it
+  only where `Pages` returns memory. Embedders supply their own allocator.
+- `src/arena.zig` is for one thread. Use the standard arena if several
+  threads allocate from it at the same time.
 - An ordinary literal can carry a deferred array. Use `objects.own` for a
   script-visible descriptor. Before directly changing an arbitrary object's
   property store, call `materializeFields`. Treat a function's deferred

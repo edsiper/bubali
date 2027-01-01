@@ -152,7 +152,7 @@ pub fn dynamicFunction(vm: *VM, args: []const V, name: mem.Name, target: V) Erro
     try src.appendSlice(a, " {\n");
     if (args.len != 0) try src.appendSlice(a, try vm.string(args[args.len - 1]));
     try src.appendSlice(a, "\n}");
-    var arena = std.heap.ArenaAllocator.init(vm.heap.payloadAllocator());
+    var arena = @import("arena.zig").init(vm.heap.payloadAllocator());
     defer arena.deinit();
     const storage = arena.allocator();
     const source = try vm.dynamicSource(storage, try text.wtf8(a, src.items), false);

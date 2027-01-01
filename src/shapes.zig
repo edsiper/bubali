@@ -338,7 +338,7 @@ pub const Family = struct {
 };
 
 pub const Table = struct {
-    arena: std.heap.ArenaAllocator,
+    arena: @import("arena.zig"),
     families: std.ArrayList(*Family) = .empty,
     variants: std.ArrayList(*Layout) = .empty,
     root: Layout,

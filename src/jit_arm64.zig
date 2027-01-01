@@ -63,6 +63,11 @@ fn sliceOffset(comptime T: type, comptime field: []const u8) u32 {
     return @intCast(@intFromPtr(&@field(s, field)) - @intFromPtr(&s));
 }
 
+const Fresh = @import("jit_literal.zig").Fresh;
+const shapes = @import("shapes.zig");
+const rt = @import("vm.zig");
+const constructs = @import("jit_construct.zig");
+
 pub const Assembler = struct {
     // Field operations use x0 for both receiver and result.
     pub const ssa_preserves_receiver = false;
@@ -74,6 +79,7 @@ pub const Assembler = struct {
     barriers: lowering.Barriers = .{},
     ssa_pins: bool = false,
     single_realm: bool = false,
+    fresh: std.ArrayList(struct { at: u32, kind: Fresh }) = .empty,
     hooks: *const Hooks,
 
     pub fn position(self: *const Assembler) u32 {
@@ -215,6 +221,7 @@ pub const Assembler = struct {
         try self.word(0xd65f03c0);
         try self.cold.emit(self);
         try self.barriers.emit(self);
+        inline for (@typeInfo(Fresh).@"enum".field_names) |name| try self.allocateFresh(@field(Fresh, name));
         for (self.patches.items) |fixup| self.patch(fixup.at, if (fixup.target == bc.none) epilogue else offsets[fixup.target]);
     }
     pub fn jumpBack(self: *Assembler, target: u32) !void {
@@ -929,7 +936,6 @@ pub const Assembler = struct {
     // after compilation. Managed and fuel-limited frames never inline.
     pub fn guardInlineDepth(self: *Assembler, frames: u8, misses: *std.ArrayList(u32)) !void {
         if (frames < 2) return;
-        const rt = @import("vm.zig");
         const limit = @offsetOf(rt.Engine, "options") + @offsetOf(rt.Options, "max_call_depth");
         try self.memory(.ldr, 1, 23, @offsetOf(rt.Engine, "call_depth"));
         try self.word(0x91000021 | (@as(u32, frames) << 10)); // add x1,x1,#frames
@@ -1168,7 +1174,18 @@ pub const Assembler = struct {
         }
         try self.word(0xaa0003e4); // mov x4,x0
         try self.ssaLoad(input);
-        switch (fixed.input_guard) {
+        try self.guardInput(fixed.input_guard, misses);
+        try self.memory(.ldr, 1, 4, Object.values_offset);
+        try self.memory(.str, 0, 1, @intCast((target.names.len - 1) * 8));
+        try self.loadImm(1, @intFromPtr(target));
+        try self.memory(.str, 1, 4, layout);
+        try self.loadImm(1, target.id);
+        try self.memory(.strw, 1, 4, @offsetOf(Object, "shape"));
+    }
+
+    // Keep the tagged input in x0. Clobbers x1 and x2.
+    fn guardInput(self: *Assembler, check: @FieldType(@import("jit_transition.zig").Fixed, "input_guard"), misses: *std.ArrayList(u32)) !void {
+        switch (check) {
             .none => {},
             .number => {
                 try self.word(0xd370fc02); // lsr x2,x0,#48
@@ -1187,12 +1204,228 @@ pub const Assembler = struct {
                 try misses.append(self.allocator, try self.branch(.ne));
             },
         }
-        try self.memory(.ldr, 1, 4, Object.values_offset);
-        try self.memory(.str, 0, 1, @intCast((target.names.len - 1) * 8));
-        try self.loadImm(1, @intFromPtr(target));
-        try self.memory(.str, 1, 4, layout);
-        try self.loadImm(1, target.id);
-        try self.memory(.strw, 1, 4, @offsetOf(Object, "shape"));
+    }
+
+    fn missIf(self: *Assembler, misses: *std.ArrayList(u32), c: Cond) !void {
+        try misses.append(self.allocator, try self.branch(c));
+    }
+    fn heapAt(comptime name: []const u8) u32 {
+        return @offsetOf(rt.Engine, "heap") + @offsetOf(heap.Heap, name);
+    }
+
+    pub fn pendingCollection(self: *Assembler, misses: *std.ArrayList(u32)) !void {
+        inline for (.{ "gc_requested", "scratch_used" }) |flag| {
+            try self.memory(.ldrb, 3, 23, @offsetOf(rt.Engine, flag));
+            try self.cmpImm(3, 0);
+            try self.missIf(misses, .ne);
+        }
+        try self.memory(.ldr, 3, 23, heapAt("budget"));
+        try self.cmpImm(3, 0);
+        try self.missIf(misses, .ne);
+        inline for (.{ "external_since_gc", "live" }, .{ "byte_threshold", "threshold" }) |what, limit| {
+            try self.memory(.ldr, 3, 23, heapAt(what));
+            try self.memory(.ldr, 4, 23, heapAt(limit));
+            try self.cmp(3, 4);
+            try self.missIf(misses, .hs);
+        }
+    }
+
+    // x1 holds the operand and x2 the prototype of a receiver. Return the
+    // object in x4, or zero before any pool state changes. Uses x0..x11.
+    fn allocateFresh(self: *Assembler, comptime kind: Fresh) !void {
+        var used = false;
+        for (self.fresh.items) |site| if (site.kind == kind) {
+            self.patchCall(site.at, self.position());
+            used = true;
+        };
+        if (!used) return;
+        var misses: std.ArrayList(u32) = .empty;
+        defer misses.deinit(self.allocator);
+        try self.memory(.ldr, 3, 23, heapAt("budget"));
+        try self.cmpImm(3, 0);
+        try self.missIf(&misses, .ne);
+        if (kind == .record or kind == .pair) {
+            try self.memory(.ldr, 3, 1, @offsetOf(shapes.Layout, "wider"));
+            try self.cmpImm(3, 0);
+            try self.missIf(&misses, .ne);
+        }
+        try self.memory(.ldr, 5, 23, @offsetOf(rt.Engine, "realm"));
+        try self.memory(.ldr, 3, 23, heapAt("realm"));
+        try self.cmp(5, 3);
+        try self.missIf(&misses, .ne);
+        if (kind != .receiver) {
+            const proto: rt.Proto = if (kind == .array) .array else .object;
+            try self.memory(.ldr, 2, 5, @offsetOf(rt.Realm, "prototypes") + @as(u32, @backingInt(proto)) * @sizeOf(V));
+        }
+        try self.takeSlot(comptime kind.pool(), &misses);
+        try self.placeFresh(kind);
+        const members = heapAt("members") + sliceOffset(@FieldType(heap.Heap, "members"), "ptr");
+        try self.memory(.ldr, 3, 23, members);
+        try self.word(0xf8287864); // str x4,[x3,x8,lsl #3]
+        try self.word(0x91000508); // add x8,x8,#1
+        try self.memory(.str, 8, 23, heapAt("live"));
+        try self.loadImm(3, 1);
+        try self.memory(.strb, 3, 19, @offsetOf(rt.Frame, "needs_poll"));
+        try self.word(0xd65f03c0);
+        for (misses.items) |at| self.here(at);
+        try self.loadImm(4, 0);
+        try self.word(0xd65f03c0);
+    }
+
+    // Leave the first and last slot of a page to the allocator, which then
+    // maintains the page lists. x4 is the slot and x8 the live count.
+    fn takeSlot(self: *Assembler, comptime name: []const u8, misses: *std.ArrayList(u32)) !void {
+        const pool = @FieldType(heap.Heap, name);
+        try self.memory(.ldr, 8, 23, heapAt("live"));
+        try self.memory(.ldr, 3, 23, heapAt("members") + sliceOffset(@FieldType(heap.Heap, "members"), "len"));
+        try self.cmp(8, 3);
+        try self.missIf(misses, .hs);
+        try self.memory(.ldr, 6, 23, heapAt(name) + @offsetOf(pool, "available"));
+        try self.cmpImm(6, 0);
+        try self.missIf(misses, .eq);
+        try self.memory(.ldr, 9, 6, pool.pageField("used"));
+        try self.word(0xd100052a); // sub x10,x9,#1
+        try self.cmpImm(10, pool.slots_per_page - 2);
+        try self.missIf(misses, .hs);
+        try self.word(0x9100052b); // add x11,x9,#1
+        try self.memory(.str, 11, 6, pool.pageField("used"));
+        try self.memory(.ldr, 4, 6, pool.pageField("free"));
+        try self.cmpImm(4, 0);
+        const bump = try self.branch(.eq);
+        try self.memory(.ldr, 3, 4, 0);
+        try self.memory(.str, 3, 6, pool.pageField("free"));
+        try self.memory(.ldr, 3, 6, pool.pageField("holes"));
+        try self.word(0xd1000463); // sub x3,x3,#1
+        try self.memory(.str, 3, 6, pool.pageField("holes"));
+        const taken = try self.branch(.al);
+        // Without holes the live count is also the next index.
+        self.here(bump);
+        try self.loadImm(3, pool.slot_bytes);
+        try self.word(0x9b031924); // madd x4,x9,x3,x6
+        self.here(taken);
+    }
+
+    fn placeFresh(self: *Assembler, comptime kind: Fresh) !void {
+        const model = kind.model();
+        const flags = @offsetOf(Object, "array_flags");
+        comptime std.debug.assert(@offsetOf(Object, "header") == 0 and @sizeOf(@import("value.zig").Header) == 8);
+        comptime std.debug.assert(@offsetOf(Object, "flags") == flags + 2 and @offsetOf(Object, "data") == flags + 3);
+        try self.loadImm(3, std.mem.readInt(u64, std.mem.asBytes(&model.header), .little));
+        try self.memory(.str, 3, 4, 0);
+        try self.memory(.str, 5, 4, @offsetOf(Object, "realm"));
+        try self.memory(.str, 2, 4, @offsetOf(Object, "proto"));
+        const layout_at = @offsetOf(Object, "props") + @offsetOf(heap.Properties, "layout");
+        const storage_at = @offsetOf(Object, "props") + @offsetOf(heap.Properties, "storage");
+        if (kind == .array) {
+            // x1 is the length. All elements fit in the object.
+            const list = Object.items_offset + @offsetOf(std.ArrayList(V), "items");
+            try self.memory(.ldr, 3, 23, heapAt("shapes_table"));
+            try self.loadImm(0, @offsetOf(shapes.Table, "array_root"));
+            try self.word(0x8b000063); // add x3,x3,x0
+            try self.memory(.str, 3, 4, layout_at);
+            try self.word(0x91000083 | (@as(u32, Object.local_offset) << 10)); // add x3,x4,#local
+            try self.memory(.str, 3, 4, storage_at);
+            try self.memory(.str, 3, 4, list + sliceOffset([]V, "ptr"));
+            try self.memory(.str, 1, 4, list + sliceOffset([]V, "len"));
+            try self.memory(.strw, 1, 4, Object.lengthOffset());
+            try self.loadImm(3, shapes.inline_count);
+            try self.memory(.str, 3, 4, Object.items_offset + @offsetOf(std.ArrayList(V), "capacity"));
+            if (comptime Fresh.listLock()) |lock| try self.memory(.str, 31, 4, lock);
+            try self.loadImm(3, @backingInt(model.data.array.elements));
+            try self.memory(.strb, 3, 4, Object.elementsOffset());
+            try self.loadImm(3, shapes.array);
+        } else if (comptime kind.deferred()) {
+            try self.memory(.str, 31, 4, layout_at);
+            try self.memory(.str, 1, 4, storage_at);
+            try self.loadImm(3, model.shape);
+        } else {
+            try self.memory(.str, 1, 4, layout_at);
+            try self.word(0x91000083 | (Object.payloadOffset(.ordinary) << 10)); // add x3,x4,#fields
+            try self.memory(.str, 3, 4, storage_at);
+            try self.memory(.ldrw, 3, 1, @offsetOf(shapes.Layout, "id"));
+        }
+        try self.memory(.strw, 3, 4, @offsetOf(Object, "shape"));
+        try self.loadImm(3, std.mem.readInt(u32, std.mem.asBytes(&model)[flags..][0..4], .little));
+        try self.memory(.strw, 3, 4, flags);
+    }
+
+    /// x4 holds a fresh allocation while its fields are stored.
+    pub fn freshSlot(self: *Assembler, kind: Fresh, misses: *std.ArrayList(u32)) !void {
+        try self.fresh.append(self.allocator, .{ .at = self.position(), .kind = kind });
+        try self.word(0x94000000); // bl, patched after the epilogue
+        try self.cmpImm(4, 0);
+        try self.missIf(misses, .eq);
+    }
+    pub fn freshPoint(self: *Assembler, point: *const anyopaque) !void {
+        try self.ssaPoint(point);
+    }
+    pub fn freshCount(self: *Assembler, count_: u32) !void {
+        try self.loadImm(1, count_);
+    }
+    pub fn freshLayout(self: *Assembler, current: *const ?*shapes.Layout, misses: *std.ArrayList(u32)) !void {
+        try self.loadImm(3, @intFromPtr(current));
+        try self.memory(.ldr, 3, 3, 0);
+        try self.cmp(3, 1);
+        try self.missIf(misses, .ne);
+    }
+    pub fn freshFlag(self: *Assembler, flag: *const bool, misses: *std.ArrayList(u32)) !void {
+        try self.loadImm(3, @intFromPtr(flag));
+        try self.memory(.ldrb, 3, 3, 0);
+        try self.cmpImm(3, 0);
+        try self.missIf(misses, .ne);
+    }
+    pub fn freshUndefined(self: *Assembler, source: recovery.Source, misses: *std.ArrayList(u32)) !void {
+        try self.ssaLoad(source);
+        try self.word(0x91000000 | rn(21) | 3 | (@as(u32, V.undef.bits - V.no.bits) << 10)); // add x3,x21,#undefined
+        try self.cmp(0, 3);
+        try self.missIf(misses, .ne);
+    }
+    pub fn freshNumber(self: *Assembler, source: recovery.Source, small: bool, misses: *std.ArrayList(u32)) !void {
+        try self.ssaLoad(source);
+        try self.guardInput(if (small) .small else .number, misses);
+    }
+    pub fn freshField(self: *Assembler, base: u32, i: usize, source: recovery.Source) !void {
+        try self.ssaLoad(source);
+        try self.memory(.str, 0, 4, base + @as(u32, @intCast(i)) * @sizeOf(V));
+    }
+    pub fn freshValue(self: *Assembler) !void {
+        try self.word(0xaa0403e0); // mov x0,x4
+        try self.word(0xf2e00000 | (@as(u32, @backingInt(@import("value.zig").Tag.object)) << 5)); // movk x0,#tag,lsl #48
+    }
+
+    /// The receiver of a constructor whose body is part of the region. The
+    /// target guard proved the closure. Its prototype slot is live.
+    pub fn ssaReceiverRecord(self: *Assembler, live: u16, plan: *constructs.Inline, address: usize, misses: *std.ArrayList(u32)) !void {
+        const table = if (self.hooks.engine) |vm| (if (vm.heap.budget == null and !vm.options.profile) vm.heap.shapes_table else null) else null;
+        if (table == null or self.hooks.counters == null or self.hooks.tier_controls) return self.ssaLeaf(live, @intFromPtr(plan), address, misses);
+        const slot = @offsetOf(constructs.Program, "prototype");
+        var local: std.ArrayList(u32) = .empty;
+        defer local.deinit(self.allocator);
+        try self.pendingCollection(&local);
+        try self.ssaLoad(plan.callee);
+        try self.ssaPoint(&plan.program.instance);
+        try self.word(0xd340bc00); // untag the constructor
+        try self.memory(.ldr, 3, 0, Object.items_offset + @offsetOf(std.ArrayList(V), "items") + sliceOffset([]V, "len"));
+        try self.cmpImm(3, 0);
+        try self.missIf(&local, .ne);
+        try self.memory(.ldrw, 3, 1, slot + @offsetOf(constructs.Slot, "revision"));
+        try self.cmpImm(3, 0); // An unstamped slot proves nothing.
+        try self.missIf(&local, .eq);
+        try self.memory(.ldrw, 4, 0, @offsetOf(Object, "header") + @offsetOf(@import("value.zig").Header, "revision"));
+        try self.cmp(3, 4);
+        try self.missIf(&local, .ne);
+        try self.memory(.ldr, 3, 1, slot + @offsetOf(constructs.Slot, "address"));
+        try self.memory(.ldr, 2, 3, 0);
+        try self.word(0xd370fc43); // lsr x3,x2,#48
+        try self.cmpImm(3, @backingInt(@import("value.zig").Tag.object));
+        try self.missIf(&local, .ne);
+        try self.freshPoint(&table.?.root);
+        try self.freshSlot(.receiver, &local);
+        try self.freshValue();
+        const end = try self.branch(.al);
+        for (local.items) |at| self.here(at);
+        try self.ssaLeaf(live, @intFromPtr(plan), address, misses);
+        self.here(end);
     }
 
     // Keep x0 intact for the next operation. Only a successful arm
@@ -1445,7 +1678,6 @@ pub const Assembler = struct {
     // Nonobjects cannot be arrays. Dictionary receivers include
     // proxies, so keep their existing call and exception behavior.
     pub fn ssaIsArray(self: *Assembler, source: recovery.Source) !u32 {
-        const shapes = @import("shapes.zig");
         comptime std.debug.assert(shapes.dictionary == 0 and shapes.array == 1);
         try self.ssaLoad(source);
         const primitive = try self.guardLoadedObject();
@@ -2125,7 +2357,6 @@ pub const Assembler = struct {
     // The caller proved array layout. Only insert into spare, writable
     // storage under a live indexed-prototype protector.
     fn arrayWritable(self: *Assembler, misses: *std.ArrayList(u32)) !void {
-        const rt = @import("vm.zig");
         const Resize = @import("jit_indexed.zig").Resize;
         const a = self.allocator;
         try self.memory(.ldr, 1, 23, self.hooks.global.?.realm);

@@ -213,7 +213,7 @@ fn generate(c: *Compiler) E!void {
 fn compile(vm: *VM, instance: *store.Instance, f: *w.Function) !void {
     const m = instance.m;
     if (f.body.len == 0 or f.body.len > 32768 or (arm and f.locals.len + f.max_stack > 1024)) return;
-    var scratch = std.heap.ArenaAllocator.init(vm.a);
+    var scratch = @import("../arena.zig").init(vm.a);
     defer scratch.deinit();
     const a = scratch.allocator();
     var context = js.Context{ .vm = vm, .instance = instance };

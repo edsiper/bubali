@@ -8,12 +8,14 @@
 //! change freely in between, exactly as it can after a direct compilation.
 //! Only dependencies that retire an installed image need another check.
 const std = @import("std");
+const Arena = @import("arena.zig");
 const builtin = @import("builtin");
 const bc = @import("bytecode.zig");
 const rt = @import("vm.zig");
 const jit = @import("jit.zig");
 const shapes = @import("shapes.zig");
 const V = bc.Value;
+const Store = @import("heap.zig").Properties.Store;
 const Allocator = std.mem.Allocator;
 const Layout = shapes.Layout;
 const recovery = @import("jit_resume.zig");
@@ -88,8 +90,8 @@ const Fixed = struct { pc: bc.Index, value: indexed.Fixed };
 
 /// Working memory that the compiler thread keeps between jobs.
 const Scratch = struct {
-    emission: std.heap.ArenaAllocator.State = .init,
-    inlining: std.heap.ArenaAllocator.State = .init,
+    emission: Arena.State = .init,
+    inlining: Arena.State = .init,
 
     fn deinit(s: Scratch) void {
         s.emission.promote(Job.a).deinit();
@@ -390,6 +392,11 @@ pub const Job = struct {
         for (copy.insts, 0..) |*ins, i| {
             const pc: bc.Index = @intCast(i);
             if (ins.cache()) |site| ins.payload.property = try job.property(site, ins.e != 0, root);
+            if (ins.slot == .literal_store) {
+                const store = try job.one(Store, ins.payload.literal_store);
+                if (store.array_field.code != null) store.array_field.layout = try job.layout(store.array_field.layout);
+                ins.payload.literal_store = store;
+            }
             if (ins.callTarget()) |target| {
                 ins.payload.target = try job.reach(target, next, live);
                 if (root and target.owner != live.owner) try job.foreign.append(a, .{ .site = &live.insts[i], .target = target });
@@ -745,7 +752,7 @@ fn refers(comptime T: type) bool {
         .optional => |o| refers(o.child),
         .array => |x| refers(x.child),
         .@"struct" => |info| {
-            if (T == std.heap.ArenaAllocator or T == Allocator or info.layout == .@"packed") return false;
+            if (T == Arena or T == Allocator or info.layout == .@"packed") return false;
             if (T == bc.PrototypeCache or T == bc.GlobalCache or T == bc.PropertyCache or T == bc.Inst)
                 @compileError("an image cannot hold a copy of " ++ @typeName(T));
             inline for (info.field_names) |name| if (refers(@FieldType(T, name))) return true;

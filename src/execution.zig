@@ -2043,7 +2043,7 @@ fn evalSource(vm: *VM, input: V, caller: ?*Frame, direct: ?*bc.EvalScope, shadow
     defer vm.call_depth -= 1;
     var global_scope = bc.EvalScope{};
     const site = direct orelse &global_scope;
-    var arena = std.heap.ArenaAllocator.init(vm.heap.payloadAllocator());
+    var arena = @import("arena.zig").init(vm.heap.payloadAllocator());
     defer arena.deinit();
     const a = arena.allocator();
     const source = try text.wtf8(vm.temp(), input.bytes());

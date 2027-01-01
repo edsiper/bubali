@@ -97,7 +97,7 @@ fn deniedGlobals(options: rt.Options) u8 {
 pub fn save(vm: *VM, a: Allocator, shell: ?*Shell) Error![]u8 {
     try checkIdle(vm, shell);
     try vm.collect();
-    var scratch: std.heap.ArenaAllocator = .init(a);
+    var scratch: @import("arena.zig") = .init(a);
     defer scratch.deinit();
     var w = Writer{ .a = a, .scratch = scratch.allocator() };
     defer w.buf.deinit(a);
@@ -207,7 +207,7 @@ fn loadRoots(vm: *VM, r: *Reader, programs: *const Programs) Error!void {
 }
 
 fn decode(vm: *VM, r: *Reader, counter: u64, shell: ?*Shell) Error!void {
-    var scratch: std.heap.ArenaAllocator = .init(vm.a);
+    var scratch: @import("arena.zig") = .init(vm.a);
     defer scratch.deinit();
     var programs = Programs{ .scratch = scratch.allocator() };
     var fresh = try graph.Fresh.init(vm, programs.scratch, counter);

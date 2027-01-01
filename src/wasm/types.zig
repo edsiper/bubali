@@ -252,7 +252,7 @@ pub const Function = struct {
 };
 
 pub const Module = struct {
-    arena: std.heap.ArenaAllocator,
+    arena: @import("../arena.zig"),
     version: Version = .v3,
     source: Name,
     module_name: ?Name = null,

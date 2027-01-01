@@ -29,7 +29,7 @@ pub fn isFunction(v: V) bool {
 }
 
 pub const Instance = struct {
-    arena: std.heap.ArenaAllocator,
+    arena: @import("../arena.zig"),
     self: V = V.undef,
     owner: V,
     m: *w.Module,

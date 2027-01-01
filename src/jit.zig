@@ -259,7 +259,7 @@ fn testBranch(code: *const bc.Code, joins: []const bool, pc: usize) ?bc.Inst {
 // lists and facts die at publication. Lend each phase its own arena
 // with an empty cache slot while the compiler is using it.
 const Workspace = struct {
-    const Arena = std.heap.ArenaAllocator;
+    const Arena = @import("arena.zig");
     const Phase = enum { emission, analysis };
     const emission_limit = 256 * 1024;
     const analysis_limit = 192 * 1024;
@@ -746,8 +746,8 @@ pub fn compile(a: Allocator, code: *const bc.Code, tier: bc.Tier, hooks: *const 
             specialized += 1;
             continue;
         }
-        if (builtin.cpu.arch == .x86_64 and tier == .optimized and ins.op == .object and try as.objectLiteral(code, ins, pc)) {
-            @memset(known, false);
+        if (tier == .optimized and (ins.op == .object or ins.op == .array) and try @import("jit_literal.zig").emit(&as, code, ins, pc)) {
+            known[ins.a] = false;
             specialized += 1;
             continue;
         }
@@ -1423,7 +1423,7 @@ pub fn compile(a: Allocator, code: *const bc.Code, tier: bc.Tier, hooks: *const 
 pub fn compileCallback(a: Allocator, code: *const bc.Code, reduce: bool, hooks: *const Hooks) Error!?bc.Image {
     if (comptime !bc.supported) return null;
     const plan = LoopPlan.callback(code, reduce) orelse return null;
-    var arena = std.heap.ArenaAllocator.init(a);
+    var arena = @import("arena.zig").init(a);
     defer arena.deinit();
     const offsets = try a.alloc(u32, 2);
     errdefer a.free(offsets);

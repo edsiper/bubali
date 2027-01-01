@@ -1,0 +1,1440 @@
+{"app": "deltablue", "trial": 0, "engine": "d8", "wall_ns": 62314836, "cpu_us": 100188, "signature": "DeltaBlue"}
+{"app": "deltablue", "trial": 0, "engine": "bubali", "wall_ns": 128291489, "cpu_us": 128143, "signature": "DeltaBlue"}
+{"app": "deltablue", "trial": 0, "engine": "previous", "wall_ns": 132340602, "cpu_us": 132191, "signature": "DeltaBlue"}
+{"app": "typescript", "trial": 0, "engine": "previous", "wall_ns": 369461070, "cpu_us": 369254, "signature": "-179435058:-1274887809"}
+{"app": "typescript", "trial": 0, "engine": "d8", "wall_ns": 165229868, "cpu_us": 311070, "signature": "-179435058:-1274887809"}
+{"app": "typescript", "trial": 0, "engine": "bubali", "wall_ns": 361361190, "cpu_us": 361078, "signature": "-179435058:-1274887809"}
+{"app": "lodash", "trial": 0, "engine": "bubali", "wall_ns": 107001045, "cpu_us": 106793, "signature": "-1414310113:-294773904"}
+{"app": "lodash", "trial": 0, "engine": "previous", "wall_ns": 109173223, "cpu_us": 109046, "signature": "-1414310113:-294773904"}
+{"app": "lodash", "trial": 0, "engine": "d8", "wall_ns": 79417666, "cpu_us": 96709, "signature": "-1414310113:-294773904"}
+{"app": "richards", "trial": 0, "engine": "previous", "wall_ns": 275131917, "cpu_us": 274682, "signature": "Richards"}
+{"app": "richards", "trial": 0, "engine": "d8", "wall_ns": 214009234, "cpu_us": 226602, "signature": "Richards"}
+{"app": "richards", "trial": 0, "engine": "bubali", "wall_ns": 273100642, "cpu_us": 273001, "signature": "Richards"}
+{"app": "prettier", "trial": 0, "engine": "previous", "wall_ns": 268802693, "cpu_us": 268408, "signature": "-1452733654:-1509353790"}
+{"app": "prettier", "trial": 0, "engine": "bubali", "wall_ns": 265131117, "cpu_us": 264893, "signature": "-1452733654:-1509353790"}
+{"app": "prettier", "trial": 0, "engine": "d8", "wall_ns": 105784747, "cpu_us": 199341, "signature": "-1452733654:-1509353790"}
+{"app": "react", "trial": 0, "engine": "bubali", "wall_ns": 76732638, "cpu_us": 76557, "signature": "-15531571:1307342115"}
+{"app": "react", "trial": 0, "engine": "previous", "wall_ns": 80690560, "cpu_us": 80538, "signature": "-15531571:1307342115"}
+{"app": "react", "trial": 0, "engine": "d8", "wall_ns": 31470158, "cpu_us": 51456, "signature": "-15531571:1307342115"}
+{"app": "mustache", "trial": 0, "engine": "previous", "wall_ns": 54611548, "cpu_us": 54254, "signature": "-830198466:1988201127"}
+{"app": "mustache", "trial": 0, "engine": "bubali", "wall_ns": 54172496, "cpu_us": 54037, "signature": "-830198466:1988201127"}
+{"app": "mustache", "trial": 0, "engine": "d8", "wall_ns": 43913934, "cpu_us": 50401, "signature": "-830198466:1988201127"}
+{"app": "acorn", "trial": 0, "engine": "d8", "wall_ns": 62437224, "cpu_us": 149888, "signature": "217748:29359:-402920651"}
+{"app": "acorn", "trial": 0, "engine": "previous", "wall_ns": 196889912, "cpu_us": 196710, "signature": "217748:29359:-402920651"}
+{"app": "acorn", "trial": 0, "engine": "bubali", "wall_ns": 200377865, "cpu_us": 200164, "signature": "217748:29359:-402920651"}
+{"app": "pako", "trial": 0, "engine": "d8", "wall_ns": 83395095, "cpu_us": 122983, "signature": "714798:716570"}
+{"app": "pako", "trial": 0, "engine": "previous", "wall_ns": 166264416, "cpu_us": 166079, "signature": "714798:716570"}
+{"app": "pako", "trial": 0, "engine": "bubali", "wall_ns": 162690813, "cpu_us": 162459, "signature": "714798:716570"}
+{"app": "handlebars", "trial": 0, "engine": "d8", "wall_ns": 62388834, "cpu_us": 71546, "signature": "-830198466:1988201127"}
+{"app": "handlebars", "trial": 0, "engine": "bubali", "wall_ns": 114156526, "cpu_us": 114069, "signature": "-830198466:1988201127"}
+{"app": "handlebars", "trial": 0, "engine": "previous", "wall_ns": 116397414, "cpu_us": 116313, "signature": "-830198466:1988201127"}
+{"app": "marked", "trial": 0, "engine": "d8", "wall_ns": 63899353, "cpu_us": 111072, "signature": "-1035506818:909171635"}
+{"app": "marked", "trial": 0, "engine": "bubali", "wall_ns": 158414875, "cpu_us": 158094, "signature": "-1035506818:909171635"}
+{"app": "marked", "trial": 0, "engine": "previous", "wall_ns": 164141640, "cpu_us": 163973, "signature": "-1035506818:909171635"}
+{"app": "babel", "trial": 0, "engine": "previous", "wall_ns": 435022516, "cpu_us": 434800, "signature": "-576590815:42365334"}
+{"app": "babel", "trial": 0, "engine": "d8", "wall_ns": 174406014, "cpu_us": 298072, "signature": "-576590815:42365334"}
+{"app": "babel", "trial": 0, "engine": "bubali", "wall_ns": 433942423, "cpu_us": 432849, "signature": "-576590815:42365334"}
+{"app": "splay", "trial": 0, "engine": "previous", "wall_ns": 130443008, "cpu_us": 130152, "signature": "Splay:8000:3990007"}
+{"app": "splay", "trial": 0, "engine": "bubali", "wall_ns": 120408485, "cpu_us": 120166, "signature": "Splay:8000:3990007"}
+{"app": "splay", "trial": 0, "engine": "d8", "wall_ns": 105004496, "cpu_us": 286892, "signature": "Splay:8000:3990007"}
+{"app": "raytrace", "trial": 0, "engine": "previous", "wall_ns": 118482177, "cpu_us": 118301, "signature": "RayTrace"}
+{"app": "raytrace", "trial": 0, "engine": "d8", "wall_ns": 56845001, "cpu_us": 79472, "signature": "RayTrace"}
+{"app": "raytrace", "trial": 0, "engine": "bubali", "wall_ns": 115988838, "cpu_us": 115693, "signature": "RayTrace"}
+{"app": "navier-stokes", "trial": 0, "engine": "previous", "wall_ns": 100869562, "cpu_us": 100475, "signature": "NavierStokes:71:2836441"}
+{"app": "navier-stokes", "trial": 0, "engine": "d8", "wall_ns": 142983224, "cpu_us": 166327, "signature": "NavierStokes:71:2836441"}
+{"app": "navier-stokes", "trial": 0, "engine": "bubali", "wall_ns": 99267632, "cpu_us": 99128, "signature": "NavierStokes:71:2836441"}
+{"app": "raytrace", "trial": 1, "engine": "previous", "wall_ns": 117645511, "cpu_us": 117453, "signature": "RayTrace"}
+{"app": "raytrace", "trial": 1, "engine": "d8", "wall_ns": 57142288, "cpu_us": 82290, "signature": "RayTrace"}
+{"app": "raytrace", "trial": 1, "engine": "bubali", "wall_ns": 115693175, "cpu_us": 115581, "signature": "RayTrace"}
+{"app": "typescript", "trial": 1, "engine": "previous", "wall_ns": 368661793, "cpu_us": 368160, "signature": "-179435058:-1274887809"}
+{"app": "typescript", "trial": 1, "engine": "d8", "wall_ns": 170745939, "cpu_us": 314810, "signature": "-179435058:-1274887809"}
+{"app": "typescript", "trial": 1, "engine": "bubali", "wall_ns": 361377250, "cpu_us": 361142, "signature": "-179435058:-1274887809"}
+{"app": "pako", "trial": 1, "engine": "bubali", "wall_ns": 163161525, "cpu_us": 162927, "signature": "714798:716570"}
+{"app": "pako", "trial": 1, "engine": "d8", "wall_ns": 81513642, "cpu_us": 121937, "signature": "714798:716570"}
+{"app": "pako", "trial": 1, "engine": "previous", "wall_ns": 165349462, "cpu_us": 165180, "signature": "714798:716570"}
+{"app": "handlebars", "trial": 1, "engine": "d8", "wall_ns": 63070441, "cpu_us": 71033, "signature": "-830198466:1988201127"}
+{"app": "handlebars", "trial": 1, "engine": "previous", "wall_ns": 114518164, "cpu_us": 114035, "signature": "-830198466:1988201127"}
+{"app": "handlebars", "trial": 1, "engine": "bubali", "wall_ns": 113098255, "cpu_us": 112994, "signature": "-830198466:1988201127"}
+{"app": "lodash", "trial": 1, "engine": "previous", "wall_ns": 107114749, "cpu_us": 106957, "signature": "-1414310113:-294773904"}
+{"app": "lodash", "trial": 1, "engine": "bubali", "wall_ns": 106142337, "cpu_us": 106008, "signature": "-1414310113:-294773904"}
+{"app": "lodash", "trial": 1, "engine": "d8", "wall_ns": 78664927, "cpu_us": 96059, "signature": "-1414310113:-294773904"}
+{"app": "richards", "trial": 1, "engine": "previous", "wall_ns": 272531917, "cpu_us": 272311, "signature": "Richards"}
+{"app": "richards", "trial": 1, "engine": "bubali", "wall_ns": 273072050, "cpu_us": 272390, "signature": "Richards"}
+{"app": "richards", "trial": 1, "engine": "d8", "wall_ns": 212276609, "cpu_us": 223863, "signature": "Richards"}
+{"app": "prettier", "trial": 1, "engine": "d8", "wall_ns": 107672553, "cpu_us": 198617, "signature": "-1452733654:-1509353790"}
+{"app": "prettier", "trial": 1, "engine": "previous", "wall_ns": 266637960, "cpu_us": 266441, "signature": "-1452733654:-1509353790"}
+{"app": "prettier", "trial": 1, "engine": "bubali", "wall_ns": 262330001, "cpu_us": 262091, "signature": "-1452733654:-1509353790"}
+{"app": "navier-stokes", "trial": 1, "engine": "previous", "wall_ns": 101102408, "cpu_us": 100744, "signature": "NavierStokes:71:2836441"}
+{"app": "navier-stokes", "trial": 1, "engine": "bubali", "wall_ns": 99319759, "cpu_us": 99156, "signature": "NavierStokes:71:2836441"}
+{"app": "navier-stokes", "trial": 1, "engine": "d8", "wall_ns": 144085639, "cpu_us": 168162, "signature": "NavierStokes:71:2836441"}
+{"app": "splay", "trial": 1, "engine": "bubali", "wall_ns": 121989306, "cpu_us": 121811, "signature": "Splay:8000:3990007"}
+{"app": "splay", "trial": 1, "engine": "d8", "wall_ns": 102604602, "cpu_us": 263456, "signature": "Splay:8000:3990007"}
+{"app": "splay", "trial": 1, "engine": "previous", "wall_ns": 128514787, "cpu_us": 128308, "signature": "Splay:8000:3990007"}
+{"app": "marked", "trial": 1, "engine": "bubali", "wall_ns": 162246582, "cpu_us": 162064, "signature": "-1035506818:909171635"}
+{"app": "marked", "trial": 1, "engine": "previous", "wall_ns": 163702348, "cpu_us": 163472, "signature": "-1035506818:909171635"}
+{"app": "marked", "trial": 1, "engine": "d8", "wall_ns": 65160796, "cpu_us": 113072, "signature": "-1035506818:909171635"}
+{"app": "deltablue", "trial": 1, "engine": "bubali", "wall_ns": 127599593, "cpu_us": 127124, "signature": "DeltaBlue"}
+{"app": "deltablue", "trial": 1, "engine": "previous", "wall_ns": 133758808, "cpu_us": 133560, "signature": "DeltaBlue"}
+{"app": "deltablue", "trial": 1, "engine": "d8", "wall_ns": 51485013, "cpu_us": 89746, "signature": "DeltaBlue"}
+{"app": "mustache", "trial": 1, "engine": "previous", "wall_ns": 54753164, "cpu_us": 54632, "signature": "-830198466:1988201127"}
+{"app": "mustache", "trial": 1, "engine": "bubali", "wall_ns": 54883077, "cpu_us": 54686, "signature": "-830198466:1988201127"}
+{"app": "mustache", "trial": 1, "engine": "d8", "wall_ns": 43459844, "cpu_us": 50343, "signature": "-830198466:1988201127"}
+{"app": "react", "trial": 1, "engine": "previous", "wall_ns": 80067884, "cpu_us": 79970, "signature": "-15531571:1307342115"}
+{"app": "react", "trial": 1, "engine": "bubali", "wall_ns": 74167844, "cpu_us": 74032, "signature": "-15531571:1307342115"}
+{"app": "react", "trial": 1, "engine": "d8", "wall_ns": 32980768, "cpu_us": 53822, "signature": "-15531571:1307342115"}
+{"app": "babel", "trial": 1, "engine": "d8", "wall_ns": 176677738, "cpu_us": 298459, "signature": "-576590815:42365334"}
+{"app": "babel", "trial": 1, "engine": "previous", "wall_ns": 438954960, "cpu_us": 438679, "signature": "-576590815:42365334"}
+{"app": "babel", "trial": 1, "engine": "bubali", "wall_ns": 432335032, "cpu_us": 432064, "signature": "-576590815:42365334"}
+{"app": "acorn", "trial": 1, "engine": "bubali", "wall_ns": 200930399, "cpu_us": 200630, "signature": "217748:29359:-402920651"}
+{"app": "acorn", "trial": 1, "engine": "d8", "wall_ns": 66725736, "cpu_us": 154420, "signature": "217748:29359:-402920651"}
+{"app": "acorn", "trial": 1, "engine": "previous", "wall_ns": 199815612, "cpu_us": 199276, "signature": "217748:29359:-402920651"}
+{"app": "deltablue", "trial": 2, "engine": "previous", "wall_ns": 134278131, "cpu_us": 134121, "signature": "DeltaBlue"}
+{"app": "deltablue", "trial": 2, "engine": "bubali", "wall_ns": 127138078, "cpu_us": 127016, "signature": "DeltaBlue"}
+{"app": "deltablue", "trial": 2, "engine": "d8", "wall_ns": 52178792, "cpu_us": 89048, "signature": "DeltaBlue"}
+{"app": "splay", "trial": 2, "engine": "previous", "wall_ns": 129287996, "cpu_us": 129160, "signature": "Splay:8000:3990007"}
+{"app": "splay", "trial": 2, "engine": "bubali", "wall_ns": 121661281, "cpu_us": 121427, "signature": "Splay:8000:3990007"}
+{"app": "splay", "trial": 2, "engine": "d8", "wall_ns": 102324246, "cpu_us": 276920, "signature": "Splay:8000:3990007"}
+{"app": "pako", "trial": 2, "engine": "bubali", "wall_ns": 163772199, "cpu_us": 163583, "signature": "714798:716570"}
+{"app": "pako", "trial": 2, "engine": "previous", "wall_ns": 167717908, "cpu_us": 167497, "signature": "714798:716570"}
+{"app": "pako", "trial": 2, "engine": "d8", "wall_ns": 87559124, "cpu_us": 125652, "signature": "714798:716570"}
+{"app": "raytrace", "trial": 2, "engine": "bubali", "wall_ns": 121170463, "cpu_us": 120989, "signature": "RayTrace"}
+{"app": "raytrace", "trial": 2, "engine": "previous", "wall_ns": 120515125, "cpu_us": 120351, "signature": "RayTrace"}
+{"app": "raytrace", "trial": 2, "engine": "d8", "wall_ns": 55004775, "cpu_us": 78504, "signature": "RayTrace"}
+{"app": "prettier", "trial": 2, "engine": "d8", "wall_ns": 106683130, "cpu_us": 205663, "signature": "-1452733654:-1509353790"}
+{"app": "prettier", "trial": 2, "engine": "previous", "wall_ns": 267873152, "cpu_us": 267666, "signature": "-1452733654:-1509353790"}
+{"app": "prettier", "trial": 2, "engine": "bubali", "wall_ns": 265733175, "cpu_us": 265307, "signature": "-1452733654:-1509353790"}
+{"app": "mustache", "trial": 2, "engine": "previous", "wall_ns": 56137937, "cpu_us": 55988, "signature": "-830198466:1988201127"}
+{"app": "mustache", "trial": 2, "engine": "bubali", "wall_ns": 54152128, "cpu_us": 54052, "signature": "-830198466:1988201127"}
+{"app": "mustache", "trial": 2, "engine": "d8", "wall_ns": 44795965, "cpu_us": 51412, "signature": "-830198466:1988201127"}
+{"app": "babel", "trial": 2, "engine": "d8", "wall_ns": 174972355, "cpu_us": 298787, "signature": "-576590815:42365334"}
+{"app": "babel", "trial": 2, "engine": "bubali", "wall_ns": 432931469, "cpu_us": 431938, "signature": "-576590815:42365334"}
+{"app": "babel", "trial": 2, "engine": "previous", "wall_ns": 436451723, "cpu_us": 435881, "signature": "-576590815:42365334"}
+{"app": "navier-stokes", "trial": 2, "engine": "bubali", "wall_ns": 100126129, "cpu_us": 99959, "signature": "NavierStokes:71:2836441"}
+{"app": "navier-stokes", "trial": 2, "engine": "d8", "wall_ns": 143349370, "cpu_us": 167575, "signature": "NavierStokes:71:2836441"}
+{"app": "navier-stokes", "trial": 2, "engine": "previous", "wall_ns": 99194475, "cpu_us": 99079, "signature": "NavierStokes:71:2836441"}
+{"app": "typescript", "trial": 2, "engine": "d8", "wall_ns": 163254488, "cpu_us": 302021, "signature": "-179435058:-1274887809"}
+{"app": "typescript", "trial": 2, "engine": "previous", "wall_ns": 367904345, "cpu_us": 367347, "signature": "-179435058:-1274887809"}
+{"app": "typescript", "trial": 2, "engine": "bubali", "wall_ns": 364605256, "cpu_us": 364318, "signature": "-179435058:-1274887809"}
+{"app": "lodash", "trial": 2, "engine": "d8", "wall_ns": 77750093, "cpu_us": 95241, "signature": "-1414310113:-294773904"}
+{"app": "lodash", "trial": 2, "engine": "previous", "wall_ns": 108325866, "cpu_us": 108113, "signature": "-1414310113:-294773904"}
+{"app": "lodash", "trial": 2, "engine": "bubali", "wall_ns": 106392676, "cpu_us": 106222, "signature": "-1414310113:-294773904"}
+{"app": "handlebars", "trial": 2, "engine": "bubali", "wall_ns": 112987387, "cpu_us": 112621, "signature": "-830198466:1988201127"}
+{"app": "handlebars", "trial": 2, "engine": "d8", "wall_ns": 64379542, "cpu_us": 72884, "signature": "-830198466:1988201127"}
+{"app": "handlebars", "trial": 2, "engine": "previous", "wall_ns": 115079735, "cpu_us": 114962, "signature": "-830198466:1988201127"}
+{"app": "richards", "trial": 2, "engine": "d8", "wall_ns": 210029210, "cpu_us": 225132, "signature": "Richards"}
+{"app": "richards", "trial": 2, "engine": "bubali", "wall_ns": 271669613, "cpu_us": 271565, "signature": "Richards"}
+{"app": "richards", "trial": 2, "engine": "previous", "wall_ns": 273378153, "cpu_us": 273177, "signature": "Richards"}
+{"app": "acorn", "trial": 2, "engine": "bubali", "wall_ns": 199004493, "cpu_us": 198417, "signature": "217748:29359:-402920651"}
+{"app": "acorn", "trial": 2, "engine": "previous", "wall_ns": 199419630, "cpu_us": 199193, "signature": "217748:29359:-402920651"}
+{"app": "acorn", "trial": 2, "engine": "d8", "wall_ns": 65317209, "cpu_us": 150959, "signature": "217748:29359:-402920651"}
+{"app": "react", "trial": 2, "engine": "d8", "wall_ns": 31019104, "cpu_us": 49138, "signature": "-15531571:1307342115"}
+{"app": "react", "trial": 2, "engine": "previous", "wall_ns": 80366674, "cpu_us": 80238, "signature": "-15531571:1307342115"}
+{"app": "react", "trial": 2, "engine": "bubali", "wall_ns": 76370931, "cpu_us": 76233, "signature": "-15531571:1307342115"}
+{"app": "marked", "trial": 2, "engine": "previous", "wall_ns": 165087853, "cpu_us": 164920, "signature": "-1035506818:909171635"}
+{"app": "marked", "trial": 2, "engine": "bubali", "wall_ns": 161022408, "cpu_us": 160893, "signature": "-1035506818:909171635"}
+{"app": "marked", "trial": 2, "engine": "d8", "wall_ns": 65232830, "cpu_us": 110979, "signature": "-1035506818:909171635"}
+{"app": "react", "trial": 3, "engine": "d8", "wall_ns": 31994881, "cpu_us": 49086, "signature": "-15531571:1307342115"}
+{"app": "react", "trial": 3, "engine": "bubali", "wall_ns": 74103955, "cpu_us": 73969, "signature": "-15531571:1307342115"}
+{"app": "react", "trial": 3, "engine": "previous", "wall_ns": 82237618, "cpu_us": 82137, "signature": "-15531571:1307342115"}
+{"app": "lodash", "trial": 3, "engine": "bubali", "wall_ns": 106105838, "cpu_us": 105949, "signature": "-1414310113:-294773904"}
+{"app": "lodash", "trial": 3, "engine": "previous", "wall_ns": 107676020, "cpu_us": 107526, "signature": "-1414310113:-294773904"}
+{"app": "lodash", "trial": 3, "engine": "d8", "wall_ns": 77719666, "cpu_us": 95305, "signature": "-1414310113:-294773904"}
+{"app": "richards", "trial": 3, "engine": "bubali", "wall_ns": 272226425, "cpu_us": 272115, "signature": "Richards"}
+{"app": "richards", "trial": 3, "engine": "d8", "wall_ns": 209687991, "cpu_us": 222241, "signature": "Richards"}
+{"app": "richards", "trial": 3, "engine": "previous", "wall_ns": 271612476, "cpu_us": 271389, "signature": "Richards"}
+{"app": "marked", "trial": 3, "engine": "previous", "wall_ns": 167321596, "cpu_us": 167175, "signature": "-1035506818:909171635"}
+{"app": "marked", "trial": 3, "engine": "d8", "wall_ns": 65573739, "cpu_us": 113112, "signature": "-1035506818:909171635"}
+{"app": "marked", "trial": 3, "engine": "bubali", "wall_ns": 159691426, "cpu_us": 159556, "signature": "-1035506818:909171635"}
+{"app": "handlebars", "trial": 3, "engine": "previous", "wall_ns": 116723654, "cpu_us": 116583, "signature": "-830198466:1988201127"}
+{"app": "handlebars", "trial": 3, "engine": "bubali", "wall_ns": 115185604, "cpu_us": 115026, "signature": "-830198466:1988201127"}
+{"app": "handlebars", "trial": 3, "engine": "d8", "wall_ns": 62045390, "cpu_us": 70133, "signature": "-830198466:1988201127"}
+{"app": "babel", "trial": 3, "engine": "previous", "wall_ns": 436576165, "cpu_us": 436177, "signature": "-576590815:42365334"}
+{"app": "babel", "trial": 3, "engine": "bubali", "wall_ns": 431885520, "cpu_us": 431625, "signature": "-576590815:42365334"}
+{"app": "babel", "trial": 3, "engine": "d8", "wall_ns": 175613696, "cpu_us": 299187, "signature": "-576590815:42365334"}
+{"app": "prettier", "trial": 3, "engine": "bubali", "wall_ns": 263247158, "cpu_us": 263062, "signature": "-1452733654:-1509353790"}
+{"app": "prettier", "trial": 3, "engine": "d8", "wall_ns": 113645690, "cpu_us": 215095, "signature": "-1452733654:-1509353790"}
+{"app": "prettier", "trial": 3, "engine": "previous", "wall_ns": 267409674, "cpu_us": 267190, "signature": "-1452733654:-1509353790"}
+{"app": "mustache", "trial": 3, "engine": "previous", "wall_ns": 56317643, "cpu_us": 56099, "signature": "-830198466:1988201127"}
+{"app": "mustache", "trial": 3, "engine": "bubali", "wall_ns": 54538702, "cpu_us": 54455, "signature": "-830198466:1988201127"}
+{"app": "mustache", "trial": 3, "engine": "d8", "wall_ns": 42278391, "cpu_us": 49593, "signature": "-830198466:1988201127"}
+{"app": "deltablue", "trial": 3, "engine": "bubali", "wall_ns": 126551210, "cpu_us": 126418, "signature": "DeltaBlue"}
+{"app": "deltablue", "trial": 3, "engine": "previous", "wall_ns": 137198951, "cpu_us": 136669, "signature": "DeltaBlue"}
+{"app": "deltablue", "trial": 3, "engine": "d8", "wall_ns": 54044807, "cpu_us": 84712, "signature": "DeltaBlue"}
+{"app": "typescript", "trial": 3, "engine": "bubali", "wall_ns": 360939511, "cpu_us": 360723, "signature": "-179435058:-1274887809"}
+{"app": "typescript", "trial": 3, "engine": "d8", "wall_ns": 172112298, "cpu_us": 318739, "signature": "-179435058:-1274887809"}
+{"app": "typescript", "trial": 3, "engine": "previous", "wall_ns": 367297498, "cpu_us": 367061, "signature": "-179435058:-1274887809"}
+{"app": "raytrace", "trial": 3, "engine": "bubali", "wall_ns": 116842217, "cpu_us": 116474, "signature": "RayTrace"}
+{"app": "raytrace", "trial": 3, "engine": "d8", "wall_ns": 55217713, "cpu_us": 79337, "signature": "RayTrace"}
+{"app": "raytrace", "trial": 3, "engine": "previous", "wall_ns": 121521159, "cpu_us": 121412, "signature": "RayTrace"}
+{"app": "navier-stokes", "trial": 3, "engine": "previous", "wall_ns": 98841985, "cpu_us": 98717, "signature": "NavierStokes:71:2836441"}
+{"app": "navier-stokes", "trial": 3, "engine": "d8", "wall_ns": 142805221, "cpu_us": 163470, "signature": "NavierStokes:71:2836441"}
+{"app": "navier-stokes", "trial": 3, "engine": "bubali", "wall_ns": 98955488, "cpu_us": 98773, "signature": "NavierStokes:71:2836441"}
+{"app": "pako", "trial": 3, "engine": "d8", "wall_ns": 80403653, "cpu_us": 121521, "signature": "714798:716570"}
+{"app": "pako", "trial": 3, "engine": "previous", "wall_ns": 165941922, "cpu_us": 165770, "signature": "714798:716570"}
+{"app": "pako", "trial": 3, "engine": "bubali", "wall_ns": 163170772, "cpu_us": 162798, "signature": "714798:716570"}
+{"app": "splay", "trial": 3, "engine": "bubali", "wall_ns": 123387123, "cpu_us": 123181, "signature": "Splay:8000:3990007"}
+{"app": "splay", "trial": 3, "engine": "previous", "wall_ns": 126736827, "cpu_us": 126516, "signature": "Splay:8000:3990007"}
+{"app": "splay", "trial": 3, "engine": "d8", "wall_ns": 102340326, "cpu_us": 260960, "signature": "Splay:8000:3990007"}
+{"app": "acorn", "trial": 3, "engine": "d8", "wall_ns": 64118724, "cpu_us": 149176, "signature": "217748:29359:-402920651"}
+{"app": "acorn", "trial": 3, "engine": "previous", "wall_ns": 200431865, "cpu_us": 200240, "signature": "217748:29359:-402920651"}
+{"app": "acorn", "trial": 3, "engine": "bubali", "wall_ns": 197437428, "cpu_us": 197252, "signature": "217748:29359:-402920651"}
+{"app": "raytrace", "trial": 4, "engine": "d8", "wall_ns": 55662216, "cpu_us": 78340, "signature": "RayTrace"}
+{"app": "raytrace", "trial": 4, "engine": "bubali", "wall_ns": 117813335, "cpu_us": 117348, "signature": "RayTrace"}
+{"app": "raytrace", "trial": 4, "engine": "previous", "wall_ns": 118964100, "cpu_us": 118853, "signature": "RayTrace"}
+{"app": "babel", "trial": 4, "engine": "d8", "wall_ns": 176228037, "cpu_us": 300997, "signature": "-576590815:42365334"}
+{"app": "babel", "trial": 4, "engine": "bubali", "wall_ns": 430216104, "cpu_us": 430011, "signature": "-576590815:42365334"}
+{"app": "babel", "trial": 4, "engine": "previous", "wall_ns": 437679912, "cpu_us": 437208, "signature": "-576590815:42365334"}
+{"app": "prettier", "trial": 4, "engine": "bubali", "wall_ns": 264425315, "cpu_us": 264187, "signature": "-1452733654:-1509353790"}
+{"app": "prettier", "trial": 4, "engine": "previous", "wall_ns": 267486538, "cpu_us": 267235, "signature": "-1452733654:-1509353790"}
+{"app": "prettier", "trial": 4, "engine": "d8", "wall_ns": 107849364, "cpu_us": 200819, "signature": "-1452733654:-1509353790"}
+{"app": "marked", "trial": 4, "engine": "previous", "wall_ns": 164977967, "cpu_us": 164651, "signature": "-1035506818:909171635"}
+{"app": "marked", "trial": 4, "engine": "d8", "wall_ns": 64618960, "cpu_us": 111316, "signature": "-1035506818:909171635"}
+{"app": "marked", "trial": 4, "engine": "bubali", "wall_ns": 160251635, "cpu_us": 160086, "signature": "-1035506818:909171635"}
+{"app": "pako", "trial": 4, "engine": "bubali", "wall_ns": 165495285, "cpu_us": 165326, "signature": "714798:716570"}
+{"app": "pako", "trial": 4, "engine": "previous", "wall_ns": 166586859, "cpu_us": 166445, "signature": "714798:716570"}
+{"app": "pako", "trial": 4, "engine": "d8", "wall_ns": 84076551, "cpu_us": 120451, "signature": "714798:716570"}
+{"app": "lodash", "trial": 4, "engine": "previous", "wall_ns": 107822324, "cpu_us": 107666, "signature": "-1414310113:-294773904"}
+{"app": "lodash", "trial": 4, "engine": "d8", "wall_ns": 77265075, "cpu_us": 93760, "signature": "-1414310113:-294773904"}
+{"app": "lodash", "trial": 4, "engine": "bubali", "wall_ns": 106370424, "cpu_us": 106211, "signature": "-1414310113:-294773904"}
+{"app": "handlebars", "trial": 4, "engine": "bubali", "wall_ns": 113276128, "cpu_us": 112887, "signature": "-830198466:1988201127"}
+{"app": "handlebars", "trial": 4, "engine": "previous", "wall_ns": 117310092, "cpu_us": 117180, "signature": "-830198466:1988201127"}
+{"app": "handlebars", "trial": 4, "engine": "d8", "wall_ns": 61214595, "cpu_us": 70479, "signature": "-830198466:1988201127"}
+{"app": "typescript", "trial": 4, "engine": "d8", "wall_ns": 171185492, "cpu_us": 316340, "signature": "-179435058:-1274887809"}
+{"app": "typescript", "trial": 4, "engine": "previous", "wall_ns": 370467144, "cpu_us": 370269, "signature": "-179435058:-1274887809"}
+{"app": "typescript", "trial": 4, "engine": "bubali", "wall_ns": 363872935, "cpu_us": 363395, "signature": "-179435058:-1274887809"}
+{"app": "react", "trial": 4, "engine": "bubali", "wall_ns": 75514947, "cpu_us": 75301, "signature": "-15531571:1307342115"}
+{"app": "react", "trial": 4, "engine": "d8", "wall_ns": 31895635, "cpu_us": 53079, "signature": "-15531571:1307342115"}
+{"app": "react", "trial": 4, "engine": "previous", "wall_ns": 79531730, "cpu_us": 79418, "signature": "-15531571:1307342115"}
+{"app": "richards", "trial": 4, "engine": "previous", "wall_ns": 271471772, "cpu_us": 271323, "signature": "Richards"}
+{"app": "richards", "trial": 4, "engine": "d8", "wall_ns": 212975708, "cpu_us": 224611, "signature": "Richards"}
+{"app": "richards", "trial": 4, "engine": "bubali", "wall_ns": 271996234, "cpu_us": 271380, "signature": "Richards"}
+{"app": "splay", "trial": 4, "engine": "bubali", "wall_ns": 125985260, "cpu_us": 125782, "signature": "Splay:8000:3990007"}
+{"app": "splay", "trial": 4, "engine": "previous", "wall_ns": 128573507, "cpu_us": 128337, "signature": "Splay:8000:3990007"}
+{"app": "splay", "trial": 4, "engine": "d8", "wall_ns": 124128733, "cpu_us": 293967, "signature": "Splay:8000:3990007"}
+{"app": "mustache", "trial": 4, "engine": "previous", "wall_ns": 55615239, "cpu_us": 55457, "signature": "-830198466:1988201127"}
+{"app": "mustache", "trial": 4, "engine": "bubali", "wall_ns": 55203908, "cpu_us": 55068, "signature": "-830198466:1988201127"}
+{"app": "mustache", "trial": 4, "engine": "d8", "wall_ns": 43459322, "cpu_us": 51428, "signature": "-830198466:1988201127"}
+{"app": "acorn", "trial": 4, "engine": "d8", "wall_ns": 61521831, "cpu_us": 146439, "signature": "217748:29359:-402920651"}
+{"app": "acorn", "trial": 4, "engine": "bubali", "wall_ns": 195772149, "cpu_us": 195567, "signature": "217748:29359:-402920651"}
+{"app": "acorn", "trial": 4, "engine": "previous", "wall_ns": 199998865, "cpu_us": 199480, "signature": "217748:29359:-402920651"}
+{"app": "navier-stokes", "trial": 4, "engine": "previous", "wall_ns": 98734614, "cpu_us": 98510, "signature": "NavierStokes:71:2836441"}
+{"app": "navier-stokes", "trial": 4, "engine": "bubali", "wall_ns": 98884825, "cpu_us": 98755, "signature": "NavierStokes:71:2836441"}
+{"app": "navier-stokes", "trial": 4, "engine": "d8", "wall_ns": 143491916, "cpu_us": 166442, "signature": "NavierStokes:71:2836441"}
+{"app": "deltablue", "trial": 4, "engine": "previous", "wall_ns": 131565631, "cpu_us": 131437, "signature": "DeltaBlue"}
+{"app": "deltablue", "trial": 4, "engine": "d8", "wall_ns": 56140022, "cpu_us": 85023, "signature": "DeltaBlue"}
+{"app": "deltablue", "trial": 4, "engine": "bubali", "wall_ns": 127217067, "cpu_us": 127061, "signature": "DeltaBlue"}
+{"app": "marked", "trial": 5, "engine": "bubali", "wall_ns": 161722149, "cpu_us": 161527, "signature": "-1035506818:909171635"}
+{"app": "marked", "trial": 5, "engine": "d8", "wall_ns": 66109152, "cpu_us": 113333, "signature": "-1035506818:909171635"}
+{"app": "marked", "trial": 5, "engine": "previous", "wall_ns": 163976260, "cpu_us": 163633, "signature": "-1035506818:909171635"}
+{"app": "react", "trial": 5, "engine": "d8", "wall_ns": 31517507, "cpu_us": 51017, "signature": "-15531571:1307342115"}
+{"app": "react", "trial": 5, "engine": "previous", "wall_ns": 82794731, "cpu_us": 82655, "signature": "-15531571:1307342115"}
+{"app": "react", "trial": 5, "engine": "bubali", "wall_ns": 75442972, "cpu_us": 75233, "signature": "-15531571:1307342115"}
+{"app": "pako", "trial": 5, "engine": "bubali", "wall_ns": 164108208, "cpu_us": 163970, "signature": "714798:716570"}
+{"app": "pako", "trial": 5, "engine": "previous", "wall_ns": 164955153, "cpu_us": 164774, "signature": "714798:716570"}
+{"app": "pako", "trial": 5, "engine": "d8", "wall_ns": 84663541, "cpu_us": 125277, "signature": "714798:716570"}
+{"app": "typescript", "trial": 5, "engine": "bubali", "wall_ns": 363411480, "cpu_us": 362889, "signature": "-179435058:-1274887809"}
+{"app": "typescript", "trial": 5, "engine": "previous", "wall_ns": 369990141, "cpu_us": 369642, "signature": "-179435058:-1274887809"}
+{"app": "typescript", "trial": 5, "engine": "d8", "wall_ns": 175890895, "cpu_us": 316526, "signature": "-179435058:-1274887809"}
+{"app": "navier-stokes", "trial": 5, "engine": "previous", "wall_ns": 99434324, "cpu_us": 99261, "signature": "NavierStokes:71:2836441"}
+{"app": "navier-stokes", "trial": 5, "engine": "bubali", "wall_ns": 101222312, "cpu_us": 101043, "signature": "NavierStokes:71:2836441"}
+{"app": "navier-stokes", "trial": 5, "engine": "d8", "wall_ns": 145795742, "cpu_us": 165618, "signature": "NavierStokes:71:2836441"}
+{"app": "raytrace", "trial": 5, "engine": "d8", "wall_ns": 55948762, "cpu_us": 78298, "signature": "RayTrace"}
+{"app": "raytrace", "trial": 5, "engine": "previous", "wall_ns": 124814687, "cpu_us": 124680, "signature": "RayTrace"}
+{"app": "raytrace", "trial": 5, "engine": "bubali", "wall_ns": 116213940, "cpu_us": 116059, "signature": "RayTrace"}
+{"app": "deltablue", "trial": 5, "engine": "d8", "wall_ns": 51079063, "cpu_us": 86541, "signature": "DeltaBlue"}
+{"app": "deltablue", "trial": 5, "engine": "previous", "wall_ns": 131606317, "cpu_us": 131459, "signature": "DeltaBlue"}
+{"app": "deltablue", "trial": 5, "engine": "bubali", "wall_ns": 126670603, "cpu_us": 126516, "signature": "DeltaBlue"}
+{"app": "handlebars", "trial": 5, "engine": "bubali", "wall_ns": 111781138, "cpu_us": 111581, "signature": "-830198466:1988201127"}
+{"app": "handlebars", "trial": 5, "engine": "d8", "wall_ns": 63348492, "cpu_us": 72043, "signature": "-830198466:1988201127"}
+{"app": "handlebars", "trial": 5, "engine": "previous", "wall_ns": 114550575, "cpu_us": 114439, "signature": "-830198466:1988201127"}
+{"app": "acorn", "trial": 5, "engine": "d8", "wall_ns": 66341366, "cpu_us": 149855, "signature": "217748:29359:-402920651"}
+{"app": "acorn", "trial": 5, "engine": "previous", "wall_ns": 197674712, "cpu_us": 197252, "signature": "217748:29359:-402920651"}
+{"app": "acorn", "trial": 5, "engine": "bubali", "wall_ns": 200205873, "cpu_us": 199970, "signature": "217748:29359:-402920651"}
+{"app": "mustache", "trial": 5, "engine": "d8", "wall_ns": 43828283, "cpu_us": 50786, "signature": "-830198466:1988201127"}
+{"app": "mustache", "trial": 5, "engine": "bubali", "wall_ns": 54773672, "cpu_us": 54622, "signature": "-830198466:1988201127"}
+{"app": "mustache", "trial": 5, "engine": "previous", "wall_ns": 54693091, "cpu_us": 54502, "signature": "-830198466:1988201127"}
+{"app": "babel", "trial": 5, "engine": "previous", "wall_ns": 438109027, "cpu_us": 437912, "signature": "-576590815:42365334"}
+{"app": "babel", "trial": 5, "engine": "bubali", "wall_ns": 434044954, "cpu_us": 433482, "signature": "-576590815:42365334"}
+{"app": "babel", "trial": 5, "engine": "d8", "wall_ns": 179351396, "cpu_us": 301848, "signature": "-576590815:42365334"}
+{"app": "lodash", "trial": 5, "engine": "previous", "wall_ns": 107414730, "cpu_us": 106566, "signature": "-1414310113:-294773904"}
+{"app": "lodash", "trial": 5, "engine": "d8", "wall_ns": 78762880, "cpu_us": 94974, "signature": "-1414310113:-294773904"}
+{"app": "lodash", "trial": 5, "engine": "bubali", "wall_ns": 106690995, "cpu_us": 106533, "signature": "-1414310113:-294773904"}
+{"app": "prettier", "trial": 5, "engine": "d8", "wall_ns": 109681616, "cpu_us": 197048, "signature": "-1452733654:-1509353790"}
+{"app": "prettier", "trial": 5, "engine": "bubali", "wall_ns": 263451862, "cpu_us": 263239, "signature": "-1452733654:-1509353790"}
+{"app": "prettier", "trial": 5, "engine": "previous", "wall_ns": 267590293, "cpu_us": 267312, "signature": "-1452733654:-1509353790"}
+{"app": "richards", "trial": 5, "engine": "previous", "wall_ns": 272772298, "cpu_us": 272586, "signature": "Richards"}
+{"app": "richards", "trial": 5, "engine": "bubali", "wall_ns": 271416579, "cpu_us": 270991, "signature": "Richards"}
+{"app": "richards", "trial": 5, "engine": "d8", "wall_ns": 215940040, "cpu_us": 230017, "signature": "Richards"}
+{"app": "splay", "trial": 5, "engine": "previous", "wall_ns": 131004409, "cpu_us": 130788, "signature": "Splay:8000:3990007"}
+{"app": "splay", "trial": 5, "engine": "bubali", "wall_ns": 123253133, "cpu_us": 123020, "signature": "Splay:8000:3990007"}
+{"app": "splay", "trial": 5, "engine": "d8", "wall_ns": 101484544, "cpu_us": 260761, "signature": "Splay:8000:3990007"}
+{"app": "react", "trial": 6, "engine": "bubali", "wall_ns": 75130718, "cpu_us": 74967, "signature": "-15531571:1307342115"}
+{"app": "react", "trial": 6, "engine": "d8", "wall_ns": 32223450, "cpu_us": 54261, "signature": "-15531571:1307342115"}
+{"app": "react", "trial": 6, "engine": "previous", "wall_ns": 80744441, "cpu_us": 80643, "signature": "-15531571:1307342115"}
+{"app": "richards", "trial": 6, "engine": "d8", "wall_ns": 212431239, "cpu_us": 225943, "signature": "Richards"}
+{"app": "richards", "trial": 6, "engine": "bubali", "wall_ns": 271567932, "cpu_us": 271376, "signature": "Richards"}
+{"app": "richards", "trial": 6, "engine": "previous", "wall_ns": 272386846, "cpu_us": 272207, "signature": "Richards"}
+{"app": "marked", "trial": 6, "engine": "previous", "wall_ns": 163598182, "cpu_us": 163468, "signature": "-1035506818:909171635"}
+{"app": "marked", "trial": 6, "engine": "d8", "wall_ns": 65915629, "cpu_us": 112950, "signature": "-1035506818:909171635"}
+{"app": "marked", "trial": 6, "engine": "bubali", "wall_ns": 161085657, "cpu_us": 160927, "signature": "-1035506818:909171635"}
+{"app": "raytrace", "trial": 6, "engine": "d8", "wall_ns": 55711288, "cpu_us": 79417, "signature": "RayTrace"}
+{"app": "raytrace", "trial": 6, "engine": "bubali", "wall_ns": 116893192, "cpu_us": 116766, "signature": "RayTrace"}
+{"app": "raytrace", "trial": 6, "engine": "previous", "wall_ns": 117894186, "cpu_us": 117736, "signature": "RayTrace"}
+{"app": "lodash", "trial": 6, "engine": "d8", "wall_ns": 78015080, "cpu_us": 94829, "signature": "-1414310113:-294773904"}
+{"app": "lodash", "trial": 6, "engine": "previous", "wall_ns": 107387700, "cpu_us": 107228, "signature": "-1414310113:-294773904"}
+{"app": "lodash", "trial": 6, "engine": "bubali", "wall_ns": 106290504, "cpu_us": 106085, "signature": "-1414310113:-294773904"}
+{"app": "prettier", "trial": 6, "engine": "previous", "wall_ns": 268817120, "cpu_us": 268637, "signature": "-1452733654:-1509353790"}
+{"app": "prettier", "trial": 6, "engine": "d8", "wall_ns": 114840398, "cpu_us": 212414, "signature": "-1452733654:-1509353790"}
+{"app": "prettier", "trial": 6, "engine": "bubali", "wall_ns": 264014957, "cpu_us": 263473, "signature": "-1452733654:-1509353790"}
+{"app": "typescript", "trial": 6, "engine": "bubali", "wall_ns": 363373158, "cpu_us": 363128, "signature": "-179435058:-1274887809"}
+{"app": "typescript", "trial": 6, "engine": "d8", "wall_ns": 170833122, "cpu_us": 309254, "signature": "-179435058:-1274887809"}
+{"app": "typescript", "trial": 6, "engine": "previous", "wall_ns": 368914266, "cpu_us": 368492, "signature": "-179435058:-1274887809"}
+{"app": "splay", "trial": 6, "engine": "d8", "wall_ns": 107396926, "cpu_us": 285207, "signature": "Splay:8000:3990007"}
+{"app": "splay", "trial": 6, "engine": "bubali", "wall_ns": 123056945, "cpu_us": 122830, "signature": "Splay:8000:3990007"}
+{"app": "splay", "trial": 6, "engine": "previous", "wall_ns": 126512718, "cpu_us": 126255, "signature": "Splay:8000:3990007"}
+{"app": "mustache", "trial": 6, "engine": "d8", "wall_ns": 44056060, "cpu_us": 51169, "signature": "-830198466:1988201127"}
+{"app": "mustache", "trial": 6, "engine": "bubali", "wall_ns": 54543461, "cpu_us": 54427, "signature": "-830198466:1988201127"}
+{"app": "mustache", "trial": 6, "engine": "previous", "wall_ns": 54299373, "cpu_us": 54180, "signature": "-830198466:1988201127"}
+{"app": "pako", "trial": 6, "engine": "bubali", "wall_ns": 162544199, "cpu_us": 162416, "signature": "714798:716570"}
+{"app": "pako", "trial": 6, "engine": "d8", "wall_ns": 81841345, "cpu_us": 121374, "signature": "714798:716570"}
+{"app": "pako", "trial": 6, "engine": "previous", "wall_ns": 165861502, "cpu_us": 165546, "signature": "714798:716570"}
+{"app": "babel", "trial": 6, "engine": "previous", "wall_ns": 438776907, "cpu_us": 438535, "signature": "-576590815:42365334"}
+{"app": "babel", "trial": 6, "engine": "bubali", "wall_ns": 433448588, "cpu_us": 433203, "signature": "-576590815:42365334"}
+{"app": "babel", "trial": 6, "engine": "d8", "wall_ns": 178402910, "cpu_us": 299943, "signature": "-576590815:42365334"}
+{"app": "navier-stokes", "trial": 6, "engine": "previous", "wall_ns": 99156625, "cpu_us": 98909, "signature": "NavierStokes:71:2836441"}
+{"app": "navier-stokes", "trial": 6, "engine": "bubali", "wall_ns": 99021852, "cpu_us": 98864, "signature": "NavierStokes:71:2836441"}
+{"app": "navier-stokes", "trial": 6, "engine": "d8", "wall_ns": 144665906, "cpu_us": 166563, "signature": "NavierStokes:71:2836441"}
+{"app": "acorn", "trial": 6, "engine": "previous", "wall_ns": 201466804, "cpu_us": 201331, "signature": "217748:29359:-402920651"}
+{"app": "acorn", "trial": 6, "engine": "bubali", "wall_ns": 198736440, "cpu_us": 198545, "signature": "217748:29359:-402920651"}
+{"app": "acorn", "trial": 6, "engine": "d8", "wall_ns": 65408329, "cpu_us": 151316, "signature": "217748:29359:-402920651"}
+{"app": "handlebars", "trial": 6, "engine": "d8", "wall_ns": 62224125, "cpu_us": 68653, "signature": "-830198466:1988201127"}
+{"app": "handlebars", "trial": 6, "engine": "previous", "wall_ns": 116324597, "cpu_us": 115974, "signature": "-830198466:1988201127"}
+{"app": "handlebars", "trial": 6, "engine": "bubali", "wall_ns": 113531015, "cpu_us": 113388, "signature": "-830198466:1988201127"}
+{"app": "deltablue", "trial": 6, "engine": "bubali", "wall_ns": 126952802, "cpu_us": 126808, "signature": "DeltaBlue"}
+{"app": "deltablue", "trial": 6, "engine": "d8", "wall_ns": 54464343, "cpu_us": 85202, "signature": "DeltaBlue"}
+{"app": "deltablue", "trial": 6, "engine": "previous", "wall_ns": 132109860, "cpu_us": 131990, "signature": "DeltaBlue"}
+{"app": "handlebars", "trial": 7, "engine": "bubali", "wall_ns": 111498238, "cpu_us": 111321, "signature": "-830198466:1988201127"}
+{"app": "handlebars", "trial": 7, "engine": "d8", "wall_ns": 64804859, "cpu_us": 73517, "signature": "-830198466:1988201127"}
+{"app": "handlebars", "trial": 7, "engine": "previous", "wall_ns": 116947574, "cpu_us": 116851, "signature": "-830198466:1988201127"}
+{"app": "lodash", "trial": 7, "engine": "previous", "wall_ns": 106555882, "cpu_us": 106410, "signature": "-1414310113:-294773904"}
+{"app": "lodash", "trial": 7, "engine": "bubali", "wall_ns": 107452601, "cpu_us": 107335, "signature": "-1414310113:-294773904"}
+{"app": "lodash", "trial": 7, "engine": "d8", "wall_ns": 78048121, "cpu_us": 94232, "signature": "-1414310113:-294773904"}
+{"app": "mustache", "trial": 7, "engine": "previous", "wall_ns": 56458017, "cpu_us": 56346, "signature": "-830198466:1988201127"}
+{"app": "mustache", "trial": 7, "engine": "d8", "wall_ns": 41897277, "cpu_us": 49192, "signature": "-830198466:1988201127"}
+{"app": "mustache", "trial": 7, "engine": "bubali", "wall_ns": 55050280, "cpu_us": 54938, "signature": "-830198466:1988201127"}
+{"app": "react", "trial": 7, "engine": "previous", "wall_ns": 79987013, "cpu_us": 79859, "signature": "-15531571:1307342115"}
+{"app": "react", "trial": 7, "engine": "d8", "wall_ns": 33269969, "cpu_us": 51854, "signature": "-15531571:1307342115"}
+{"app": "react", "trial": 7, "engine": "bubali", "wall_ns": 75553660, "cpu_us": 75430, "signature": "-15531571:1307342115"}
+{"app": "prettier", "trial": 7, "engine": "d8", "wall_ns": 106874909, "cpu_us": 201632, "signature": "-1452733654:-1509353790"}
+{"app": "prettier", "trial": 7, "engine": "bubali", "wall_ns": 263657377, "cpu_us": 263419, "signature": "-1452733654:-1509353790"}
+{"app": "prettier", "trial": 7, "engine": "previous", "wall_ns": 270688515, "cpu_us": 270062, "signature": "-1452733654:-1509353790"}
+{"app": "raytrace", "trial": 7, "engine": "bubali", "wall_ns": 121012957, "cpu_us": 120786, "signature": "RayTrace"}
+{"app": "raytrace", "trial": 7, "engine": "previous", "wall_ns": 126294760, "cpu_us": 126132, "signature": "RayTrace"}
+{"app": "raytrace", "trial": 7, "engine": "d8", "wall_ns": 58344751, "cpu_us": 82303, "signature": "RayTrace"}
+{"app": "marked", "trial": 7, "engine": "previous", "wall_ns": 163843743, "cpu_us": 163725, "signature": "-1035506818:909171635"}
+{"app": "marked", "trial": 7, "engine": "bubali", "wall_ns": 161627913, "cpu_us": 161453, "signature": "-1035506818:909171635"}
+{"app": "marked", "trial": 7, "engine": "d8", "wall_ns": 63741728, "cpu_us": 113555, "signature": "-1035506818:909171635"}
+{"app": "acorn", "trial": 7, "engine": "d8", "wall_ns": 62310507, "cpu_us": 146452, "signature": "217748:29359:-402920651"}
+{"app": "acorn", "trial": 7, "engine": "previous", "wall_ns": 203236479, "cpu_us": 203028, "signature": "217748:29359:-402920651"}
+{"app": "acorn", "trial": 7, "engine": "bubali", "wall_ns": 197665154, "cpu_us": 197420, "signature": "217748:29359:-402920651"}
+{"app": "typescript", "trial": 7, "engine": "d8", "wall_ns": 175226500, "cpu_us": 322331, "signature": "-179435058:-1274887809"}
+{"app": "typescript", "trial": 7, "engine": "bubali", "wall_ns": 364784662, "cpu_us": 364520, "signature": "-179435058:-1274887809"}
+{"app": "typescript", "trial": 7, "engine": "previous", "wall_ns": 370772767, "cpu_us": 370119, "signature": "-179435058:-1274887809"}
+{"app": "babel", "trial": 7, "engine": "bubali", "wall_ns": 433803663, "cpu_us": 433550, "signature": "-576590815:42365334"}
+{"app": "babel", "trial": 7, "engine": "previous", "wall_ns": 439586803, "cpu_us": 439335, "signature": "-576590815:42365334"}
+{"app": "babel", "trial": 7, "engine": "d8", "wall_ns": 178503417, "cpu_us": 302545, "signature": "-576590815:42365334"}
+{"app": "navier-stokes", "trial": 7, "engine": "previous", "wall_ns": 99195016, "cpu_us": 98994, "signature": "NavierStokes:71:2836441"}
+{"app": "navier-stokes", "trial": 7, "engine": "bubali", "wall_ns": 99850784, "cpu_us": 99716, "signature": "NavierStokes:71:2836441"}
+{"app": "navier-stokes", "trial": 7, "engine": "d8", "wall_ns": 143362134, "cpu_us": 168063, "signature": "NavierStokes:71:2836441"}
+{"app": "deltablue", "trial": 7, "engine": "bubali", "wall_ns": 126435584, "cpu_us": 126298, "signature": "DeltaBlue"}
+{"app": "deltablue", "trial": 7, "engine": "d8", "wall_ns": 53390662, "cpu_us": 87359, "signature": "DeltaBlue"}
+{"app": "deltablue", "trial": 7, "engine": "previous", "wall_ns": 131673593, "cpu_us": 131550, "signature": "DeltaBlue"}
+{"app": "splay", "trial": 7, "engine": "previous", "wall_ns": 127158137, "cpu_us": 126987, "signature": "Splay:8000:3990007"}
+{"app": "splay", "trial": 7, "engine": "d8", "wall_ns": 108783113, "cpu_us": 292063, "signature": "Splay:8000:3990007"}
+{"app": "splay", "trial": 7, "engine": "bubali", "wall_ns": 121737013, "cpu_us": 121578, "signature": "Splay:8000:3990007"}
+{"app": "richards", "trial": 7, "engine": "previous", "wall_ns": 271540571, "cpu_us": 271308, "signature": "Richards"}
+{"app": "richards", "trial": 7, "engine": "bubali", "wall_ns": 273109199, "cpu_us": 272922, "signature": "Richards"}
+{"app": "richards", "trial": 7, "engine": "d8", "wall_ns": 211813893, "cpu_us": 224021, "signature": "Richards"}
+{"app": "pako", "trial": 7, "engine": "previous", "wall_ns": 166093906, "cpu_us": 165685, "signature": "714798:716570"}
+{"app": "pako", "trial": 7, "engine": "bubali", "wall_ns": 165222034, "cpu_us": 165044, "signature": "714798:716570"}
+{"app": "pako", "trial": 7, "engine": "d8", "wall_ns": 83026776, "cpu_us": 122625, "signature": "714798:716570"}
+{"app": "babel", "trial": 8, "engine": "previous", "wall_ns": 439682533, "cpu_us": 439447, "signature": "-576590815:42365334"}
+{"app": "babel", "trial": 8, "engine": "bubali", "wall_ns": 433001631, "cpu_us": 432511, "signature": "-576590815:42365334"}
+{"app": "babel", "trial": 8, "engine": "d8", "wall_ns": 174615696, "cpu_us": 297029, "signature": "-576590815:42365334"}
+{"app": "splay", "trial": 8, "engine": "previous", "wall_ns": 128238931, "cpu_us": 128009, "signature": "Splay:8000:3990007"}
+{"app": "splay", "trial": 8, "engine": "bubali", "wall_ns": 121674306, "cpu_us": 121491, "signature": "Splay:8000:3990007"}
+{"app": "splay", "trial": 8, "engine": "d8", "wall_ns": 112851542, "cpu_us": 277474, "signature": "Splay:8000:3990007"}
+{"app": "lodash", "trial": 8, "engine": "d8", "wall_ns": 79022897, "cpu_us": 93548, "signature": "-1414310113:-294773904"}
+{"app": "lodash", "trial": 8, "engine": "bubali", "wall_ns": 107487546, "cpu_us": 107286, "signature": "-1414310113:-294773904"}
+{"app": "lodash", "trial": 8, "engine": "previous", "wall_ns": 110459232, "cpu_us": 109885, "signature": "-1414310113:-294773904"}
+{"app": "richards", "trial": 8, "engine": "bubali", "wall_ns": 271245468, "cpu_us": 271010, "signature": "Richards"}
+{"app": "richards", "trial": 8, "engine": "previous", "wall_ns": 272817563, "cpu_us": 272664, "signature": "Richards"}
+{"app": "richards", "trial": 8, "engine": "d8", "wall_ns": 211975625, "cpu_us": 226464, "signature": "Richards"}
+{"app": "navier-stokes", "trial": 8, "engine": "d8", "wall_ns": 142077979, "cpu_us": 163957, "signature": "NavierStokes:71:2836441"}
+{"app": "navier-stokes", "trial": 8, "engine": "bubali", "wall_ns": 99875400, "cpu_us": 99177, "signature": "NavierStokes:71:2836441"}
+{"app": "navier-stokes", "trial": 8, "engine": "previous", "wall_ns": 98926463, "cpu_us": 98803, "signature": "NavierStokes:71:2836441"}
+{"app": "typescript", "trial": 8, "engine": "d8", "wall_ns": 166239710, "cpu_us": 309456, "signature": "-179435058:-1274887809"}
+{"app": "typescript", "trial": 8, "engine": "bubali", "wall_ns": 363991796, "cpu_us": 363775, "signature": "-179435058:-1274887809"}
+{"app": "typescript", "trial": 8, "engine": "previous", "wall_ns": 373286013, "cpu_us": 372986, "signature": "-179435058:-1274887809"}
+{"app": "handlebars", "trial": 8, "engine": "bubali", "wall_ns": 114267324, "cpu_us": 114045, "signature": "-830198466:1988201127"}
+{"app": "handlebars", "trial": 8, "engine": "d8", "wall_ns": 63907569, "cpu_us": 73000, "signature": "-830198466:1988201127"}
+{"app": "handlebars", "trial": 8, "engine": "previous", "wall_ns": 117615665, "cpu_us": 117489, "signature": "-830198466:1988201127"}
+{"app": "raytrace", "trial": 8, "engine": "previous", "wall_ns": 119158253, "cpu_us": 119014, "signature": "RayTrace"}
+{"app": "raytrace", "trial": 8, "engine": "d8", "wall_ns": 55756954, "cpu_us": 79521, "signature": "RayTrace"}
+{"app": "raytrace", "trial": 8, "engine": "bubali", "wall_ns": 120962323, "cpu_us": 120865, "signature": "RayTrace"}
+{"app": "prettier", "trial": 8, "engine": "bubali", "wall_ns": 263425994, "cpu_us": 263252, "signature": "-1452733654:-1509353790"}
+{"app": "prettier", "trial": 8, "engine": "previous", "wall_ns": 268445174, "cpu_us": 267925, "signature": "-1452733654:-1509353790"}
+{"app": "prettier", "trial": 8, "engine": "d8", "wall_ns": 106963225, "cpu_us": 203347, "signature": "-1452733654:-1509353790"}
+{"app": "acorn", "trial": 8, "engine": "d8", "wall_ns": 63124563, "cpu_us": 145550, "signature": "217748:29359:-402920651"}
+{"app": "acorn", "trial": 8, "engine": "previous", "wall_ns": 198901810, "cpu_us": 198685, "signature": "217748:29359:-402920651"}
+{"app": "acorn", "trial": 8, "engine": "bubali", "wall_ns": 200730335, "cpu_us": 200560, "signature": "217748:29359:-402920651"}
+{"app": "mustache", "trial": 8, "engine": "previous", "wall_ns": 55998617, "cpu_us": 55787, "signature": "-830198466:1988201127"}
+{"app": "mustache", "trial": 8, "engine": "d8", "wall_ns": 44074504, "cpu_us": 51253, "signature": "-830198466:1988201127"}
+{"app": "mustache", "trial": 8, "engine": "bubali", "wall_ns": 54798628, "cpu_us": 54684, "signature": "-830198466:1988201127"}
+{"app": "pako", "trial": 8, "engine": "d8", "wall_ns": 81943507, "cpu_us": 122610, "signature": "714798:716570"}
+{"app": "pako", "trial": 8, "engine": "bubali", "wall_ns": 163518674, "cpu_us": 163089, "signature": "714798:716570"}
+{"app": "pako", "trial": 8, "engine": "previous", "wall_ns": 171047725, "cpu_us": 170878, "signature": "714798:716570"}
+{"app": "deltablue", "trial": 8, "engine": "previous", "wall_ns": 134818683, "cpu_us": 134665, "signature": "DeltaBlue"}
+{"app": "deltablue", "trial": 8, "engine": "bubali", "wall_ns": 126925951, "cpu_us": 126798, "signature": "DeltaBlue"}
+{"app": "deltablue", "trial": 8, "engine": "d8", "wall_ns": 51919536, "cpu_us": 85581, "signature": "DeltaBlue"}
+{"app": "react", "trial": 8, "engine": "d8", "wall_ns": 30329913, "cpu_us": 48848, "signature": "-15531571:1307342115"}
+{"app": "react", "trial": 8, "engine": "previous", "wall_ns": 80154386, "cpu_us": 80035, "signature": "-15531571:1307342115"}
+{"app": "react", "trial": 8, "engine": "bubali", "wall_ns": 75555393, "cpu_us": 75421, "signature": "-15531571:1307342115"}
+{"app": "marked", "trial": 8, "engine": "d8", "wall_ns": 64859190, "cpu_us": 110692, "signature": "-1035506818:909171635"}
+{"app": "marked", "trial": 8, "engine": "previous", "wall_ns": 166857947, "cpu_us": 166527, "signature": "-1035506818:909171635"}
+{"app": "marked", "trial": 8, "engine": "bubali", "wall_ns": 163461897, "cpu_us": 163286, "signature": "-1035506818:909171635"}
+{"app": "acorn", "trial": 9, "engine": "d8", "wall_ns": 67041618, "cpu_us": 155149, "signature": "217748:29359:-402920651"}
+{"app": "acorn", "trial": 9, "engine": "bubali", "wall_ns": 200295431, "cpu_us": 200092, "signature": "217748:29359:-402920651"}
+{"app": "acorn", "trial": 9, "engine": "previous", "wall_ns": 198145975, "cpu_us": 197905, "signature": "217748:29359:-402920651"}
+{"app": "mustache", "trial": 9, "engine": "bubali", "wall_ns": 56030315, "cpu_us": 55809, "signature": "-830198466:1988201127"}
+{"app": "mustache", "trial": 9, "engine": "previous", "wall_ns": 55750882, "cpu_us": 55632, "signature": "-830198466:1988201127"}
+{"app": "mustache", "trial": 9, "engine": "d8", "wall_ns": 44429719, "cpu_us": 52629, "signature": "-830198466:1988201127"}
+{"app": "lodash", "trial": 9, "engine": "previous", "wall_ns": 106998611, "cpu_us": 106792, "signature": "-1414310113:-294773904"}
+{"app": "lodash", "trial": 9, "engine": "bubali", "wall_ns": 107086064, "cpu_us": 106751, "signature": "-1414310113:-294773904"}
+{"app": "lodash", "trial": 9, "engine": "d8", "wall_ns": 78672942, "cpu_us": 95382, "signature": "-1414310113:-294773904"}
+{"app": "handlebars", "trial": 9, "engine": "previous", "wall_ns": 115735243, "cpu_us": 115517, "signature": "-830198466:1988201127"}
+{"app": "handlebars", "trial": 9, "engine": "d8", "wall_ns": 64522490, "cpu_us": 72859, "signature": "-830198466:1988201127"}
+{"app": "handlebars", "trial": 9, "engine": "bubali", "wall_ns": 112738190, "cpu_us": 112535, "signature": "-830198466:1988201127"}
+{"app": "babel", "trial": 9, "engine": "bubali", "wall_ns": 436449879, "cpu_us": 436220, "signature": "-576590815:42365334"}
+{"app": "babel", "trial": 9, "engine": "previous", "wall_ns": 438751750, "cpu_us": 438262, "signature": "-576590815:42365334"}
+{"app": "babel", "trial": 9, "engine": "d8", "wall_ns": 174192134, "cpu_us": 298561, "signature": "-576590815:42365334"}
+{"app": "marked", "trial": 9, "engine": "previous", "wall_ns": 165150319, "cpu_us": 164962, "signature": "-1035506818:909171635"}
+{"app": "marked", "trial": 9, "engine": "d8", "wall_ns": 64559268, "cpu_us": 112294, "signature": "-1035506818:909171635"}
+{"app": "marked", "trial": 9, "engine": "bubali", "wall_ns": 161101116, "cpu_us": 160944, "signature": "-1035506818:909171635"}
+{"app": "typescript", "trial": 9, "engine": "previous", "wall_ns": 370567322, "cpu_us": 370146, "signature": "-179435058:-1274887809"}
+{"app": "typescript", "trial": 9, "engine": "bubali", "wall_ns": 368434588, "cpu_us": 368099, "signature": "-179435058:-1274887809"}
+{"app": "typescript", "trial": 9, "engine": "d8", "wall_ns": 169752248, "cpu_us": 319353, "signature": "-179435058:-1274887809"}
+{"app": "splay", "trial": 9, "engine": "bubali", "wall_ns": 122985331, "cpu_us": 122783, "signature": "Splay:8000:3990007"}
+{"app": "splay", "trial": 9, "engine": "previous", "wall_ns": 127397194, "cpu_us": 126994, "signature": "Splay:8000:3990007"}
+{"app": "splay", "trial": 9, "engine": "d8", "wall_ns": 126770029, "cpu_us": 290487, "signature": "Splay:8000:3990007"}
+{"app": "raytrace", "trial": 9, "engine": "d8", "wall_ns": 55320085, "cpu_us": 78292, "signature": "RayTrace"}
+{"app": "raytrace", "trial": 9, "engine": "bubali", "wall_ns": 117359695, "cpu_us": 117222, "signature": "RayTrace"}
+{"app": "raytrace", "trial": 9, "engine": "previous", "wall_ns": 122524529, "cpu_us": 122391, "signature": "RayTrace"}
+{"app": "navier-stokes", "trial": 9, "engine": "bubali", "wall_ns": 99865943, "cpu_us": 99731, "signature": "NavierStokes:71:2836441"}
+{"app": "navier-stokes", "trial": 9, "engine": "previous", "wall_ns": 99486372, "cpu_us": 99375, "signature": "NavierStokes:71:2836441"}
+{"app": "navier-stokes", "trial": 9, "engine": "d8", "wall_ns": 143440010, "cpu_us": 168986, "signature": "NavierStokes:71:2836441"}
+{"app": "deltablue", "trial": 9, "engine": "previous", "wall_ns": 131814818, "cpu_us": 131610, "signature": "DeltaBlue"}
+{"app": "deltablue", "trial": 9, "engine": "d8", "wall_ns": 52077874, "cpu_us": 87925, "signature": "DeltaBlue"}
+{"app": "deltablue", "trial": 9, "engine": "bubali", "wall_ns": 127433812, "cpu_us": 127294, "signature": "DeltaBlue"}
+{"app": "react", "trial": 9, "engine": "d8", "wall_ns": 32291667, "cpu_us": 52299, "signature": "-15531571:1307342115"}
+{"app": "react", "trial": 9, "engine": "previous", "wall_ns": 80400967, "cpu_us": 80289, "signature": "-15531571:1307342115"}
+{"app": "react", "trial": 9, "engine": "bubali", "wall_ns": 77739533, "cpu_us": 77600, "signature": "-15531571:1307342115"}
+{"app": "pako", "trial": 9, "engine": "previous", "wall_ns": 166444373, "cpu_us": 166295, "signature": "714798:716570"}
+{"app": "pako", "trial": 9, "engine": "bubali", "wall_ns": 165247471, "cpu_us": 165042, "signature": "714798:716570"}
+{"app": "pako", "trial": 9, "engine": "d8", "wall_ns": 84978991, "cpu_us": 124245, "signature": "714798:716570"}
+{"app": "richards", "trial": 9, "engine": "bubali", "wall_ns": 271683218, "cpu_us": 271494, "signature": "Richards"}
+{"app": "richards", "trial": 9, "engine": "previous", "wall_ns": 274684138, "cpu_us": 274433, "signature": "Richards"}
+{"app": "richards", "trial": 9, "engine": "d8", "wall_ns": 215233828, "cpu_us": 229806, "signature": "Richards"}
+{"app": "prettier", "trial": 9, "engine": "d8", "wall_ns": 107248258, "cpu_us": 201988, "signature": "-1452733654:-1509353790"}
+{"app": "prettier", "trial": 9, "engine": "previous", "wall_ns": 267135200, "cpu_us": 266943, "signature": "-1452733654:-1509353790"}
+{"app": "prettier", "trial": 9, "engine": "bubali", "wall_ns": 264658772, "cpu_us": 264238, "signature": "-1452733654:-1509353790"}
+{"app": "prettier", "trial": 10, "engine": "bubali", "wall_ns": 265120167, "cpu_us": 264873, "signature": "-1452733654:-1509353790"}
+{"app": "prettier", "trial": 10, "engine": "d8", "wall_ns": 107973828, "cpu_us": 213896, "signature": "-1452733654:-1509353790"}
+{"app": "prettier", "trial": 10, "engine": "previous", "wall_ns": 268085080, "cpu_us": 267897, "signature": "-1452733654:-1509353790"}
+{"app": "lodash", "trial": 10, "engine": "bubali", "wall_ns": 107508796, "cpu_us": 107319, "signature": "-1414310113:-294773904"}
+{"app": "lodash", "trial": 10, "engine": "d8", "wall_ns": 78948528, "cpu_us": 95737, "signature": "-1414310113:-294773904"}
+{"app": "lodash", "trial": 10, "engine": "previous", "wall_ns": 107253749, "cpu_us": 106914, "signature": "-1414310113:-294773904"}
+{"app": "pako", "trial": 10, "engine": "bubali", "wall_ns": 164491355, "cpu_us": 164364, "signature": "714798:716570"}
+{"app": "pako", "trial": 10, "engine": "d8", "wall_ns": 82378431, "cpu_us": 121511, "signature": "714798:716570"}
+{"app": "pako", "trial": 10, "engine": "previous", "wall_ns": 167082138, "cpu_us": 166911, "signature": "714798:716570"}
+{"app": "react", "trial": 10, "engine": "d8", "wall_ns": 31373487, "cpu_us": 51902, "signature": "-15531571:1307342115"}
+{"app": "react", "trial": 10, "engine": "bubali", "wall_ns": 74986898, "cpu_us": 74870, "signature": "-15531571:1307342115"}
+{"app": "react", "trial": 10, "engine": "previous", "wall_ns": 82305214, "cpu_us": 82160, "signature": "-15531571:1307342115"}
+{"app": "handlebars", "trial": 10, "engine": "previous", "wall_ns": 114101654, "cpu_us": 113948, "signature": "-830198466:1988201127"}
+{"app": "handlebars", "trial": 10, "engine": "bubali", "wall_ns": 114829256, "cpu_us": 114726, "signature": "-830198466:1988201127"}
+{"app": "handlebars", "trial": 10, "engine": "d8", "wall_ns": 64422834, "cpu_us": 73199, "signature": "-830198466:1988201127"}
+{"app": "typescript", "trial": 10, "engine": "d8", "wall_ns": 170268865, "cpu_us": 311065, "signature": "-179435058:-1274887809"}
+{"app": "typescript", "trial": 10, "engine": "previous", "wall_ns": 368870624, "cpu_us": 368569, "signature": "-179435058:-1274887809"}
+{"app": "typescript", "trial": 10, "engine": "bubali", "wall_ns": 364615676, "cpu_us": 364394, "signature": "-179435058:-1274887809"}
+{"app": "acorn", "trial": 10, "engine": "bubali", "wall_ns": 198221225, "cpu_us": 197816, "signature": "217748:29359:-402920651"}
+{"app": "acorn", "trial": 10, "engine": "previous", "wall_ns": 200036746, "cpu_us": 199827, "signature": "217748:29359:-402920651"}
+{"app": "acorn", "trial": 10, "engine": "d8", "wall_ns": 68058542, "cpu_us": 166236, "signature": "217748:29359:-402920651"}
+{"app": "babel", "trial": 10, "engine": "d8", "wall_ns": 173531717, "cpu_us": 295560, "signature": "-576590815:42365334"}
+{"app": "babel", "trial": 10, "engine": "previous", "wall_ns": 439377422, "cpu_us": 438425, "signature": "-576590815:42365334"}
+{"app": "babel", "trial": 10, "engine": "bubali", "wall_ns": 433228215, "cpu_us": 432701, "signature": "-576590815:42365334"}
+{"app": "richards", "trial": 10, "engine": "d8", "wall_ns": 212197661, "cpu_us": 226887, "signature": "Richards"}
+{"app": "richards", "trial": 10, "engine": "previous", "wall_ns": 272331633, "cpu_us": 272109, "signature": "Richards"}
+{"app": "richards", "trial": 10, "engine": "bubali", "wall_ns": 273632289, "cpu_us": 272947, "signature": "Richards"}
+{"app": "deltablue", "trial": 10, "engine": "bubali", "wall_ns": 128454244, "cpu_us": 128313, "signature": "DeltaBlue"}
+{"app": "deltablue", "trial": 10, "engine": "previous", "wall_ns": 132836171, "cpu_us": 132701, "signature": "DeltaBlue"}
+{"app": "deltablue", "trial": 10, "engine": "d8", "wall_ns": 52595923, "cpu_us": 85464, "signature": "DeltaBlue"}
+{"app": "raytrace", "trial": 10, "engine": "d8", "wall_ns": 55179192, "cpu_us": 77681, "signature": "RayTrace"}
+{"app": "raytrace", "trial": 10, "engine": "previous", "wall_ns": 119758999, "cpu_us": 119645, "signature": "RayTrace"}
+{"app": "raytrace", "trial": 10, "engine": "bubali", "wall_ns": 120663773, "cpu_us": 120553, "signature": "RayTrace"}
+{"app": "marked", "trial": 10, "engine": "d8", "wall_ns": 65608484, "cpu_us": 115454, "signature": "-1035506818:909171635"}
+{"app": "marked", "trial": 10, "engine": "bubali", "wall_ns": 161158233, "cpu_us": 161012, "signature": "-1035506818:909171635"}
+{"app": "marked", "trial": 10, "engine": "previous", "wall_ns": 164629534, "cpu_us": 164453, "signature": "-1035506818:909171635"}
+{"app": "splay", "trial": 10, "engine": "d8", "wall_ns": 124002145, "cpu_us": 308180, "signature": "Splay:8000:3990007"}
+{"app": "splay", "trial": 10, "engine": "previous", "wall_ns": 128621046, "cpu_us": 128400, "signature": "Splay:8000:3990007"}
+{"app": "splay", "trial": 10, "engine": "bubali", "wall_ns": 122779445, "cpu_us": 122476, "signature": "Splay:8000:3990007"}
+{"app": "navier-stokes", "trial": 10, "engine": "previous", "wall_ns": 99626724, "cpu_us": 99385, "signature": "NavierStokes:71:2836441"}
+{"app": "navier-stokes", "trial": 10, "engine": "bubali", "wall_ns": 98880637, "cpu_us": 98657, "signature": "NavierStokes:71:2836441"}
+{"app": "navier-stokes", "trial": 10, "engine": "d8", "wall_ns": 143050590, "cpu_us": 166977, "signature": "NavierStokes:71:2836441"}
+{"app": "mustache", "trial": 10, "engine": "d8", "wall_ns": 42573032, "cpu_us": 48362, "signature": "-830198466:1988201127"}
+{"app": "mustache", "trial": 10, "engine": "previous", "wall_ns": 55595792, "cpu_us": 55480, "signature": "-830198466:1988201127"}
+{"app": "mustache", "trial": 10, "engine": "bubali", "wall_ns": 54681168, "cpu_us": 54237, "signature": "-830198466:1988201127"}
+{"app": "acorn", "trial": 11, "engine": "previous", "wall_ns": 198903624, "cpu_us": 198757, "signature": "217748:29359:-402920651"}
+{"app": "acorn", "trial": 11, "engine": "d8", "wall_ns": 64641262, "cpu_us": 149748, "signature": "217748:29359:-402920651"}
+{"app": "acorn", "trial": 11, "engine": "bubali", "wall_ns": 195875212, "cpu_us": 195653, "signature": "217748:29359:-402920651"}
+{"app": "prettier", "trial": 11, "engine": "d8", "wall_ns": 108284309, "cpu_us": 204089, "signature": "-1452733654:-1509353790"}
+{"app": "prettier", "trial": 11, "engine": "bubali", "wall_ns": 263525270, "cpu_us": 263325, "signature": "-1452733654:-1509353790"}
+{"app": "prettier", "trial": 11, "engine": "previous", "wall_ns": 268737171, "cpu_us": 268305, "signature": "-1452733654:-1509353790"}
+{"app": "mustache", "trial": 11, "engine": "d8", "wall_ns": 44420402, "cpu_us": 51481, "signature": "-830198466:1988201127"}
+{"app": "mustache", "trial": 11, "engine": "bubali", "wall_ns": 54272183, "cpu_us": 54150, "signature": "-830198466:1988201127"}
+{"app": "mustache", "trial": 11, "engine": "previous", "wall_ns": 55284709, "cpu_us": 55098, "signature": "-830198466:1988201127"}
+{"app": "marked", "trial": 11, "engine": "previous", "wall_ns": 167827944, "cpu_us": 167675, "signature": "-1035506818:909171635"}
+{"app": "marked", "trial": 11, "engine": "d8", "wall_ns": 66659322, "cpu_us": 113671, "signature": "-1035506818:909171635"}
+{"app": "marked", "trial": 11, "engine": "bubali", "wall_ns": 159780012, "cpu_us": 159653, "signature": "-1035506818:909171635"}
+{"app": "typescript", "trial": 11, "engine": "bubali", "wall_ns": 362069787, "cpu_us": 361750, "signature": "-179435058:-1274887809"}
+{"app": "typescript", "trial": 11, "engine": "d8", "wall_ns": 171617071, "cpu_us": 316170, "signature": "-179435058:-1274887809"}
+{"app": "typescript", "trial": 11, "engine": "previous", "wall_ns": 370419395, "cpu_us": 370160, "signature": "-179435058:-1274887809"}
+{"app": "pako", "trial": 11, "engine": "previous", "wall_ns": 167422965, "cpu_us": 167220, "signature": "714798:716570"}
+{"app": "pako", "trial": 11, "engine": "bubali", "wall_ns": 163369675, "cpu_us": 163247, "signature": "714798:716570"}
+{"app": "pako", "trial": 11, "engine": "d8", "wall_ns": 81328555, "cpu_us": 124424, "signature": "714798:716570"}
+{"app": "raytrace", "trial": 11, "engine": "d8", "wall_ns": 55692893, "cpu_us": 78559, "signature": "RayTrace"}
+{"app": "raytrace", "trial": 11, "engine": "bubali", "wall_ns": 116473836, "cpu_us": 116306, "signature": "RayTrace"}
+{"app": "raytrace", "trial": 11, "engine": "previous", "wall_ns": 117990507, "cpu_us": 117808, "signature": "RayTrace"}
+{"app": "babel", "trial": 11, "engine": "d8", "wall_ns": 176143929, "cpu_us": 299673, "signature": "-576590815:42365334"}
+{"app": "babel", "trial": 11, "engine": "previous", "wall_ns": 439362364, "cpu_us": 439153, "signature": "-576590815:42365334"}
+{"app": "babel", "trial": 11, "engine": "bubali", "wall_ns": 430939509, "cpu_us": 430502, "signature": "-576590815:42365334"}
+{"app": "deltablue", "trial": 11, "engine": "d8", "wall_ns": 52209991, "cpu_us": 87102, "signature": "DeltaBlue"}
+{"app": "deltablue", "trial": 11, "engine": "bubali", "wall_ns": 127195757, "cpu_us": 127056, "signature": "DeltaBlue"}
+{"app": "deltablue", "trial": 11, "engine": "previous", "wall_ns": 132374496, "cpu_us": 132239, "signature": "DeltaBlue"}
+{"app": "lodash", "trial": 11, "engine": "bubali", "wall_ns": 108515512, "cpu_us": 108398, "signature": "-1414310113:-294773904"}
+{"app": "lodash", "trial": 11, "engine": "previous", "wall_ns": 107180411, "cpu_us": 106987, "signature": "-1414310113:-294773904"}
+{"app": "lodash", "trial": 11, "engine": "d8", "wall_ns": 77652501, "cpu_us": 95297, "signature": "-1414310113:-294773904"}
+{"app": "handlebars", "trial": 11, "engine": "d8", "wall_ns": 61095391, "cpu_us": 67644, "signature": "-830198466:1988201127"}
+{"app": "handlebars", "trial": 11, "engine": "bubali", "wall_ns": 111954533, "cpu_us": 111791, "signature": "-830198466:1988201127"}
+{"app": "handlebars", "trial": 11, "engine": "previous", "wall_ns": 118677173, "cpu_us": 118546, "signature": "-830198466:1988201127"}
+{"app": "richards", "trial": 11, "engine": "bubali", "wall_ns": 271868265, "cpu_us": 271707, "signature": "Richards"}
+{"app": "richards", "trial": 11, "engine": "d8", "wall_ns": 215453779, "cpu_us": 228688, "signature": "Richards"}
+{"app": "richards", "trial": 11, "engine": "previous", "wall_ns": 271776693, "cpu_us": 271650, "signature": "Richards"}
+{"app": "react", "trial": 11, "engine": "bubali", "wall_ns": 75856877, "cpu_us": 75225, "signature": "-15531571:1307342115"}
+{"app": "react", "trial": 11, "engine": "d8", "wall_ns": 32157085, "cpu_us": 51303, "signature": "-15531571:1307342115"}
+{"app": "react", "trial": 11, "engine": "previous", "wall_ns": 80706820, "cpu_us": 80591, "signature": "-15531571:1307342115"}
+{"app": "splay", "trial": 11, "engine": "bubali", "wall_ns": 122671373, "cpu_us": 122475, "signature": "Splay:8000:3990007"}
+{"app": "splay", "trial": 11, "engine": "previous", "wall_ns": 128762592, "cpu_us": 128531, "signature": "Splay:8000:3990007"}
+{"app": "splay", "trial": 11, "engine": "d8", "wall_ns": 101681854, "cpu_us": 277791, "signature": "Splay:8000:3990007"}
+{"app": "navier-stokes", "trial": 11, "engine": "previous", "wall_ns": 99393077, "cpu_us": 99229, "signature": "NavierStokes:71:2836441"}
+{"app": "navier-stokes", "trial": 11, "engine": "bubali", "wall_ns": 99781805, "cpu_us": 99613, "signature": "NavierStokes:71:2836441"}
+{"app": "navier-stokes", "trial": 11, "engine": "d8", "wall_ns": 143305117, "cpu_us": 162412, "signature": "NavierStokes:71:2836441"}
+{"app": "react", "trial": 12, "engine": "d8", "wall_ns": 31285042, "cpu_us": 50624, "signature": "-15531571:1307342115"}
+{"app": "react", "trial": 12, "engine": "bubali", "wall_ns": 77187860, "cpu_us": 77058, "signature": "-15531571:1307342115"}
+{"app": "react", "trial": 12, "engine": "previous", "wall_ns": 81168816, "cpu_us": 81058, "signature": "-15531571:1307342115"}
+{"app": "babel", "trial": 12, "engine": "d8", "wall_ns": 172545800, "cpu_us": 294282, "signature": "-576590815:42365334"}
+{"app": "babel", "trial": 12, "engine": "previous", "wall_ns": 436934507, "cpu_us": 436641, "signature": "-576590815:42365334"}
+{"app": "babel", "trial": 12, "engine": "bubali", "wall_ns": 432087990, "cpu_us": 431442, "signature": "-576590815:42365334"}
+{"app": "navier-stokes", "trial": 12, "engine": "previous", "wall_ns": 99397896, "cpu_us": 99198, "signature": "NavierStokes:71:2836441"}
+{"app": "navier-stokes", "trial": 12, "engine": "bubali", "wall_ns": 99106280, "cpu_us": 98971, "signature": "NavierStokes:71:2836441"}
+{"app": "navier-stokes", "trial": 12, "engine": "d8", "wall_ns": 145622948, "cpu_us": 168670, "signature": "NavierStokes:71:2836441"}
+{"app": "acorn", "trial": 12, "engine": "bubali", "wall_ns": 196904320, "cpu_us": 196743, "signature": "217748:29359:-402920651"}
+{"app": "acorn", "trial": 12, "engine": "d8", "wall_ns": 66127546, "cpu_us": 152320, "signature": "217748:29359:-402920651"}
+{"app": "acorn", "trial": 12, "engine": "previous", "wall_ns": 198011252, "cpu_us": 197833, "signature": "217748:29359:-402920651"}
+{"app": "marked", "trial": 12, "engine": "previous", "wall_ns": 166390632, "cpu_us": 166013, "signature": "-1035506818:909171635"}
+{"app": "marked", "trial": 12, "engine": "bubali", "wall_ns": 160594307, "cpu_us": 160360, "signature": "-1035506818:909171635"}
+{"app": "marked", "trial": 12, "engine": "d8", "wall_ns": 66111736, "cpu_us": 113763, "signature": "-1035506818:909171635"}
+{"app": "raytrace", "trial": 12, "engine": "bubali", "wall_ns": 115430322, "cpu_us": 115289, "signature": "RayTrace"}
+{"app": "raytrace", "trial": 12, "engine": "d8", "wall_ns": 54900589, "cpu_us": 78954, "signature": "RayTrace"}
+{"app": "raytrace", "trial": 12, "engine": "previous", "wall_ns": 119909662, "cpu_us": 119788, "signature": "RayTrace"}
+{"app": "splay", "trial": 12, "engine": "bubali", "wall_ns": 122569363, "cpu_us": 122407, "signature": "Splay:8000:3990007"}
+{"app": "splay", "trial": 12, "engine": "previous", "wall_ns": 128785855, "cpu_us": 128568, "signature": "Splay:8000:3990007"}
+{"app": "splay", "trial": 12, "engine": "d8", "wall_ns": 102252602, "cpu_us": 263036, "signature": "Splay:8000:3990007"}
+{"app": "pako", "trial": 12, "engine": "d8", "wall_ns": 83442054, "cpu_us": 122877, "signature": "714798:716570"}
+{"app": "pako", "trial": 12, "engine": "previous", "wall_ns": 166498995, "cpu_us": 166308, "signature": "714798:716570"}
+{"app": "pako", "trial": 12, "engine": "bubali", "wall_ns": 163784912, "cpu_us": 163574, "signature": "714798:716570"}
+{"app": "richards", "trial": 12, "engine": "d8", "wall_ns": 213430550, "cpu_us": 226625, "signature": "Richards"}
+{"app": "richards", "trial": 12, "engine": "previous", "wall_ns": 271461392, "cpu_us": 271341, "signature": "Richards"}
+{"app": "richards", "trial": 12, "engine": "bubali", "wall_ns": 272913412, "cpu_us": 272502, "signature": "Richards"}
+{"app": "typescript", "trial": 12, "engine": "d8", "wall_ns": 170628580, "cpu_us": 317125, "signature": "-179435058:-1274887809"}
+{"app": "typescript", "trial": 12, "engine": "bubali", "wall_ns": 366766223, "cpu_us": 365875, "signature": "-179435058:-1274887809"}
+{"app": "typescript", "trial": 12, "engine": "previous", "wall_ns": 367785181, "cpu_us": 367392, "signature": "-179435058:-1274887809"}
+{"app": "mustache", "trial": 12, "engine": "previous", "wall_ns": 57615955, "cpu_us": 57402, "signature": "-830198466:1988201127"}
+{"app": "mustache", "trial": 12, "engine": "d8", "wall_ns": 44450458, "cpu_us": 50341, "signature": "-830198466:1988201127"}
+{"app": "mustache", "trial": 12, "engine": "bubali", "wall_ns": 57121509, "cpu_us": 57006, "signature": "-830198466:1988201127"}
+{"app": "handlebars", "trial": 12, "engine": "previous", "wall_ns": 115405015, "cpu_us": 115264, "signature": "-830198466:1988201127"}
+{"app": "handlebars", "trial": 12, "engine": "d8", "wall_ns": 62514650, "cpu_us": 70656, "signature": "-830198466:1988201127"}
+{"app": "handlebars", "trial": 12, "engine": "bubali", "wall_ns": 114195961, "cpu_us": 114085, "signature": "-830198466:1988201127"}
+{"app": "prettier", "trial": 12, "engine": "previous", "wall_ns": 268314639, "cpu_us": 268126, "signature": "-1452733654:-1509353790"}
+{"app": "prettier", "trial": 12, "engine": "bubali", "wall_ns": 263720876, "cpu_us": 263343, "signature": "-1452733654:-1509353790"}
+{"app": "prettier", "trial": 12, "engine": "d8", "wall_ns": 107332065, "cpu_us": 209019, "signature": "-1452733654:-1509353790"}
+{"app": "deltablue", "trial": 12, "engine": "d8", "wall_ns": 51122203, "cpu_us": 81961, "signature": "DeltaBlue"}
+{"app": "deltablue", "trial": 12, "engine": "previous", "wall_ns": 131775935, "cpu_us": 131620, "signature": "DeltaBlue"}
+{"app": "deltablue", "trial": 12, "engine": "bubali", "wall_ns": 127984313, "cpu_us": 127839, "signature": "DeltaBlue"}
+{"app": "lodash", "trial": 12, "engine": "d8", "wall_ns": 77619528, "cpu_us": 94503, "signature": "-1414310113:-294773904"}
+{"app": "lodash", "trial": 12, "engine": "previous", "wall_ns": 106713227, "cpu_us": 106551, "signature": "-1414310113:-294773904"}
+{"app": "lodash", "trial": 12, "engine": "bubali", "wall_ns": 106770824, "cpu_us": 106616, "signature": "-1414310113:-294773904"}
+{"app": "deltablue", "trial": 13, "engine": "bubali", "wall_ns": 130138859, "cpu_us": 130006, "signature": "DeltaBlue"}
+{"app": "deltablue", "trial": 13, "engine": "previous", "wall_ns": 138236615, "cpu_us": 138078, "signature": "DeltaBlue"}
+{"app": "deltablue", "trial": 13, "engine": "d8", "wall_ns": 51938482, "cpu_us": 85862, "signature": "DeltaBlue"}
+{"app": "acorn", "trial": 13, "engine": "previous", "wall_ns": 199993495, "cpu_us": 199835, "signature": "217748:29359:-402920651"}
+{"app": "acorn", "trial": 13, "engine": "bubali", "wall_ns": 200605882, "cpu_us": 200435, "signature": "217748:29359:-402920651"}
+{"app": "acorn", "trial": 13, "engine": "d8", "wall_ns": 64848270, "cpu_us": 152722, "signature": "217748:29359:-402920651"}
+{"app": "raytrace", "trial": 13, "engine": "previous", "wall_ns": 121330472, "cpu_us": 121132, "signature": "RayTrace"}
+{"app": "raytrace", "trial": 13, "engine": "d8", "wall_ns": 55843326, "cpu_us": 80851, "signature": "RayTrace"}
+{"app": "raytrace", "trial": 13, "engine": "bubali", "wall_ns": 119657078, "cpu_us": 119551, "signature": "RayTrace"}
+{"app": "react", "trial": 13, "engine": "previous", "wall_ns": 80146601, "cpu_us": 80016, "signature": "-15531571:1307342115"}
+{"app": "react", "trial": 13, "engine": "d8", "wall_ns": 30721717, "cpu_us": 49598, "signature": "-15531571:1307342115"}
+{"app": "react", "trial": 13, "engine": "bubali", "wall_ns": 75073871, "cpu_us": 74718, "signature": "-15531571:1307342115"}
+{"app": "prettier", "trial": 13, "engine": "previous", "wall_ns": 267924759, "cpu_us": 267727, "signature": "-1452733654:-1509353790"}
+{"app": "prettier", "trial": 13, "engine": "bubali", "wall_ns": 264793835, "cpu_us": 264475, "signature": "-1452733654:-1509353790"}
+{"app": "prettier", "trial": 13, "engine": "d8", "wall_ns": 108052284, "cpu_us": 209045, "signature": "-1452733654:-1509353790"}
+{"app": "navier-stokes", "trial": 13, "engine": "bubali", "wall_ns": 99142006, "cpu_us": 98997, "signature": "NavierStokes:71:2836441"}
+{"app": "navier-stokes", "trial": 13, "engine": "d8", "wall_ns": 144142947, "cpu_us": 166566, "signature": "NavierStokes:71:2836441"}
+{"app": "navier-stokes", "trial": 13, "engine": "previous", "wall_ns": 98985243, "cpu_us": 98866, "signature": "NavierStokes:71:2836441"}
+{"app": "handlebars", "trial": 13, "engine": "previous", "wall_ns": 117055205, "cpu_us": 116641, "signature": "-830198466:1988201127"}
+{"app": "handlebars", "trial": 13, "engine": "d8", "wall_ns": 61336203, "cpu_us": 70950, "signature": "-830198466:1988201127"}
+{"app": "handlebars", "trial": 13, "engine": "bubali", "wall_ns": 112995442, "cpu_us": 112791, "signature": "-830198466:1988201127"}
+{"app": "mustache", "trial": 13, "engine": "previous", "wall_ns": 54285999, "cpu_us": 54111, "signature": "-830198466:1988201127"}
+{"app": "mustache", "trial": 13, "engine": "d8", "wall_ns": 40934454, "cpu_us": 49082, "signature": "-830198466:1988201127"}
+{"app": "mustache", "trial": 13, "engine": "bubali", "wall_ns": 54812535, "cpu_us": 54715, "signature": "-830198466:1988201127"}
+{"app": "typescript", "trial": 13, "engine": "bubali", "wall_ns": 365638491, "cpu_us": 365447, "signature": "-179435058:-1274887809"}
+{"app": "typescript", "trial": 13, "engine": "d8", "wall_ns": 174391527, "cpu_us": 318266, "signature": "-179435058:-1274887809"}
+{"app": "typescript", "trial": 13, "engine": "previous", "wall_ns": 371226747, "cpu_us": 370775, "signature": "-179435058:-1274887809"}
+{"app": "marked", "trial": 13, "engine": "previous", "wall_ns": 165538527, "cpu_us": 165330, "signature": "-1035506818:909171635"}
+{"app": "marked", "trial": 13, "engine": "d8", "wall_ns": 65850187, "cpu_us": 114240, "signature": "-1035506818:909171635"}
+{"app": "marked", "trial": 13, "engine": "bubali", "wall_ns": 161826054, "cpu_us": 161674, "signature": "-1035506818:909171635"}
+{"app": "richards", "trial": 13, "engine": "previous", "wall_ns": 274040483, "cpu_us": 273560, "signature": "Richards"}
+{"app": "richards", "trial": 13, "engine": "bubali", "wall_ns": 272385804, "cpu_us": 272246, "signature": "Richards"}
+{"app": "richards", "trial": 13, "engine": "d8", "wall_ns": 212387807, "cpu_us": 226024, "signature": "Richards"}
+{"app": "lodash", "trial": 13, "engine": "d8", "wall_ns": 77496227, "cpu_us": 91804, "signature": "-1414310113:-294773904"}
+{"app": "lodash", "trial": 13, "engine": "previous", "wall_ns": 107689295, "cpu_us": 107540, "signature": "-1414310113:-294773904"}
+{"app": "lodash", "trial": 13, "engine": "bubali", "wall_ns": 106526436, "cpu_us": 106361, "signature": "-1414310113:-294773904"}
+{"app": "pako", "trial": 13, "engine": "previous", "wall_ns": 164857151, "cpu_us": 164715, "signature": "714798:716570"}
+{"app": "pako", "trial": 13, "engine": "d8", "wall_ns": 82964419, "cpu_us": 123239, "signature": "714798:716570"}
+{"app": "pako", "trial": 13, "engine": "bubali", "wall_ns": 162731840, "cpu_us": 162549, "signature": "714798:716570"}
+{"app": "babel", "trial": 13, "engine": "previous", "wall_ns": 441615824, "cpu_us": 441345, "signature": "-576590815:42365334"}
+{"app": "babel", "trial": 13, "engine": "bubali", "wall_ns": 433508420, "cpu_us": 433079, "signature": "-576590815:42365334"}
+{"app": "babel", "trial": 13, "engine": "d8", "wall_ns": 173706253, "cpu_us": 299462, "signature": "-576590815:42365334"}
+{"app": "splay", "trial": 13, "engine": "d8", "wall_ns": 104105903, "cpu_us": 276913, "signature": "Splay:8000:3990007"}
+{"app": "splay", "trial": 13, "engine": "bubali", "wall_ns": 121420100, "cpu_us": 121188, "signature": "Splay:8000:3990007"}
+{"app": "splay", "trial": 13, "engine": "previous", "wall_ns": 128606329, "cpu_us": 128346, "signature": "Splay:8000:3990007"}
+{"app": "react", "trial": 14, "engine": "d8", "wall_ns": 32973134, "cpu_us": 53191, "signature": "-15531571:1307342115"}
+{"app": "react", "trial": 14, "engine": "previous", "wall_ns": 80594770, "cpu_us": 80434, "signature": "-15531571:1307342115"}
+{"app": "react", "trial": 14, "engine": "bubali", "wall_ns": 75231947, "cpu_us": 75033, "signature": "-15531571:1307342115"}
+{"app": "lodash", "trial": 14, "engine": "previous", "wall_ns": 107420711, "cpu_us": 107283, "signature": "-1414310113:-294773904"}
+{"app": "lodash", "trial": 14, "engine": "bubali", "wall_ns": 105859307, "cpu_us": 105705, "signature": "-1414310113:-294773904"}
+{"app": "lodash", "trial": 14, "engine": "d8", "wall_ns": 78448541, "cpu_us": 96085, "signature": "-1414310113:-294773904"}
+{"app": "marked", "trial": 14, "engine": "bubali", "wall_ns": 160901673, "cpu_us": 160738, "signature": "-1035506818:909171635"}
+{"app": "marked", "trial": 14, "engine": "previous", "wall_ns": 164220518, "cpu_us": 164010, "signature": "-1035506818:909171635"}
+{"app": "marked", "trial": 14, "engine": "d8", "wall_ns": 66305770, "cpu_us": 112870, "signature": "-1035506818:909171635"}
+{"app": "handlebars", "trial": 14, "engine": "d8", "wall_ns": 60506348, "cpu_us": 67163, "signature": "-830198466:1988201127"}
+{"app": "handlebars", "trial": 14, "engine": "bubali", "wall_ns": 115052345, "cpu_us": 114918, "signature": "-830198466:1988201127"}
+{"app": "handlebars", "trial": 14, "engine": "previous", "wall_ns": 115973219, "cpu_us": 115752, "signature": "-830198466:1988201127"}
+{"app": "typescript", "trial": 14, "engine": "previous", "wall_ns": 370267320, "cpu_us": 369744, "signature": "-179435058:-1274887809"}
+{"app": "typescript", "trial": 14, "engine": "bubali", "wall_ns": 364348936, "cpu_us": 364062, "signature": "-179435058:-1274887809"}
+{"app": "typescript", "trial": 14, "engine": "d8", "wall_ns": 167425660, "cpu_us": 309474, "signature": "-179435058:-1274887809"}
+{"app": "mustache", "trial": 14, "engine": "bubali", "wall_ns": 55124369, "cpu_us": 54913, "signature": "-830198466:1988201127"}
+{"app": "mustache", "trial": 14, "engine": "d8", "wall_ns": 45578410, "cpu_us": 51244, "signature": "-830198466:1988201127"}
+{"app": "mustache", "trial": 14, "engine": "previous", "wall_ns": 56907989, "cpu_us": 56791, "signature": "-830198466:1988201127"}
+{"app": "navier-stokes", "trial": 14, "engine": "bubali", "wall_ns": 98865750, "cpu_us": 98710, "signature": "NavierStokes:71:2836441"}
+{"app": "navier-stokes", "trial": 14, "engine": "previous", "wall_ns": 98962571, "cpu_us": 98697, "signature": "NavierStokes:71:2836441"}
+{"app": "navier-stokes", "trial": 14, "engine": "d8", "wall_ns": 142751520, "cpu_us": 165583, "signature": "NavierStokes:71:2836441"}
+{"app": "babel", "trial": 14, "engine": "bubali", "wall_ns": 430508001, "cpu_us": 430269, "signature": "-576590815:42365334"}
+{"app": "babel", "trial": 14, "engine": "d8", "wall_ns": 181090993, "cpu_us": 304335, "signature": "-576590815:42365334"}
+{"app": "babel", "trial": 14, "engine": "previous", "wall_ns": 438214825, "cpu_us": 437658, "signature": "-576590815:42365334"}
+{"app": "splay", "trial": 14, "engine": "previous", "wall_ns": 129706740, "cpu_us": 129485, "signature": "Splay:8000:3990007"}
+{"app": "splay", "trial": 14, "engine": "bubali", "wall_ns": 120662952, "cpu_us": 120486, "signature": "Splay:8000:3990007"}
+{"app": "splay", "trial": 14, "engine": "d8", "wall_ns": 106134623, "cpu_us": 266451, "signature": "Splay:8000:3990007"}
+{"app": "raytrace", "trial": 14, "engine": "previous", "wall_ns": 119121305, "cpu_us": 118950, "signature": "RayTrace"}
+{"app": "raytrace", "trial": 14, "engine": "bubali", "wall_ns": 116593701, "cpu_us": 116423, "signature": "RayTrace"}
+{"app": "raytrace", "trial": 14, "engine": "d8", "wall_ns": 54511401, "cpu_us": 78350, "signature": "RayTrace"}
+{"app": "deltablue", "trial": 14, "engine": "d8", "wall_ns": 54393520, "cpu_us": 83972, "signature": "DeltaBlue"}
+{"app": "deltablue", "trial": 14, "engine": "previous", "wall_ns": 134189965, "cpu_us": 133733, "signature": "DeltaBlue"}
+{"app": "deltablue", "trial": 14, "engine": "bubali", "wall_ns": 127594794, "cpu_us": 127419, "signature": "DeltaBlue"}
+{"app": "richards", "trial": 14, "engine": "previous", "wall_ns": 271902890, "cpu_us": 271724, "signature": "Richards"}
+{"app": "richards", "trial": 14, "engine": "bubali", "wall_ns": 272130486, "cpu_us": 272012, "signature": "Richards"}
+{"app": "richards", "trial": 14, "engine": "d8", "wall_ns": 213802697, "cpu_us": 226741, "signature": "Richards"}
+{"app": "prettier", "trial": 14, "engine": "bubali", "wall_ns": 263917083, "cpu_us": 263522, "signature": "-1452733654:-1509353790"}
+{"app": "prettier", "trial": 14, "engine": "previous", "wall_ns": 268725288, "cpu_us": 268464, "signature": "-1452733654:-1509353790"}
+{"app": "prettier", "trial": 14, "engine": "d8", "wall_ns": 107612000, "cpu_us": 201402, "signature": "-1452733654:-1509353790"}
+{"app": "pako", "trial": 14, "engine": "d8", "wall_ns": 82584498, "cpu_us": 120558, "signature": "714798:716570"}
+{"app": "pako", "trial": 14, "engine": "bubali", "wall_ns": 163940663, "cpu_us": 163778, "signature": "714798:716570"}
+{"app": "pako", "trial": 14, "engine": "previous", "wall_ns": 166134392, "cpu_us": 165763, "signature": "714798:716570"}
+{"app": "acorn", "trial": 14, "engine": "previous", "wall_ns": 198785823, "cpu_us": 198539, "signature": "217748:29359:-402920651"}
+{"app": "acorn", "trial": 14, "engine": "bubali", "wall_ns": 194109755, "cpu_us": 193842, "signature": "217748:29359:-402920651"}
+{"app": "acorn", "trial": 14, "engine": "d8", "wall_ns": 64187122, "cpu_us": 156203, "signature": "217748:29359:-402920651"}
+{"app": "pako", "trial": 15, "engine": "bubali", "wall_ns": 163754595, "cpu_us": 163586, "signature": "714798:716570"}
+{"app": "pako", "trial": 15, "engine": "d8", "wall_ns": 82553018, "cpu_us": 122629, "signature": "714798:716570"}
+{"app": "pako", "trial": 15, "engine": "previous", "wall_ns": 166401583, "cpu_us": 166228, "signature": "714798:716570"}
+{"app": "marked", "trial": 15, "engine": "previous", "wall_ns": 163679465, "cpu_us": 163144, "signature": "-1035506818:909171635"}
+{"app": "marked", "trial": 15, "engine": "bubali", "wall_ns": 160460957, "cpu_us": 160287, "signature": "-1035506818:909171635"}
+{"app": "marked", "trial": 15, "engine": "d8", "wall_ns": 67182962, "cpu_us": 113381, "signature": "-1035506818:909171635"}
+{"app": "typescript", "trial": 15, "engine": "bubali", "wall_ns": 363336269, "cpu_us": 363156, "signature": "-179435058:-1274887809"}
+{"app": "typescript", "trial": 15, "engine": "previous", "wall_ns": 371929563, "cpu_us": 371638, "signature": "-179435058:-1274887809"}
+{"app": "typescript", "trial": 15, "engine": "d8", "wall_ns": 170822332, "cpu_us": 310919, "signature": "-179435058:-1274887809"}
+{"app": "richards", "trial": 15, "engine": "d8", "wall_ns": 214350774, "cpu_us": 226695, "signature": "Richards"}
+{"app": "richards", "trial": 15, "engine": "bubali", "wall_ns": 271471131, "cpu_us": 271306, "signature": "Richards"}
+{"app": "richards", "trial": 15, "engine": "previous", "wall_ns": 273585501, "cpu_us": 273412, "signature": "Richards"}
+{"app": "lodash", "trial": 15, "engine": "previous", "wall_ns": 109353582, "cpu_us": 109238, "signature": "-1414310113:-294773904"}
+{"app": "lodash", "trial": 15, "engine": "bubali", "wall_ns": 107085003, "cpu_us": 106515, "signature": "-1414310113:-294773904"}
+{"app": "lodash", "trial": 15, "engine": "d8", "wall_ns": 78630743, "cpu_us": 94942, "signature": "-1414310113:-294773904"}
+{"app": "react", "trial": 15, "engine": "bubali", "wall_ns": 74425226, "cpu_us": 74216, "signature": "-15531571:1307342115"}
+{"app": "react", "trial": 15, "engine": "d8", "wall_ns": 31914100, "cpu_us": 51245, "signature": "-15531571:1307342115"}
+{"app": "react", "trial": 15, "engine": "previous", "wall_ns": 79896132, "cpu_us": 79816, "signature": "-15531571:1307342115"}
+{"app": "splay", "trial": 15, "engine": "bubali", "wall_ns": 122381520, "cpu_us": 122207, "signature": "Splay:8000:3990007"}
+{"app": "splay", "trial": 15, "engine": "previous", "wall_ns": 129595070, "cpu_us": 129305, "signature": "Splay:8000:3990007"}
+{"app": "splay", "trial": 15, "engine": "d8", "wall_ns": 104197936, "cpu_us": 267663, "signature": "Splay:8000:3990007"}
+{"app": "acorn", "trial": 15, "engine": "d8", "wall_ns": 65071478, "cpu_us": 149587, "signature": "217748:29359:-402920651"}
+{"app": "acorn", "trial": 15, "engine": "previous", "wall_ns": 198530696, "cpu_us": 198315, "signature": "217748:29359:-402920651"}
+{"app": "acorn", "trial": 15, "engine": "bubali", "wall_ns": 194493735, "cpu_us": 194285, "signature": "217748:29359:-402920651"}
+{"app": "prettier", "trial": 15, "engine": "previous", "wall_ns": 270359399, "cpu_us": 270125, "signature": "-1452733654:-1509353790"}
+{"app": "prettier", "trial": 15, "engine": "d8", "wall_ns": 107400914, "cpu_us": 205722, "signature": "-1452733654:-1509353790"}
+{"app": "prettier", "trial": 15, "engine": "bubali", "wall_ns": 263028590, "cpu_us": 262846, "signature": "-1452733654:-1509353790"}
+{"app": "raytrace", "trial": 15, "engine": "bubali", "wall_ns": 123237634, "cpu_us": 123050, "signature": "RayTrace"}
+{"app": "raytrace", "trial": 15, "engine": "d8", "wall_ns": 56296704, "cpu_us": 80724, "signature": "RayTrace"}
+{"app": "raytrace", "trial": 15, "engine": "previous", "wall_ns": 118617131, "cpu_us": 118478, "signature": "RayTrace"}
+{"app": "deltablue", "trial": 15, "engine": "d8", "wall_ns": 52134178, "cpu_us": 86113, "signature": "DeltaBlue"}
+{"app": "deltablue", "trial": 15, "engine": "bubali", "wall_ns": 127156964, "cpu_us": 127031, "signature": "DeltaBlue"}
+{"app": "deltablue", "trial": 15, "engine": "previous", "wall_ns": 133501116, "cpu_us": 133341, "signature": "DeltaBlue"}
+{"app": "navier-stokes", "trial": 15, "engine": "d8", "wall_ns": 144909121, "cpu_us": 167345, "signature": "NavierStokes:71:2836441"}
+{"app": "navier-stokes", "trial": 15, "engine": "bubali", "wall_ns": 99578455, "cpu_us": 99464, "signature": "NavierStokes:71:2836441"}
+{"app": "navier-stokes", "trial": 15, "engine": "previous", "wall_ns": 100585680, "cpu_us": 100410, "signature": "NavierStokes:71:2836441"}
+{"app": "handlebars", "trial": 15, "engine": "previous", "wall_ns": 114918533, "cpu_us": 114733, "signature": "-830198466:1988201127"}
+{"app": "handlebars", "trial": 15, "engine": "d8", "wall_ns": 60654385, "cpu_us": 69736, "signature": "-830198466:1988201127"}
+{"app": "handlebars", "trial": 15, "engine": "bubali", "wall_ns": 111872138, "cpu_us": 111630, "signature": "-830198466:1988201127"}
+{"app": "mustache", "trial": 15, "engine": "bubali", "wall_ns": 54743065, "cpu_us": 54586, "signature": "-830198466:1988201127"}
+{"app": "mustache", "trial": 15, "engine": "d8", "wall_ns": 41507948, "cpu_us": 48492, "signature": "-830198466:1988201127"}
+{"app": "mustache", "trial": 15, "engine": "previous", "wall_ns": 55821876, "cpu_us": 55727, "signature": "-830198466:1988201127"}
+{"app": "babel", "trial": 15, "engine": "d8", "wall_ns": 176587289, "cpu_us": 299239, "signature": "-576590815:42365334"}
+{"app": "babel", "trial": 15, "engine": "bubali", "wall_ns": 430984934, "cpu_us": 430692, "signature": "-576590815:42365334"}
+{"app": "babel", "trial": 15, "engine": "previous", "wall_ns": 438448933, "cpu_us": 437862, "signature": "-576590815:42365334"}
+{"app": "richards", "trial": 16, "engine": "previous", "wall_ns": 273142982, "cpu_us": 272850, "signature": "Richards"}
+{"app": "richards", "trial": 16, "engine": "bubali", "wall_ns": 272545042, "cpu_us": 272378, "signature": "Richards"}
+{"app": "richards", "trial": 16, "engine": "d8", "wall_ns": 215289342, "cpu_us": 227647, "signature": "Richards"}
+{"app": "splay", "trial": 16, "engine": "bubali", "wall_ns": 122498299, "cpu_us": 122331, "signature": "Splay:8000:3990007"}
+{"app": "splay", "trial": 16, "engine": "previous", "wall_ns": 129790937, "cpu_us": 129546, "signature": "Splay:8000:3990007"}
+{"app": "splay", "trial": 16, "engine": "d8", "wall_ns": 105377425, "cpu_us": 285378, "signature": "Splay:8000:3990007"}
+{"app": "raytrace", "trial": 16, "engine": "bubali", "wall_ns": 116422350, "cpu_us": 116218, "signature": "RayTrace"}
+{"app": "raytrace", "trial": 16, "engine": "d8", "wall_ns": 57044074, "cpu_us": 81044, "signature": "RayTrace"}
+{"app": "raytrace", "trial": 16, "engine": "previous", "wall_ns": 126490656, "cpu_us": 126363, "signature": "RayTrace"}
+{"app": "lodash", "trial": 16, "engine": "bubali", "wall_ns": 107529415, "cpu_us": 107419, "signature": "-1414310113:-294773904"}
+{"app": "lodash", "trial": 16, "engine": "previous", "wall_ns": 109937825, "cpu_us": 109720, "signature": "-1414310113:-294773904"}
+{"app": "lodash", "trial": 16, "engine": "d8", "wall_ns": 81408976, "cpu_us": 98406, "signature": "-1414310113:-294773904"}
+{"app": "navier-stokes", "trial": 16, "engine": "d8", "wall_ns": 142778641, "cpu_us": 165407, "signature": "NavierStokes:71:2836441"}
+{"app": "navier-stokes", "trial": 16, "engine": "previous", "wall_ns": 98794556, "cpu_us": 98679, "signature": "NavierStokes:71:2836441"}
+{"app": "navier-stokes", "trial": 16, "engine": "bubali", "wall_ns": 99197010, "cpu_us": 99048, "signature": "NavierStokes:71:2836441"}
+{"app": "deltablue", "trial": 16, "engine": "bubali", "wall_ns": 126860158, "cpu_us": 126742, "signature": "DeltaBlue"}
+{"app": "deltablue", "trial": 16, "engine": "previous", "wall_ns": 131695344, "cpu_us": 131558, "signature": "DeltaBlue"}
+{"app": "deltablue", "trial": 16, "engine": "d8", "wall_ns": 52721970, "cpu_us": 86275, "signature": "DeltaBlue"}
+{"app": "react", "trial": 16, "engine": "d8", "wall_ns": 30141610, "cpu_us": 48855, "signature": "-15531571:1307342115"}
+{"app": "react", "trial": 16, "engine": "bubali", "wall_ns": 76128616, "cpu_us": 76012, "signature": "-15531571:1307342115"}
+{"app": "react", "trial": 16, "engine": "previous", "wall_ns": 82439756, "cpu_us": 82314, "signature": "-15531571:1307342115"}
+{"app": "typescript", "trial": 16, "engine": "bubali", "wall_ns": 362471981, "cpu_us": 362014, "signature": "-179435058:-1274887809"}
+{"app": "typescript", "trial": 16, "engine": "d8", "wall_ns": 167340692, "cpu_us": 314817, "signature": "-179435058:-1274887809"}
+{"app": "typescript", "trial": 16, "engine": "previous", "wall_ns": 373362967, "cpu_us": 372476, "signature": "-179435058:-1274887809"}
+{"app": "babel", "trial": 16, "engine": "previous", "wall_ns": 438942978, "cpu_us": 438296, "signature": "-576590815:42365334"}
+{"app": "babel", "trial": 16, "engine": "bubali", "wall_ns": 433648201, "cpu_us": 433361, "signature": "-576590815:42365334"}
+{"app": "babel", "trial": 16, "engine": "d8", "wall_ns": 179235699, "cpu_us": 300587, "signature": "-576590815:42365334"}
+{"app": "handlebars", "trial": 16, "engine": "d8", "wall_ns": 62175054, "cpu_us": 70040, "signature": "-830198466:1988201127"}
+{"app": "handlebars", "trial": 16, "engine": "bubali", "wall_ns": 114467598, "cpu_us": 114288, "signature": "-830198466:1988201127"}
+{"app": "handlebars", "trial": 16, "engine": "previous", "wall_ns": 119474446, "cpu_us": 119322, "signature": "-830198466:1988201127"}
+{"app": "prettier", "trial": 16, "engine": "previous", "wall_ns": 267330656, "cpu_us": 267072, "signature": "-1452733654:-1509353790"}
+{"app": "prettier", "trial": 16, "engine": "bubali", "wall_ns": 264436386, "cpu_us": 264190, "signature": "-1452733654:-1509353790"}
+{"app": "prettier", "trial": 16, "engine": "d8", "wall_ns": 109652341, "cpu_us": 210074, "signature": "-1452733654:-1509353790"}
+{"app": "mustache", "trial": 16, "engine": "bubali", "wall_ns": 54695004, "cpu_us": 54524, "signature": "-830198466:1988201127"}
+{"app": "mustache", "trial": 16, "engine": "previous", "wall_ns": 55245436, "cpu_us": 55047, "signature": "-830198466:1988201127"}
+{"app": "mustache", "trial": 16, "engine": "d8", "wall_ns": 43305284, "cpu_us": 49617, "signature": "-830198466:1988201127"}
+{"app": "acorn", "trial": 16, "engine": "bubali", "wall_ns": 197455121, "cpu_us": 196988, "signature": "217748:29359:-402920651"}
+{"app": "acorn", "trial": 16, "engine": "previous", "wall_ns": 199439768, "cpu_us": 199252, "signature": "217748:29359:-402920651"}
+{"app": "acorn", "trial": 16, "engine": "d8", "wall_ns": 66759880, "cpu_us": 149632, "signature": "217748:29359:-402920651"}
+{"app": "marked", "trial": 16, "engine": "previous", "wall_ns": 164476979, "cpu_us": 164302, "signature": "-1035506818:909171635"}
+{"app": "marked", "trial": 16, "engine": "bubali", "wall_ns": 158442968, "cpu_us": 158280, "signature": "-1035506818:909171635"}
+{"app": "marked", "trial": 16, "engine": "d8", "wall_ns": 69659391, "cpu_us": 113650, "signature": "-1035506818:909171635"}
+{"app": "pako", "trial": 16, "engine": "d8", "wall_ns": 84733071, "cpu_us": 127681, "signature": "714798:716570"}
+{"app": "pako", "trial": 16, "engine": "bubali", "wall_ns": 162821498, "cpu_us": 162652, "signature": "714798:716570"}
+{"app": "pako", "trial": 16, "engine": "previous", "wall_ns": 167110230, "cpu_us": 166753, "signature": "714798:716570"}
+{"app": "marked", "trial": 17, "engine": "d8", "wall_ns": 64243978, "cpu_us": 111047, "signature": "-1035506818:909171635"}
+{"app": "marked", "trial": 17, "engine": "bubali", "wall_ns": 162116538, "cpu_us": 161955, "signature": "-1035506818:909171635"}
+{"app": "marked", "trial": 17, "engine": "previous", "wall_ns": 166355427, "cpu_us": 166187, "signature": "-1035506818:909171635"}
+{"app": "react", "trial": 17, "engine": "bubali", "wall_ns": 74750496, "cpu_us": 74543, "signature": "-15531571:1307342115"}
+{"app": "react", "trial": 17, "engine": "previous", "wall_ns": 80840751, "cpu_us": 80712, "signature": "-15531571:1307342115"}
+{"app": "react", "trial": 17, "engine": "d8", "wall_ns": 32437460, "cpu_us": 52601, "signature": "-15531571:1307342115"}
+{"app": "deltablue", "trial": 17, "engine": "previous", "wall_ns": 133010286, "cpu_us": 132509, "signature": "DeltaBlue"}
+{"app": "deltablue", "trial": 17, "engine": "bubali", "wall_ns": 128208994, "cpu_us": 127814, "signature": "DeltaBlue"}
+{"app": "deltablue", "trial": 17, "engine": "d8", "wall_ns": 51056351, "cpu_us": 90052, "signature": "DeltaBlue"}
+{"app": "handlebars", "trial": 17, "engine": "previous", "wall_ns": 114273736, "cpu_us": 114131, "signature": "-830198466:1988201127"}
+{"app": "handlebars", "trial": 17, "engine": "bubali", "wall_ns": 113154921, "cpu_us": 113049, "signature": "-830198466:1988201127"}
+{"app": "handlebars", "trial": 17, "engine": "d8", "wall_ns": 62214627, "cpu_us": 70793, "signature": "-830198466:1988201127"}
+{"app": "navier-stokes", "trial": 17, "engine": "previous", "wall_ns": 99328766, "cpu_us": 99181, "signature": "NavierStokes:71:2836441"}
+{"app": "navier-stokes", "trial": 17, "engine": "d8", "wall_ns": 143496545, "cpu_us": 167102, "signature": "NavierStokes:71:2836441"}
+{"app": "navier-stokes", "trial": 17, "engine": "bubali", "wall_ns": 99063740, "cpu_us": 98914, "signature": "NavierStokes:71:2836441"}
+{"app": "splay", "trial": 17, "engine": "bubali", "wall_ns": 124845214, "cpu_us": 124700, "signature": "Splay:8000:3990007"}
+{"app": "splay", "trial": 17, "engine": "previous", "wall_ns": 130727000, "cpu_us": 130499, "signature": "Splay:8000:3990007"}
+{"app": "splay", "trial": 17, "engine": "d8", "wall_ns": 116312384, "cpu_us": 282935, "signature": "Splay:8000:3990007"}
+{"app": "prettier", "trial": 17, "engine": "previous", "wall_ns": 267742918, "cpu_us": 267483, "signature": "-1452733654:-1509353790"}
+{"app": "prettier", "trial": 17, "engine": "bubali", "wall_ns": 264029083, "cpu_us": 263758, "signature": "-1452733654:-1509353790"}
+{"app": "prettier", "trial": 17, "engine": "d8", "wall_ns": 115814953, "cpu_us": 237072, "signature": "-1452733654:-1509353790"}
+{"app": "richards", "trial": 17, "engine": "bubali", "wall_ns": 272456286, "cpu_us": 272111, "signature": "Richards"}
+{"app": "richards", "trial": 17, "engine": "previous", "wall_ns": 272297428, "cpu_us": 272046, "signature": "Richards"}
+{"app": "richards", "trial": 17, "engine": "d8", "wall_ns": 215379760, "cpu_us": 229139, "signature": "Richards"}
+{"app": "acorn", "trial": 17, "engine": "d8", "wall_ns": 60891230, "cpu_us": 145007, "signature": "217748:29359:-402920651"}
+{"app": "acorn", "trial": 17, "engine": "previous", "wall_ns": 197584022, "cpu_us": 197401, "signature": "217748:29359:-402920651"}
+{"app": "acorn", "trial": 17, "engine": "bubali", "wall_ns": 195975710, "cpu_us": 195725, "signature": "217748:29359:-402920651"}
+{"app": "babel", "trial": 17, "engine": "bubali", "wall_ns": 432100443, "cpu_us": 431629, "signature": "-576590815:42365334"}
+{"app": "babel", "trial": 17, "engine": "d8", "wall_ns": 176670665, "cpu_us": 300764, "signature": "-576590815:42365334"}
+{"app": "babel", "trial": 17, "engine": "previous", "wall_ns": 438348605, "cpu_us": 438123, "signature": "-576590815:42365334"}
+{"app": "mustache", "trial": 17, "engine": "bubali", "wall_ns": 55181516, "cpu_us": 54661, "signature": "-830198466:1988201127"}
+{"app": "mustache", "trial": 17, "engine": "d8", "wall_ns": 43476534, "cpu_us": 50832, "signature": "-830198466:1988201127"}
+{"app": "mustache", "trial": 17, "engine": "previous", "wall_ns": 55926902, "cpu_us": 55818, "signature": "-830198466:1988201127"}
+{"app": "pako", "trial": 17, "engine": "bubali", "wall_ns": 163552246, "cpu_us": 163381, "signature": "714798:716570"}
+{"app": "pako", "trial": 17, "engine": "previous", "wall_ns": 167040169, "cpu_us": 166893, "signature": "714798:716570"}
+{"app": "pako", "trial": 17, "engine": "d8", "wall_ns": 83670361, "cpu_us": 122379, "signature": "714798:716570"}
+{"app": "raytrace", "trial": 17, "engine": "bubali", "wall_ns": 117056277, "cpu_us": 116910, "signature": "RayTrace"}
+{"app": "raytrace", "trial": 17, "engine": "previous", "wall_ns": 117812143, "cpu_us": 117709, "signature": "RayTrace"}
+{"app": "raytrace", "trial": 17, "engine": "d8", "wall_ns": 56538918, "cpu_us": 80407, "signature": "RayTrace"}
+{"app": "lodash", "trial": 17, "engine": "d8", "wall_ns": 77283590, "cpu_us": 93315, "signature": "-1414310113:-294773904"}
+{"app": "lodash", "trial": 17, "engine": "previous", "wall_ns": 106901980, "cpu_us": 106755, "signature": "-1414310113:-294773904"}
+{"app": "lodash", "trial": 17, "engine": "bubali", "wall_ns": 106458780, "cpu_us": 106223, "signature": "-1414310113:-294773904"}
+{"app": "typescript", "trial": 17, "engine": "bubali", "wall_ns": 361829427, "cpu_us": 361567, "signature": "-179435058:-1274887809"}
+{"app": "typescript", "trial": 17, "engine": "d8", "wall_ns": 168366442, "cpu_us": 315661, "signature": "-179435058:-1274887809"}
+{"app": "typescript", "trial": 17, "engine": "previous", "wall_ns": 370229679, "cpu_us": 369024, "signature": "-179435058:-1274887809"}
+{"app": "handlebars", "trial": 18, "engine": "bubali", "wall_ns": 113611886, "cpu_us": 113345, "signature": "-830198466:1988201127"}
+{"app": "handlebars", "trial": 18, "engine": "previous", "wall_ns": 117897493, "cpu_us": 117755, "signature": "-830198466:1988201127"}
+{"app": "handlebars", "trial": 18, "engine": "d8", "wall_ns": 62870847, "cpu_us": 72458, "signature": "-830198466:1988201127"}
+{"app": "pako", "trial": 18, "engine": "bubali", "wall_ns": 162566040, "cpu_us": 162438, "signature": "714798:716570"}
+{"app": "pako", "trial": 18, "engine": "previous", "wall_ns": 165641439, "cpu_us": 165523, "signature": "714798:716570"}
+{"app": "pako", "trial": 18, "engine": "d8", "wall_ns": 81509054, "cpu_us": 122230, "signature": "714798:716570"}
+{"app": "richards", "trial": 18, "engine": "d8", "wall_ns": 214680982, "cpu_us": 223302, "signature": "Richards"}
+{"app": "richards", "trial": 18, "engine": "bubali", "wall_ns": 271656107, "cpu_us": 271124, "signature": "Richards"}
+{"app": "richards", "trial": 18, "engine": "previous", "wall_ns": 281398173, "cpu_us": 281221, "signature": "Richards"}
+{"app": "deltablue", "trial": 18, "engine": "d8", "wall_ns": 59510934, "cpu_us": 91189, "signature": "DeltaBlue"}
+{"app": "deltablue", "trial": 18, "engine": "previous", "wall_ns": 131714209, "cpu_us": 131562, "signature": "DeltaBlue"}
+{"app": "deltablue", "trial": 18, "engine": "bubali", "wall_ns": 127093896, "cpu_us": 126898, "signature": "DeltaBlue"}
+{"app": "raytrace", "trial": 18, "engine": "d8", "wall_ns": 56700461, "cpu_us": 79544, "signature": "RayTrace"}
+{"app": "raytrace", "trial": 18, "engine": "previous", "wall_ns": 121839886, "cpu_us": 121531, "signature": "RayTrace"}
+{"app": "raytrace", "trial": 18, "engine": "bubali", "wall_ns": 116854970, "cpu_us": 116633, "signature": "RayTrace"}
+{"app": "acorn", "trial": 18, "engine": "d8", "wall_ns": 62808039, "cpu_us": 151100, "signature": "217748:29359:-402920651"}
+{"app": "acorn", "trial": 18, "engine": "bubali", "wall_ns": 197260877, "cpu_us": 197015, "signature": "217748:29359:-402920651"}
+{"app": "acorn", "trial": 18, "engine": "previous", "wall_ns": 196710656, "cpu_us": 196525, "signature": "217748:29359:-402920651"}
+{"app": "marked", "trial": 18, "engine": "d8", "wall_ns": 69109922, "cpu_us": 117136, "signature": "-1035506818:909171635"}
+{"app": "marked", "trial": 18, "engine": "previous", "wall_ns": 163646513, "cpu_us": 163483, "signature": "-1035506818:909171635"}
+{"app": "marked", "trial": 18, "engine": "bubali", "wall_ns": 159983552, "cpu_us": 159861, "signature": "-1035506818:909171635"}
+{"app": "react", "trial": 18, "engine": "d8", "wall_ns": 32172884, "cpu_us": 51763, "signature": "-15531571:1307342115"}
+{"app": "react", "trial": 18, "engine": "previous", "wall_ns": 80769849, "cpu_us": 80617, "signature": "-15531571:1307342115"}
+{"app": "react", "trial": 18, "engine": "bubali", "wall_ns": 75688713, "cpu_us": 75487, "signature": "-15531571:1307342115"}
+{"app": "navier-stokes", "trial": 18, "engine": "previous", "wall_ns": 99079139, "cpu_us": 98942, "signature": "NavierStokes:71:2836441"}
+{"app": "navier-stokes", "trial": 18, "engine": "d8", "wall_ns": 142960261, "cpu_us": 167223, "signature": "NavierStokes:71:2836441"}
+{"app": "navier-stokes", "trial": 18, "engine": "bubali", "wall_ns": 98642451, "cpu_us": 98516, "signature": "NavierStokes:71:2836441"}
+{"app": "prettier", "trial": 18, "engine": "bubali", "wall_ns": 262634040, "cpu_us": 262406, "signature": "-1452733654:-1509353790"}
+{"app": "prettier", "trial": 18, "engine": "previous", "wall_ns": 268334407, "cpu_us": 267954, "signature": "-1452733654:-1509353790"}
+{"app": "prettier", "trial": 18, "engine": "d8", "wall_ns": 109659454, "cpu_us": 204357, "signature": "-1452733654:-1509353790"}
+{"app": "typescript", "trial": 18, "engine": "d8", "wall_ns": 172208929, "cpu_us": 315724, "signature": "-179435058:-1274887809"}
+{"app": "typescript", "trial": 18, "engine": "bubali", "wall_ns": 366228726, "cpu_us": 365993, "signature": "-179435058:-1274887809"}
+{"app": "typescript", "trial": 18, "engine": "previous", "wall_ns": 371015371, "cpu_us": 370518, "signature": "-179435058:-1274887809"}
+{"app": "mustache", "trial": 18, "engine": "previous", "wall_ns": 55024502, "cpu_us": 54810, "signature": "-830198466:1988201127"}
+{"app": "mustache", "trial": 18, "engine": "bubali", "wall_ns": 56576178, "cpu_us": 56436, "signature": "-830198466:1988201127"}
+{"app": "mustache", "trial": 18, "engine": "d8", "wall_ns": 44054227, "cpu_us": 50965, "signature": "-830198466:1988201127"}
+{"app": "lodash", "trial": 18, "engine": "d8", "wall_ns": 78031530, "cpu_us": 92007, "signature": "-1414310113:-294773904"}
+{"app": "lodash", "trial": 18, "engine": "previous", "wall_ns": 107834997, "cpu_us": 107704, "signature": "-1414310113:-294773904"}
+{"app": "lodash", "trial": 18, "engine": "bubali", "wall_ns": 106652502, "cpu_us": 106539, "signature": "-1414310113:-294773904"}
+{"app": "babel", "trial": 18, "engine": "d8", "wall_ns": 176778397, "cpu_us": 300743, "signature": "-576590815:42365334"}
+{"app": "babel", "trial": 18, "engine": "bubali", "wall_ns": 432666453, "cpu_us": 432122, "signature": "-576590815:42365334"}
+{"app": "babel", "trial": 18, "engine": "previous", "wall_ns": 438997340, "cpu_us": 438689, "signature": "-576590815:42365334"}
+{"app": "splay", "trial": 18, "engine": "previous", "wall_ns": 130025978, "cpu_us": 129832, "signature": "Splay:8000:3990007"}
+{"app": "splay", "trial": 18, "engine": "bubali", "wall_ns": 121867087, "cpu_us": 121636, "signature": "Splay:8000:3990007"}
+{"app": "splay", "trial": 18, "engine": "d8", "wall_ns": 104545907, "cpu_us": 273165, "signature": "Splay:8000:3990007"}
+{"app": "prettier", "trial": 19, "engine": "previous", "wall_ns": 269081245, "cpu_us": 268831, "signature": "-1452733654:-1509353790"}
+{"app": "prettier", "trial": 19, "engine": "bubali", "wall_ns": 264738702, "cpu_us": 264406, "signature": "-1452733654:-1509353790"}
+{"app": "prettier", "trial": 19, "engine": "d8", "wall_ns": 113685214, "cpu_us": 202046, "signature": "-1452733654:-1509353790"}
+{"app": "raytrace", "trial": 19, "engine": "previous", "wall_ns": 119358409, "cpu_us": 119178, "signature": "RayTrace"}
+{"app": "raytrace", "trial": 19, "engine": "d8", "wall_ns": 57003368, "cpu_us": 81512, "signature": "RayTrace"}
+{"app": "raytrace", "trial": 19, "engine": "bubali", "wall_ns": 120198281, "cpu_us": 120073, "signature": "RayTrace"}
+{"app": "richards", "trial": 19, "engine": "bubali", "wall_ns": 271433922, "cpu_us": 270793, "signature": "Richards"}
+{"app": "richards", "trial": 19, "engine": "d8", "wall_ns": 213325464, "cpu_us": 226121, "signature": "Richards"}
+{"app": "richards", "trial": 19, "engine": "previous", "wall_ns": 271780230, "cpu_us": 271650, "signature": "Richards"}
+{"app": "splay", "trial": 19, "engine": "d8", "wall_ns": 115576896, "cpu_us": 292605, "signature": "Splay:8000:3990007"}
+{"app": "splay", "trial": 19, "engine": "previous", "wall_ns": 128650141, "cpu_us": 128441, "signature": "Splay:8000:3990007"}
+{"app": "splay", "trial": 19, "engine": "bubali", "wall_ns": 121980730, "cpu_us": 121666, "signature": "Splay:8000:3990007"}
+{"app": "navier-stokes", "trial": 19, "engine": "d8", "wall_ns": 144349443, "cpu_us": 167433, "signature": "NavierStokes:71:2836441"}
+{"app": "navier-stokes", "trial": 19, "engine": "previous", "wall_ns": 99325049, "cpu_us": 99165, "signature": "NavierStokes:71:2836441"}
+{"app": "navier-stokes", "trial": 19, "engine": "bubali", "wall_ns": 98928667, "cpu_us": 98774, "signature": "NavierStokes:71:2836441"}
+{"app": "handlebars", "trial": 19, "engine": "previous", "wall_ns": 117291959, "cpu_us": 117152, "signature": "-830198466:1988201127"}
+{"app": "handlebars", "trial": 19, "engine": "bubali", "wall_ns": 112641549, "cpu_us": 112499, "signature": "-830198466:1988201127"}
+{"app": "handlebars", "trial": 19, "engine": "d8", "wall_ns": 63144349, "cpu_us": 71696, "signature": "-830198466:1988201127"}
+{"app": "marked", "trial": 19, "engine": "previous", "wall_ns": 166787907, "cpu_us": 166647, "signature": "-1035506818:909171635"}
+{"app": "marked", "trial": 19, "engine": "bubali", "wall_ns": 160231528, "cpu_us": 160011, "signature": "-1035506818:909171635"}
+{"app": "marked", "trial": 19, "engine": "d8", "wall_ns": 66329294, "cpu_us": 112937, "signature": "-1035506818:909171635"}
+{"app": "babel", "trial": 19, "engine": "bubali", "wall_ns": 430687166, "cpu_us": 430501, "signature": "-576590815:42365334"}
+{"app": "babel", "trial": 19, "engine": "d8", "wall_ns": 177662162, "cpu_us": 301309, "signature": "-576590815:42365334"}
+{"app": "babel", "trial": 19, "engine": "previous", "wall_ns": 438757280, "cpu_us": 438359, "signature": "-576590815:42365334"}
+{"app": "pako", "trial": 19, "engine": "bubali", "wall_ns": 163320412, "cpu_us": 163043, "signature": "714798:716570"}
+{"app": "pako", "trial": 19, "engine": "previous", "wall_ns": 164654160, "cpu_us": 164466, "signature": "714798:716570"}
+{"app": "pako", "trial": 19, "engine": "d8", "wall_ns": 84224519, "cpu_us": 122001, "signature": "714798:716570"}
+{"app": "mustache", "trial": 19, "engine": "bubali", "wall_ns": 54940836, "cpu_us": 54790, "signature": "-830198466:1988201127"}
+{"app": "mustache", "trial": 19, "engine": "d8", "wall_ns": 43954048, "cpu_us": 49294, "signature": "-830198466:1988201127"}
+{"app": "mustache", "trial": 19, "engine": "previous", "wall_ns": 55723852, "cpu_us": 55631, "signature": "-830198466:1988201127"}
+{"app": "lodash", "trial": 19, "engine": "d8", "wall_ns": 77422871, "cpu_us": 92371, "signature": "-1414310113:-294773904"}
+{"app": "lodash", "trial": 19, "engine": "bubali", "wall_ns": 106867866, "cpu_us": 106757, "signature": "-1414310113:-294773904"}
+{"app": "lodash", "trial": 19, "engine": "previous", "wall_ns": 106983773, "cpu_us": 106834, "signature": "-1414310113:-294773904"}
+{"app": "deltablue", "trial": 19, "engine": "previous", "wall_ns": 131918722, "cpu_us": 131563, "signature": "DeltaBlue"}
+{"app": "deltablue", "trial": 19, "engine": "d8", "wall_ns": 55396529, "cpu_us": 83563, "signature": "DeltaBlue"}
+{"app": "deltablue", "trial": 19, "engine": "bubali", "wall_ns": 128845536, "cpu_us": 128723, "signature": "DeltaBlue"}
+{"app": "react", "trial": 19, "engine": "d8", "wall_ns": 32554138, "cpu_us": 53378, "signature": "-15531571:1307342115"}
+{"app": "react", "trial": 19, "engine": "bubali", "wall_ns": 75513334, "cpu_us": 75411, "signature": "-15531571:1307342115"}
+{"app": "react", "trial": 19, "engine": "previous", "wall_ns": 79078251, "cpu_us": 78995, "signature": "-15531571:1307342115"}
+{"app": "acorn", "trial": 19, "engine": "d8", "wall_ns": 62880294, "cpu_us": 155134, "signature": "217748:29359:-402920651"}
+{"app": "acorn", "trial": 19, "engine": "previous", "wall_ns": 200562250, "cpu_us": 200356, "signature": "217748:29359:-402920651"}
+{"app": "acorn", "trial": 19, "engine": "bubali", "wall_ns": 198282430, "cpu_us": 198054, "signature": "217748:29359:-402920651"}
+{"app": "typescript", "trial": 19, "engine": "previous", "wall_ns": 367271520, "cpu_us": 366783, "signature": "-179435058:-1274887809"}
+{"app": "typescript", "trial": 19, "engine": "d8", "wall_ns": 169149039, "cpu_us": 317821, "signature": "-179435058:-1274887809"}
+{"app": "typescript", "trial": 19, "engine": "bubali", "wall_ns": 363737450, "cpu_us": 363458, "signature": "-179435058:-1274887809"}
+{"app": "prettier", "trial": 20, "engine": "bubali", "wall_ns": 264894504, "cpu_us": 264355, "signature": "-1452733654:-1509353790"}
+{"app": "prettier", "trial": 20, "engine": "d8", "wall_ns": 110105690, "cpu_us": 201788, "signature": "-1452733654:-1509353790"}
+{"app": "prettier", "trial": 20, "engine": "previous", "wall_ns": 268032220, "cpu_us": 267828, "signature": "-1452733654:-1509353790"}
+{"app": "splay", "trial": 20, "engine": "d8", "wall_ns": 110366639, "cpu_us": 282045, "signature": "Splay:8000:3990007"}
+{"app": "splay", "trial": 20, "engine": "previous", "wall_ns": 128458592, "cpu_us": 128244, "signature": "Splay:8000:3990007"}
+{"app": "splay", "trial": 20, "engine": "bubali", "wall_ns": 122107647, "cpu_us": 121928, "signature": "Splay:8000:3990007"}
+{"app": "deltablue", "trial": 20, "engine": "bubali", "wall_ns": 131442670, "cpu_us": 131235, "signature": "DeltaBlue"}
+{"app": "deltablue", "trial": 20, "engine": "d8", "wall_ns": 56184855, "cpu_us": 85577, "signature": "DeltaBlue"}
+{"app": "deltablue", "trial": 20, "engine": "previous", "wall_ns": 132416394, "cpu_us": 132272, "signature": "DeltaBlue"}
+{"app": "richards", "trial": 20, "engine": "bubali", "wall_ns": 273611199, "cpu_us": 273419, "signature": "Richards"}
+{"app": "richards", "trial": 20, "engine": "previous", "wall_ns": 271923658, "cpu_us": 271718, "signature": "Richards"}
+{"app": "richards", "trial": 20, "engine": "d8", "wall_ns": 210835430, "cpu_us": 224706, "signature": "Richards"}
+{"app": "typescript", "trial": 20, "engine": "previous", "wall_ns": 370057607, "cpu_us": 369564, "signature": "-179435058:-1274887809"}
+{"app": "typescript", "trial": 20, "engine": "d8", "wall_ns": 175150148, "cpu_us": 315838, "signature": "-179435058:-1274887809"}
+{"app": "typescript", "trial": 20, "engine": "bubali", "wall_ns": 363206095, "cpu_us": 362979, "signature": "-179435058:-1274887809"}
+{"app": "lodash", "trial": 20, "engine": "previous", "wall_ns": 109850773, "cpu_us": 109604, "signature": "-1414310113:-294773904"}
+{"app": "lodash", "trial": 20, "engine": "d8", "wall_ns": 77947313, "cpu_us": 95680, "signature": "-1414310113:-294773904"}
+{"app": "lodash", "trial": 20, "engine": "bubali", "wall_ns": 107664858, "cpu_us": 107199, "signature": "-1414310113:-294773904"}
+{"app": "acorn", "trial": 20, "engine": "d8", "wall_ns": 64684133, "cpu_us": 151894, "signature": "217748:29359:-402920651"}
+{"app": "acorn", "trial": 20, "engine": "bubali", "wall_ns": 194855302, "cpu_us": 194645, "signature": "217748:29359:-402920651"}
+{"app": "acorn", "trial": 20, "engine": "previous", "wall_ns": 200785278, "cpu_us": 200555, "signature": "217748:29359:-402920651"}
+{"app": "handlebars", "trial": 20, "engine": "previous", "wall_ns": 116501759, "cpu_us": 116343, "signature": "-830198466:1988201127"}
+{"app": "handlebars", "trial": 20, "engine": "d8", "wall_ns": 63519482, "cpu_us": 72536, "signature": "-830198466:1988201127"}
+{"app": "handlebars", "trial": 20, "engine": "bubali", "wall_ns": 114730942, "cpu_us": 114626, "signature": "-830198466:1988201127"}
+{"app": "marked", "trial": 20, "engine": "d8", "wall_ns": 64407114, "cpu_us": 111175, "signature": "-1035506818:909171635"}
+{"app": "marked", "trial": 20, "engine": "previous", "wall_ns": 165713123, "cpu_us": 165382, "signature": "-1035506818:909171635"}
+{"app": "marked", "trial": 20, "engine": "bubali", "wall_ns": 160415672, "cpu_us": 160193, "signature": "-1035506818:909171635"}
+{"app": "navier-stokes", "trial": 20, "engine": "bubali", "wall_ns": 98969945, "cpu_us": 98833, "signature": "NavierStokes:71:2836441"}
+{"app": "navier-stokes", "trial": 20, "engine": "d8", "wall_ns": 144607706, "cpu_us": 165792, "signature": "NavierStokes:71:2836441"}
+{"app": "navier-stokes", "trial": 20, "engine": "previous", "wall_ns": 99550762, "cpu_us": 99394, "signature": "NavierStokes:71:2836441"}
+{"app": "pako", "trial": 20, "engine": "bubali", "wall_ns": 164653610, "cpu_us": 164533, "signature": "714798:716570"}
+{"app": "pako", "trial": 20, "engine": "d8", "wall_ns": 85463559, "cpu_us": 125641, "signature": "714798:716570"}
+{"app": "pako", "trial": 20, "engine": "previous", "wall_ns": 166339156, "cpu_us": 166164, "signature": "714798:716570"}
+{"app": "babel", "trial": 20, "engine": "d8", "wall_ns": 175439910, "cpu_us": 297168, "signature": "-576590815:42365334"}
+{"app": "babel", "trial": 20, "engine": "bubali", "wall_ns": 434324048, "cpu_us": 434061, "signature": "-576590815:42365334"}
+{"app": "babel", "trial": 20, "engine": "previous", "wall_ns": 438349837, "cpu_us": 437955, "signature": "-576590815:42365334"}
+{"app": "mustache", "trial": 20, "engine": "d8", "wall_ns": 43414428, "cpu_us": 50418, "signature": "-830198466:1988201127"}
+{"app": "mustache", "trial": 20, "engine": "previous", "wall_ns": 55001309, "cpu_us": 54858, "signature": "-830198466:1988201127"}
+{"app": "mustache", "trial": 20, "engine": "bubali", "wall_ns": 65832383, "cpu_us": 65693, "signature": "-830198466:1988201127"}
+{"app": "react", "trial": 20, "engine": "d8", "wall_ns": 30493199, "cpu_us": 51754, "signature": "-15531571:1307342115"}
+{"app": "react", "trial": 20, "engine": "bubali", "wall_ns": 75498206, "cpu_us": 75395, "signature": "-15531571:1307342115"}
+{"app": "react", "trial": 20, "engine": "previous", "wall_ns": 79774464, "cpu_us": 79606, "signature": "-15531571:1307342115"}
+{"app": "raytrace", "trial": 20, "engine": "d8", "wall_ns": 55119941, "cpu_us": 79064, "signature": "RayTrace"}
+{"app": "raytrace", "trial": 20, "engine": "bubali", "wall_ns": 120350186, "cpu_us": 120239, "signature": "RayTrace"}
+{"app": "raytrace", "trial": 20, "engine": "previous", "wall_ns": 119041776, "cpu_us": 118918, "signature": "RayTrace"}
+{"app": "navier-stokes", "trial": 21, "engine": "previous", "wall_ns": 99005611, "cpu_us": 98877, "signature": "NavierStokes:71:2836441"}
+{"app": "navier-stokes", "trial": 21, "engine": "bubali", "wall_ns": 98912888, "cpu_us": 98783, "signature": "NavierStokes:71:2836441"}
+{"app": "navier-stokes", "trial": 21, "engine": "d8", "wall_ns": 146998965, "cpu_us": 167185, "signature": "NavierStokes:71:2836441"}
+{"app": "handlebars", "trial": 21, "engine": "bubali", "wall_ns": 116454820, "cpu_us": 116261, "signature": "-830198466:1988201127"}
+{"app": "handlebars", "trial": 21, "engine": "d8", "wall_ns": 62696751, "cpu_us": 69699, "signature": "-830198466:1988201127"}
+{"app": "handlebars", "trial": 21, "engine": "previous", "wall_ns": 114405282, "cpu_us": 114229, "signature": "-830198466:1988201127"}
+{"app": "richards", "trial": 21, "engine": "d8", "wall_ns": 211224819, "cpu_us": 223892, "signature": "Richards"}
+{"app": "richards", "trial": 21, "engine": "previous", "wall_ns": 271515093, "cpu_us": 271394, "signature": "Richards"}
+{"app": "richards", "trial": 21, "engine": "bubali", "wall_ns": 272466395, "cpu_us": 271979, "signature": "Richards"}
+{"app": "react", "trial": 21, "engine": "previous", "wall_ns": 81712604, "cpu_us": 81568, "signature": "-15531571:1307342115"}
+{"app": "react", "trial": 21, "engine": "bubali", "wall_ns": 77376102, "cpu_us": 77247, "signature": "-15531571:1307342115"}
+{"app": "react", "trial": 21, "engine": "d8", "wall_ns": 32702737, "cpu_us": 51317, "signature": "-15531571:1307342115"}
+{"app": "splay", "trial": 21, "engine": "previous", "wall_ns": 129501004, "cpu_us": 129345, "signature": "Splay:8000:3990007"}
+{"app": "splay", "trial": 21, "engine": "bubali", "wall_ns": 122228553, "cpu_us": 121972, "signature": "Splay:8000:3990007"}
+{"app": "splay", "trial": 21, "engine": "d8", "wall_ns": 105672106, "cpu_us": 282756, "signature": "Splay:8000:3990007"}
+{"app": "acorn", "trial": 21, "engine": "bubali", "wall_ns": 197551902, "cpu_us": 197356, "signature": "217748:29359:-402920651"}
+{"app": "acorn", "trial": 21, "engine": "previous", "wall_ns": 197384468, "cpu_us": 197104, "signature": "217748:29359:-402920651"}
+{"app": "acorn", "trial": 21, "engine": "d8", "wall_ns": 63398164, "cpu_us": 149609, "signature": "217748:29359:-402920651"}
+{"app": "mustache", "trial": 21, "engine": "previous", "wall_ns": 54321856, "cpu_us": 54162, "signature": "-830198466:1988201127"}
+{"app": "mustache", "trial": 21, "engine": "d8", "wall_ns": 42806119, "cpu_us": 48164, "signature": "-830198466:1988201127"}
+{"app": "mustache", "trial": 21, "engine": "bubali", "wall_ns": 54253909, "cpu_us": 54166, "signature": "-830198466:1988201127"}
+{"app": "deltablue", "trial": 21, "engine": "bubali", "wall_ns": 127976088, "cpu_us": 127804, "signature": "DeltaBlue"}
+{"app": "deltablue", "trial": 21, "engine": "previous", "wall_ns": 132287704, "cpu_us": 132113, "signature": "DeltaBlue"}
+{"app": "deltablue", "trial": 21, "engine": "d8", "wall_ns": 55198338, "cpu_us": 89132, "signature": "DeltaBlue"}
+{"app": "babel", "trial": 21, "engine": "d8", "wall_ns": 176897420, "cpu_us": 302036, "signature": "-576590815:42365334"}
+{"app": "babel", "trial": 21, "engine": "previous", "wall_ns": 437962602, "cpu_us": 437399, "signature": "-576590815:42365334"}
+{"app": "babel", "trial": 21, "engine": "bubali", "wall_ns": 433765632, "cpu_us": 433494, "signature": "-576590815:42365334"}
+{"app": "prettier", "trial": 21, "engine": "previous", "wall_ns": 269194056, "cpu_us": 268977, "signature": "-1452733654:-1509353790"}
+{"app": "prettier", "trial": 21, "engine": "bubali", "wall_ns": 264058107, "cpu_us": 263612, "signature": "-1452733654:-1509353790"}
+{"app": "prettier", "trial": 21, "engine": "d8", "wall_ns": 108584070, "cpu_us": 203639, "signature": "-1452733654:-1509353790"}
+{"app": "raytrace", "trial": 21, "engine": "previous", "wall_ns": 118284728, "cpu_us": 118079, "signature": "RayTrace"}
+{"app": "raytrace", "trial": 21, "engine": "bubali", "wall_ns": 116899954, "cpu_us": 116726, "signature": "RayTrace"}
+{"app": "raytrace", "trial": 21, "engine": "d8", "wall_ns": 55774367, "cpu_us": 80030, "signature": "RayTrace"}
+{"app": "typescript", "trial": 21, "engine": "bubali", "wall_ns": 363383577, "cpu_us": 363192, "signature": "-179435058:-1274887809"}
+{"app": "typescript", "trial": 21, "engine": "previous", "wall_ns": 370836336, "cpu_us": 370383, "signature": "-179435058:-1274887809"}
+{"app": "typescript", "trial": 21, "engine": "d8", "wall_ns": 173539701, "cpu_us": 320235, "signature": "-179435058:-1274887809"}
+{"app": "lodash", "trial": 21, "engine": "bubali", "wall_ns": 107549202, "cpu_us": 107343, "signature": "-1414310113:-294773904"}
+{"app": "lodash", "trial": 21, "engine": "previous", "wall_ns": 107710664, "cpu_us": 107561, "signature": "-1414310113:-294773904"}
+{"app": "lodash", "trial": 21, "engine": "d8", "wall_ns": 78450385, "cpu_us": 96089, "signature": "-1414310113:-294773904"}
+{"app": "pako", "trial": 21, "engine": "d8", "wall_ns": 81554869, "cpu_us": 118855, "signature": "714798:716570"}
+{"app": "pako", "trial": 21, "engine": "bubali", "wall_ns": 163076395, "cpu_us": 162735, "signature": "714798:716570"}
+{"app": "pako", "trial": 21, "engine": "previous", "wall_ns": 165201205, "cpu_us": 165005, "signature": "714798:716570"}
+{"app": "marked", "trial": 21, "engine": "bubali", "wall_ns": 162045885, "cpu_us": 161819, "signature": "-1035506818:909171635"}
+{"app": "marked", "trial": 21, "engine": "previous", "wall_ns": 165177030, "cpu_us": 165018, "signature": "-1035506818:909171635"}
+{"app": "marked", "trial": 21, "engine": "d8", "wall_ns": 68811212, "cpu_us": 113948, "signature": "-1035506818:909171635"}
+{"app": "mustache", "trial": 22, "engine": "bubali", "wall_ns": 54669367, "cpu_us": 54534, "signature": "-830198466:1988201127"}
+{"app": "mustache", "trial": 22, "engine": "previous", "wall_ns": 53936003, "cpu_us": 53793, "signature": "-830198466:1988201127"}
+{"app": "mustache", "trial": 22, "engine": "d8", "wall_ns": 43804719, "cpu_us": 51355, "signature": "-830198466:1988201127"}
+{"app": "react", "trial": 22, "engine": "bubali", "wall_ns": 74253915, "cpu_us": 74145, "signature": "-15531571:1307342115"}
+{"app": "react", "trial": 22, "engine": "previous", "wall_ns": 80951529, "cpu_us": 80818, "signature": "-15531571:1307342115"}
+{"app": "react", "trial": 22, "engine": "d8", "wall_ns": 33192654, "cpu_us": 51504, "signature": "-15531571:1307342115"}
+{"app": "pako", "trial": 22, "engine": "bubali", "wall_ns": 163270839, "cpu_us": 162821, "signature": "714798:716570"}
+{"app": "pako", "trial": 22, "engine": "previous", "wall_ns": 165729764, "cpu_us": 165630, "signature": "714798:716570"}
+{"app": "pako", "trial": 22, "engine": "d8", "wall_ns": 83175304, "cpu_us": 123078, "signature": "714798:716570"}
+{"app": "deltablue", "trial": 22, "engine": "bubali", "wall_ns": 127912479, "cpu_us": 127758, "signature": "DeltaBlue"}
+{"app": "deltablue", "trial": 22, "engine": "previous", "wall_ns": 134460894, "cpu_us": 134251, "signature": "DeltaBlue"}
+{"app": "deltablue", "trial": 22, "engine": "d8", "wall_ns": 51220498, "cpu_us": 84688, "signature": "DeltaBlue"}
+{"app": "marked", "trial": 22, "engine": "bubali", "wall_ns": 161153484, "cpu_us": 161027, "signature": "-1035506818:909171635"}
+{"app": "marked", "trial": 22, "engine": "d8", "wall_ns": 64836147, "cpu_us": 111614, "signature": "-1035506818:909171635"}
+{"app": "marked", "trial": 22, "engine": "previous", "wall_ns": 164074214, "cpu_us": 163722, "signature": "-1035506818:909171635"}
+{"app": "navier-stokes", "trial": 22, "engine": "bubali", "wall_ns": 99738303, "cpu_us": 99581, "signature": "NavierStokes:71:2836441"}
+{"app": "navier-stokes", "trial": 22, "engine": "previous", "wall_ns": 98487310, "cpu_us": 98373, "signature": "NavierStokes:71:2836441"}
+{"app": "navier-stokes", "trial": 22, "engine": "d8", "wall_ns": 143793863, "cpu_us": 168196, "signature": "NavierStokes:71:2836441"}
+{"app": "babel", "trial": 22, "engine": "previous", "wall_ns": 439291501, "cpu_us": 439129, "signature": "-576590815:42365334"}
+{"app": "babel", "trial": 22, "engine": "d8", "wall_ns": 181820349, "cpu_us": 305841, "signature": "-576590815:42365334"}
+{"app": "babel", "trial": 22, "engine": "bubali", "wall_ns": 431022294, "cpu_us": 430462, "signature": "-576590815:42365334"}
+{"app": "prettier", "trial": 22, "engine": "d8", "wall_ns": 106856635, "cpu_us": 203027, "signature": "-1452733654:-1509353790"}
+{"app": "prettier", "trial": 22, "engine": "bubali", "wall_ns": 262660620, "cpu_us": 262455, "signature": "-1452733654:-1509353790"}
+{"app": "prettier", "trial": 22, "engine": "previous", "wall_ns": 268314760, "cpu_us": 268121, "signature": "-1452733654:-1509353790"}
+{"app": "lodash", "trial": 22, "engine": "d8", "wall_ns": 78815188, "cpu_us": 96002, "signature": "-1414310113:-294773904"}
+{"app": "lodash", "trial": 22, "engine": "bubali", "wall_ns": 107489971, "cpu_us": 107329, "signature": "-1414310113:-294773904"}
+{"app": "lodash", "trial": 22, "engine": "previous", "wall_ns": 107023898, "cpu_us": 106863, "signature": "-1414310113:-294773904"}
+{"app": "raytrace", "trial": 22, "engine": "bubali", "wall_ns": 117760406, "cpu_us": 117619, "signature": "RayTrace"}
+{"app": "raytrace", "trial": 22, "engine": "previous", "wall_ns": 117645460, "cpu_us": 117499, "signature": "RayTrace"}
+{"app": "raytrace", "trial": 22, "engine": "d8", "wall_ns": 56611103, "cpu_us": 81607, "signature": "RayTrace"}
+{"app": "splay", "trial": 22, "engine": "d8", "wall_ns": 103080263, "cpu_us": 277547, "signature": "Splay:8000:3990007"}
+{"app": "splay", "trial": 22, "engine": "previous", "wall_ns": 127616144, "cpu_us": 127416, "signature": "Splay:8000:3990007"}
+{"app": "splay", "trial": 22, "engine": "bubali", "wall_ns": 121682752, "cpu_us": 121470, "signature": "Splay:8000:3990007"}
+{"app": "richards", "trial": 22, "engine": "previous", "wall_ns": 274219969, "cpu_us": 273701, "signature": "Richards"}
+{"app": "richards", "trial": 22, "engine": "bubali", "wall_ns": 272201329, "cpu_us": 271951, "signature": "Richards"}
+{"app": "richards", "trial": 22, "engine": "d8", "wall_ns": 211079948, "cpu_us": 222596, "signature": "Richards"}
+{"app": "typescript", "trial": 22, "engine": "d8", "wall_ns": 171121533, "cpu_us": 314154, "signature": "-179435058:-1274887809"}
+{"app": "typescript", "trial": 22, "engine": "bubali", "wall_ns": 363204863, "cpu_us": 362735, "signature": "-179435058:-1274887809"}
+{"app": "typescript", "trial": 22, "engine": "previous", "wall_ns": 372161938, "cpu_us": 371861, "signature": "-179435058:-1274887809"}
+{"app": "acorn", "trial": 22, "engine": "d8", "wall_ns": 69465958, "cpu_us": 151924, "signature": "217748:29359:-402920651"}
+{"app": "acorn", "trial": 22, "engine": "bubali", "wall_ns": 197425336, "cpu_us": 197238, "signature": "217748:29359:-402920651"}
+{"app": "acorn", "trial": 22, "engine": "previous", "wall_ns": 199828966, "cpu_us": 199451, "signature": "217748:29359:-402920651"}
+{"app": "handlebars", "trial": 22, "engine": "previous", "wall_ns": 115836272, "cpu_us": 115644, "signature": "-830198466:1988201127"}
+{"app": "handlebars", "trial": 22, "engine": "d8", "wall_ns": 60947054, "cpu_us": 69412, "signature": "-830198466:1988201127"}
+{"app": "handlebars", "trial": 22, "engine": "bubali", "wall_ns": 114254099, "cpu_us": 114136, "signature": "-830198466:1988201127"}
+{"app": "deltablue", "trial": 23, "engine": "previous", "wall_ns": 133815374, "cpu_us": 133669, "signature": "DeltaBlue"}
+{"app": "deltablue", "trial": 23, "engine": "d8", "wall_ns": 50473398, "cpu_us": 86036, "signature": "DeltaBlue"}
+{"app": "deltablue", "trial": 23, "engine": "bubali", "wall_ns": 129039289, "cpu_us": 128937, "signature": "DeltaBlue"}
+{"app": "prettier", "trial": 23, "engine": "bubali", "wall_ns": 262343066, "cpu_us": 262220, "signature": "-1452733654:-1509353790"}
+{"app": "prettier", "trial": 23, "engine": "d8", "wall_ns": 109098583, "cpu_us": 203578, "signature": "-1452733654:-1509353790"}
+{"app": "prettier", "trial": 23, "engine": "previous", "wall_ns": 268565248, "cpu_us": 268320, "signature": "-1452733654:-1509353790"}
+{"app": "splay", "trial": 23, "engine": "previous", "wall_ns": 130092311, "cpu_us": 129885, "signature": "Splay:8000:3990007"}
+{"app": "splay", "trial": 23, "engine": "d8", "wall_ns": 104184170, "cpu_us": 273282, "signature": "Splay:8000:3990007"}
+{"app": "splay", "trial": 23, "engine": "bubali", "wall_ns": 122200771, "cpu_us": 122019, "signature": "Splay:8000:3990007"}
+{"app": "mustache", "trial": 23, "engine": "d8", "wall_ns": 43926908, "cpu_us": 50376, "signature": "-830198466:1988201127"}
+{"app": "mustache", "trial": 23, "engine": "bubali", "wall_ns": 57407865, "cpu_us": 57254, "signature": "-830198466:1988201127"}
+{"app": "mustache", "trial": 23, "engine": "previous", "wall_ns": 56366986, "cpu_us": 56247, "signature": "-830198466:1988201127"}
+{"app": "handlebars", "trial": 23, "engine": "d8", "wall_ns": 63035896, "cpu_us": 71575, "signature": "-830198466:1988201127"}
+{"app": "handlebars", "trial": 23, "engine": "previous", "wall_ns": 117609142, "cpu_us": 117092, "signature": "-830198466:1988201127"}
+{"app": "handlebars", "trial": 23, "engine": "bubali", "wall_ns": 111735342, "cpu_us": 111605, "signature": "-830198466:1988201127"}
+{"app": "babel", "trial": 23, "engine": "d8", "wall_ns": 175608626, "cpu_us": 298133, "signature": "-576590815:42365334"}
+{"app": "babel", "trial": 23, "engine": "bubali", "wall_ns": 432562428, "cpu_us": 432362, "signature": "-576590815:42365334"}
+{"app": "babel", "trial": 23, "engine": "previous", "wall_ns": 439211300, "cpu_us": 438774, "signature": "-576590815:42365334"}
+{"app": "acorn", "trial": 23, "engine": "d8", "wall_ns": 62979441, "cpu_us": 149518, "signature": "217748:29359:-402920651"}
+{"app": "acorn", "trial": 23, "engine": "previous", "wall_ns": 197603960, "cpu_us": 197399, "signature": "217748:29359:-402920651"}
+{"app": "acorn", "trial": 23, "engine": "bubali", "wall_ns": 195334499, "cpu_us": 195150, "signature": "217748:29359:-402920651"}
+{"app": "pako", "trial": 23, "engine": "d8", "wall_ns": 82639029, "cpu_us": 122110, "signature": "714798:716570"}
+{"app": "pako", "trial": 23, "engine": "bubali", "wall_ns": 163058892, "cpu_us": 162897, "signature": "714798:716570"}
+{"app": "pako", "trial": 23, "engine": "previous", "wall_ns": 165867252, "cpu_us": 165259, "signature": "714798:716570"}
+{"app": "raytrace", "trial": 23, "engine": "bubali", "wall_ns": 120400210, "cpu_us": 120271, "signature": "RayTrace"}
+{"app": "raytrace", "trial": 23, "engine": "previous", "wall_ns": 116958635, "cpu_us": 116755, "signature": "RayTrace"}
+{"app": "raytrace", "trial": 23, "engine": "d8", "wall_ns": 54643398, "cpu_us": 80218, "signature": "RayTrace"}
+{"app": "navier-stokes", "trial": 23, "engine": "bubali", "wall_ns": 98585524, "cpu_us": 98491, "signature": "NavierStokes:71:2836441"}
+{"app": "navier-stokes", "trial": 23, "engine": "previous", "wall_ns": 99028173, "cpu_us": 98891, "signature": "NavierStokes:71:2836441"}
+{"app": "navier-stokes", "trial": 23, "engine": "d8", "wall_ns": 143475727, "cpu_us": 166026, "signature": "NavierStokes:71:2836441"}
+{"app": "react", "trial": 23, "engine": "bubali", "wall_ns": 76807277, "cpu_us": 76698, "signature": "-15531571:1307342115"}
+{"app": "react", "trial": 23, "engine": "d8", "wall_ns": 32315572, "cpu_us": 49882, "signature": "-15531571:1307342115"}
+{"app": "react", "trial": 23, "engine": "previous", "wall_ns": 80107138, "cpu_us": 80001, "signature": "-15531571:1307342115"}
+{"app": "richards", "trial": 23, "engine": "previous", "wall_ns": 271787563, "cpu_us": 271503, "signature": "Richards"}
+{"app": "richards", "trial": 23, "engine": "bubali", "wall_ns": 273875975, "cpu_us": 273703, "signature": "Richards"}
+{"app": "richards", "trial": 23, "engine": "d8", "wall_ns": 214278408, "cpu_us": 228360, "signature": "Richards"}
+{"app": "lodash", "trial": 23, "engine": "previous", "wall_ns": 107381768, "cpu_us": 107237, "signature": "-1414310113:-294773904"}
+{"app": "lodash", "trial": 23, "engine": "d8", "wall_ns": 77959265, "cpu_us": 94143, "signature": "-1414310113:-294773904"}
+{"app": "lodash", "trial": 23, "engine": "bubali", "wall_ns": 107934584, "cpu_us": 107707, "signature": "-1414310113:-294773904"}
+{"app": "marked", "trial": 23, "engine": "bubali", "wall_ns": 160323780, "cpu_us": 159734, "signature": "-1035506818:909171635"}
+{"app": "marked", "trial": 23, "engine": "d8", "wall_ns": 65787670, "cpu_us": 111870, "signature": "-1035506818:909171635"}
+{"app": "marked", "trial": 23, "engine": "previous", "wall_ns": 163814307, "cpu_us": 163649, "signature": "-1035506818:909171635"}
+{"app": "typescript", "trial": 23, "engine": "d8", "wall_ns": 167080745, "cpu_us": 315837, "signature": "-179435058:-1274887809"}
+{"app": "typescript", "trial": 23, "engine": "previous", "wall_ns": 371356289, "cpu_us": 371138, "signature": "-179435058:-1274887809"}
+{"app": "typescript", "trial": 23, "engine": "bubali", "wall_ns": 363754823, "cpu_us": 363299, "signature": "-179435058:-1274887809"}
+{"app": "prettier", "trial": 0, "engine": "d8", "rss_kib": 61232, "anon_kib": 33956, "maxrss_kib": 60692, "signature": "-1452733654:-1509353790"}
+{"app": "prettier", "trial": 0, "engine": "previous", "rss_kib": 29412, "anon_kib": 23756, "maxrss_kib": 28800, "signature": "-1452733654:-1509353790"}
+{"app": "prettier", "trial": 0, "engine": "bubali", "rss_kib": 28892, "anon_kib": 23264, "maxrss_kib": 28460, "signature": "-1452733654:-1509353790"}
+{"app": "acorn", "trial": 0, "engine": "bubali", "rss_kib": 29136, "anon_kib": 23508, "maxrss_kib": 28780, "signature": "217748:29359:-402920651"}
+{"app": "acorn", "trial": 0, "engine": "d8", "rss_kib": 64432, "anon_kib": 37540, "maxrss_kib": 63736, "signature": "217748:29359:-402920651"}
+{"app": "acorn", "trial": 0, "engine": "previous", "rss_kib": 28944, "anon_kib": 23352, "maxrss_kib": 28684, "signature": "217748:29359:-402920651"}
+{"app": "raytrace", "trial": 0, "engine": "bubali", "rss_kib": 9228, "anon_kib": 3536, "maxrss_kib": 8828, "signature": "RayTrace"}
+{"app": "raytrace", "trial": 0, "engine": "d8", "rss_kib": 36892, "anon_kib": 10640, "maxrss_kib": 36612, "signature": "RayTrace"}
+{"app": "raytrace", "trial": 0, "engine": "previous", "rss_kib": 9124, "anon_kib": 3532, "maxrss_kib": 8920, "signature": "RayTrace"}
+{"app": "splay", "trial": 0, "engine": "previous", "rss_kib": 65792, "anon_kib": 60264, "maxrss_kib": 65384, "signature": "Splay:8000:3990007"}
+{"app": "splay", "trial": 0, "engine": "bubali", "rss_kib": 65968, "anon_kib": 60212, "maxrss_kib": 65384, "signature": "Splay:8000:3990007"}
+{"app": "splay", "trial": 0, "engine": "d8", "rss_kib": 127956, "anon_kib": 101884, "maxrss_kib": 127308, "signature": "Splay:8000:3990007"}
+{"app": "handlebars", "trial": 0, "engine": "bubali", "rss_kib": 12012, "anon_kib": 6320, "maxrss_kib": 11740, "signature": "-830198466:1988201127"}
+{"app": "handlebars", "trial": 0, "engine": "d8", "rss_kib": 38000, "anon_kib": 11160, "maxrss_kib": 37296, "signature": "-830198466:1988201127"}
+{"app": "handlebars", "trial": 0, "engine": "previous", "rss_kib": 11956, "anon_kib": 6364, "maxrss_kib": 11632, "signature": "-830198466:1988201127"}
+{"app": "richards", "trial": 0, "engine": "d8", "rss_kib": 35476, "anon_kib": 9344, "maxrss_kib": 34680, "signature": "Richards"}
+{"app": "richards", "trial": 0, "engine": "bubali", "rss_kib": 8440, "anon_kib": 2812, "maxrss_kib": 8188, "signature": "Richards"}
+{"app": "richards", "trial": 0, "engine": "previous", "rss_kib": 8240, "anon_kib": 2712, "maxrss_kib": 8024, "signature": "Richards"}
+{"app": "navier-stokes", "trial": 0, "engine": "previous", "rss_kib": 8808, "anon_kib": 3344, "maxrss_kib": 8528, "signature": "NavierStokes:71:2836441"}
+{"app": "navier-stokes", "trial": 0, "engine": "bubali", "rss_kib": 9104, "anon_kib": 3476, "maxrss_kib": 8708, "signature": "NavierStokes:71:2836441"}
+{"app": "navier-stokes", "trial": 0, "engine": "d8", "rss_kib": 38212, "anon_kib": 11936, "maxrss_kib": 37348, "signature": "NavierStokes:71:2836441"}
+{"app": "babel", "trial": 0, "engine": "bubali", "rss_kib": 47572, "anon_kib": 41752, "maxrss_kib": 46924, "signature": "-576590815:42365334"}
+{"app": "babel", "trial": 0, "engine": "d8", "rss_kib": 80092, "anon_kib": 52084, "maxrss_kib": 80704, "signature": "-576590815:42365334"}
+{"app": "babel", "trial": 0, "engine": "previous", "rss_kib": 47688, "anon_kib": 42032, "maxrss_kib": 47532, "signature": "-576590815:42365334"}
+{"app": "pako", "trial": 0, "engine": "d8", "rss_kib": 62544, "anon_kib": 35520, "maxrss_kib": 61692, "signature": "714798:716570"}
+{"app": "pako", "trial": 0, "engine": "bubali", "rss_kib": 11368, "anon_kib": 5612, "maxrss_kib": 11196, "signature": "714798:716570"}
+{"app": "pako", "trial": 0, "engine": "previous", "rss_kib": 11128, "anon_kib": 5472, "maxrss_kib": 10868, "signature": "714798:716570"}
+{"app": "react", "trial": 0, "engine": "bubali", "rss_kib": 10752, "anon_kib": 5060, "maxrss_kib": 10812, "signature": "-15531571:1307342115"}
+{"app": "react", "trial": 0, "engine": "d8", "rss_kib": 39628, "anon_kib": 12632, "maxrss_kib": 38820, "signature": "-15531571:1307342115"}
+{"app": "react", "trial": 0, "engine": "previous", "rss_kib": 10580, "anon_kib": 4924, "maxrss_kib": 10348, "signature": "-15531571:1307342115"}
+{"app": "typescript", "trial": 0, "engine": "bubali", "rss_kib": 65476, "anon_kib": 59784, "maxrss_kib": 65128, "signature": "-179435058:-1274887809"}
+{"app": "typescript", "trial": 0, "engine": "d8", "rss_kib": 89140, "anon_kib": 61628, "maxrss_kib": 88460, "signature": "-179435058:-1274887809"}
+{"app": "typescript", "trial": 0, "engine": "previous", "rss_kib": 65424, "anon_kib": 59768, "maxrss_kib": 64996, "signature": "-179435058:-1274887809"}
+{"app": "lodash", "trial": 0, "engine": "d8", "rss_kib": 42728, "anon_kib": 15716, "maxrss_kib": 41948, "signature": "-1414310113:-294773904"}
+{"app": "lodash", "trial": 0, "engine": "bubali", "rss_kib": 12396, "anon_kib": 6512, "maxrss_kib": 12088, "signature": "-1414310113:-294773904"}
+{"app": "lodash", "trial": 0, "engine": "previous", "rss_kib": 12292, "anon_kib": 6508, "maxrss_kib": 11880, "signature": "-1414310113:-294773904"}
+{"app": "marked", "trial": 0, "engine": "d8", "rss_kib": 44408, "anon_kib": 16952, "maxrss_kib": 44024, "signature": "-1035506818:909171635"}
+{"app": "marked", "trial": 0, "engine": "bubali", "rss_kib": 12680, "anon_kib": 6988, "maxrss_kib": 12536, "signature": "-1035506818:909171635"}
+{"app": "marked", "trial": 0, "engine": "previous", "rss_kib": 13320, "anon_kib": 7600, "maxrss_kib": 12480, "signature": "-1035506818:909171635"}
+{"app": "mustache", "trial": 0, "engine": "previous", "rss_kib": 8908, "anon_kib": 3252, "maxrss_kib": 8280, "signature": "-830198466:1988201127"}
+{"app": "mustache", "trial": 0, "engine": "bubali", "rss_kib": 8600, "anon_kib": 2908, "maxrss_kib": 8636, "signature": "-830198466:1988201127"}
+{"app": "mustache", "trial": 0, "engine": "d8", "rss_kib": 35944, "anon_kib": 8704, "maxrss_kib": 35540, "signature": "-830198466:1988201127"}
+{"app": "deltablue", "trial": 0, "engine": "previous", "rss_kib": 9792, "anon_kib": 4264, "maxrss_kib": 9680, "signature": "DeltaBlue"}
+{"app": "deltablue", "trial": 0, "engine": "d8", "rss_kib": 39116, "anon_kib": 13132, "maxrss_kib": 38736, "signature": "DeltaBlue"}
+{"app": "deltablue", "trial": 0, "engine": "bubali", "rss_kib": 10008, "anon_kib": 4380, "maxrss_kib": 9732, "signature": "DeltaBlue"}
+{"app": "babel", "trial": 1, "engine": "d8", "rss_kib": 78716, "anon_kib": 50784, "maxrss_kib": 78544, "signature": "-576590815:42365334"}
+{"app": "babel", "trial": 1, "engine": "bubali", "rss_kib": 47572, "anon_kib": 41752, "maxrss_kib": 46928, "signature": "-576590815:42365334"}
+{"app": "babel", "trial": 1, "engine": "previous", "rss_kib": 47684, "anon_kib": 42028, "maxrss_kib": 47500, "signature": "-576590815:42365334"}
+{"app": "handlebars", "trial": 1, "engine": "previous", "rss_kib": 11964, "anon_kib": 6372, "maxrss_kib": 11672, "signature": "-830198466:1988201127"}
+{"app": "handlebars", "trial": 1, "engine": "bubali", "rss_kib": 12092, "anon_kib": 6336, "maxrss_kib": 11500, "signature": "-830198466:1988201127"}
+{"app": "handlebars", "trial": 1, "engine": "d8", "rss_kib": 36600, "anon_kib": 11368, "maxrss_kib": 35888, "signature": "-830198466:1988201127"}
+{"app": "pako", "trial": 1, "engine": "d8", "rss_kib": 62704, "anon_kib": 35868, "maxrss_kib": 62492, "signature": "714798:716570"}
+{"app": "pako", "trial": 1, "engine": "previous", "rss_kib": 11136, "anon_kib": 5480, "maxrss_kib": 10960, "signature": "714798:716570"}
+{"app": "pako", "trial": 1, "engine": "bubali", "rss_kib": 11436, "anon_kib": 5680, "maxrss_kib": 11144, "signature": "714798:716570"}
+{"app": "prettier", "trial": 1, "engine": "d8", "rss_kib": 61124, "anon_kib": 33820, "maxrss_kib": 60560, "signature": "-1452733654:-1509353790"}
+{"app": "prettier", "trial": 1, "engine": "previous", "rss_kib": 29420, "anon_kib": 23764, "maxrss_kib": 28852, "signature": "-1452733654:-1509353790"}
+{"app": "prettier", "trial": 1, "engine": "bubali", "rss_kib": 28896, "anon_kib": 23268, "maxrss_kib": 28800, "signature": "-1452733654:-1509353790"}
+{"app": "react", "trial": 1, "engine": "bubali", "rss_kib": 10748, "anon_kib": 5056, "maxrss_kib": 10556, "signature": "-15531571:1307342115"}
+{"app": "react", "trial": 1, "engine": "previous", "rss_kib": 10584, "anon_kib": 4928, "maxrss_kib": 9980, "signature": "-15531571:1307342115"}
+{"app": "react", "trial": 1, "engine": "d8", "rss_kib": 38676, "anon_kib": 12052, "maxrss_kib": 38008, "signature": "-15531571:1307342115"}
+{"app": "marked", "trial": 1, "engine": "previous", "rss_kib": 13312, "anon_kib": 7592, "maxrss_kib": 12800, "signature": "-1035506818:909171635"}
+{"app": "marked", "trial": 1, "engine": "d8", "rss_kib": 42324, "anon_kib": 16836, "maxrss_kib": 42052, "signature": "-1035506818:909171635"}
+{"app": "marked", "trial": 1, "engine": "bubali", "rss_kib": 12688, "anon_kib": 6996, "maxrss_kib": 12548, "signature": "-1035506818:909171635"}
+{"app": "deltablue", "trial": 1, "engine": "bubali", "rss_kib": 10008, "anon_kib": 4380, "maxrss_kib": 9808, "signature": "DeltaBlue"}
+{"app": "deltablue", "trial": 1, "engine": "d8", "rss_kib": 38028, "anon_kib": 12028, "maxrss_kib": 37496, "signature": "DeltaBlue"}
+{"app": "deltablue", "trial": 1, "engine": "previous", "rss_kib": 9788, "anon_kib": 4260, "maxrss_kib": 9432, "signature": "DeltaBlue"}
+{"app": "richards", "trial": 1, "engine": "bubali", "rss_kib": 8436, "anon_kib": 2808, "maxrss_kib": 8188, "signature": "Richards"}
+{"app": "richards", "trial": 1, "engine": "previous", "rss_kib": 8232, "anon_kib": 2704, "maxrss_kib": 8024, "signature": "Richards"}
+{"app": "richards", "trial": 1, "engine": "d8", "rss_kib": 35116, "anon_kib": 9244, "maxrss_kib": 34544, "signature": "Richards"}
+{"app": "splay", "trial": 1, "engine": "bubali", "rss_kib": 65956, "anon_kib": 60200, "maxrss_kib": 65960, "signature": "Splay:8000:3990007"}
+{"app": "splay", "trial": 1, "engine": "previous", "rss_kib": 65792, "anon_kib": 60264, "maxrss_kib": 65432, "signature": "Splay:8000:3990007"}
+{"app": "splay", "trial": 1, "engine": "d8", "rss_kib": 158984, "anon_kib": 132736, "maxrss_kib": 158156, "signature": "Splay:8000:3990007"}
+{"app": "navier-stokes", "trial": 1, "engine": "previous", "rss_kib": 8808, "anon_kib": 3344, "maxrss_kib": 8528, "signature": "NavierStokes:71:2836441"}
+{"app": "navier-stokes", "trial": 1, "engine": "d8", "rss_kib": 37820, "anon_kib": 11696, "maxrss_kib": 37188, "signature": "NavierStokes:71:2836441"}
+{"app": "navier-stokes", "trial": 1, "engine": "bubali", "rss_kib": 9112, "anon_kib": 3484, "maxrss_kib": 8700, "signature": "NavierStokes:71:2836441"}
+{"app": "lodash", "trial": 1, "engine": "bubali", "rss_kib": 12396, "anon_kib": 6512, "maxrss_kib": 12016, "signature": "-1414310113:-294773904"}
+{"app": "lodash", "trial": 1, "engine": "d8", "rss_kib": 40636, "anon_kib": 13428, "maxrss_kib": 39460, "signature": "-1414310113:-294773904"}
+{"app": "lodash", "trial": 1, "engine": "previous", "rss_kib": 12300, "anon_kib": 6516, "maxrss_kib": 11852, "signature": "-1414310113:-294773904"}
+{"app": "typescript", "trial": 1, "engine": "previous", "rss_kib": 65416, "anon_kib": 59760, "maxrss_kib": 65000, "signature": "-179435058:-1274887809"}
+{"app": "typescript", "trial": 1, "engine": "bubali", "rss_kib": 65492, "anon_kib": 59800, "maxrss_kib": 65256, "signature": "-179435058:-1274887809"}
+{"app": "typescript", "trial": 1, "engine": "d8", "rss_kib": 88508, "anon_kib": 60424, "maxrss_kib": 88020, "signature": "-179435058:-1274887809"}
+{"app": "acorn", "trial": 1, "engine": "d8", "rss_kib": 63988, "anon_kib": 37104, "maxrss_kib": 63708, "signature": "217748:29359:-402920651"}
+{"app": "acorn", "trial": 1, "engine": "bubali", "rss_kib": 29152, "anon_kib": 23524, "maxrss_kib": 29208, "signature": "217748:29359:-402920651"}
+{"app": "acorn", "trial": 1, "engine": "previous", "rss_kib": 28944, "anon_kib": 23352, "maxrss_kib": 28732, "signature": "217748:29359:-402920651"}
+{"app": "mustache", "trial": 1, "engine": "d8", "rss_kib": 36744, "anon_kib": 9576, "maxrss_kib": 36248, "signature": "-830198466:1988201127"}
+{"app": "mustache", "trial": 1, "engine": "previous", "rss_kib": 8912, "anon_kib": 3256, "maxrss_kib": 8280, "signature": "-830198466:1988201127"}
+{"app": "mustache", "trial": 1, "engine": "bubali", "rss_kib": 8600, "anon_kib": 2908, "maxrss_kib": 8316, "signature": "-830198466:1988201127"}
+{"app": "raytrace", "trial": 1, "engine": "previous", "rss_kib": 9128, "anon_kib": 3536, "maxrss_kib": 8920, "signature": "RayTrace"}
+{"app": "raytrace", "trial": 1, "engine": "d8", "rss_kib": 37056, "anon_kib": 10624, "maxrss_kib": 36468, "signature": "RayTrace"}
+{"app": "raytrace", "trial": 1, "engine": "bubali", "rss_kib": 9224, "anon_kib": 3532, "maxrss_kib": 8828, "signature": "RayTrace"}
+{"app": "react", "trial": 2, "engine": "d8", "rss_kib": 39664, "anon_kib": 12548, "maxrss_kib": 39008, "signature": "-15531571:1307342115"}
+{"app": "react", "trial": 2, "engine": "bubali", "rss_kib": 10740, "anon_kib": 5048, "maxrss_kib": 10552, "signature": "-15531571:1307342115"}
+{"app": "react", "trial": 2, "engine": "previous", "rss_kib": 10584, "anon_kib": 4928, "maxrss_kib": 10240, "signature": "-15531571:1307342115"}
+{"app": "acorn", "trial": 2, "engine": "d8", "rss_kib": 64384, "anon_kib": 37736, "maxrss_kib": 63552, "signature": "217748:29359:-402920651"}
+{"app": "acorn", "trial": 2, "engine": "bubali", "rss_kib": 29268, "anon_kib": 23516, "maxrss_kib": 29200, "signature": "217748:29359:-402920651"}
+{"app": "acorn", "trial": 2, "engine": "previous", "rss_kib": 28944, "anon_kib": 23352, "maxrss_kib": 28736, "signature": "217748:29359:-402920651"}
+{"app": "deltablue", "trial": 2, "engine": "bubali", "rss_kib": 10008, "anon_kib": 4380, "maxrss_kib": 9976, "signature": "DeltaBlue"}
+{"app": "deltablue", "trial": 2, "engine": "previous", "rss_kib": 9792, "anon_kib": 4264, "maxrss_kib": 9572, "signature": "DeltaBlue"}
+{"app": "deltablue", "trial": 2, "engine": "d8", "rss_kib": 37820, "anon_kib": 12056, "maxrss_kib": 37320, "signature": "DeltaBlue"}
+{"app": "raytrace", "trial": 2, "engine": "previous", "rss_kib": 9116, "anon_kib": 3524, "maxrss_kib": 8920, "signature": "RayTrace"}
+{"app": "raytrace", "trial": 2, "engine": "bubali", "rss_kib": 9232, "anon_kib": 3540, "maxrss_kib": 8828, "signature": "RayTrace"}
+{"app": "raytrace", "trial": 2, "engine": "d8", "rss_kib": 36796, "anon_kib": 10180, "maxrss_kib": 36204, "signature": "RayTrace"}
+{"app": "pako", "trial": 2, "engine": "previous", "rss_kib": 11172, "anon_kib": 5516, "maxrss_kib": 10976, "signature": "714798:716570"}
+{"app": "pako", "trial": 2, "engine": "bubali", "rss_kib": 11368, "anon_kib": 5612, "maxrss_kib": 11132, "signature": "714798:716570"}
+{"app": "pako", "trial": 2, "engine": "d8", "rss_kib": 61780, "anon_kib": 34908, "maxrss_kib": 61328, "signature": "714798:716570"}
+{"app": "splay", "trial": 2, "engine": "previous", "rss_kib": 65800, "anon_kib": 60272, "maxrss_kib": 65356, "signature": "Splay:8000:3990007"}
+{"app": "splay", "trial": 2, "engine": "bubali", "rss_kib": 65972, "anon_kib": 60216, "maxrss_kib": 65440, "signature": "Splay:8000:3990007"}
+{"app": "splay", "trial": 2, "engine": "d8", "rss_kib": 129896, "anon_kib": 103828, "maxrss_kib": 128676, "signature": "Splay:8000:3990007"}
+{"app": "navier-stokes", "trial": 2, "engine": "previous", "rss_kib": 8812, "anon_kib": 3368, "maxrss_kib": 8540, "signature": "NavierStokes:71:2836441"}
+{"app": "navier-stokes", "trial": 2, "engine": "bubali", "rss_kib": 9104, "anon_kib": 3476, "maxrss_kib": 8444, "signature": "NavierStokes:71:2836441"}
+{"app": "navier-stokes", "trial": 2, "engine": "d8", "rss_kib": 37792, "anon_kib": 11764, "maxrss_kib": 37216, "signature": "NavierStokes:71:2836441"}
+{"app": "mustache", "trial": 2, "engine": "previous", "rss_kib": 8880, "anon_kib": 3224, "maxrss_kib": 8536, "signature": "-830198466:1988201127"}
+{"app": "mustache", "trial": 2, "engine": "bubali", "rss_kib": 8604, "anon_kib": 2912, "maxrss_kib": 8316, "signature": "-830198466:1988201127"}
+{"app": "mustache", "trial": 2, "engine": "d8", "rss_kib": 35612, "anon_kib": 8416, "maxrss_kib": 35108, "signature": "-830198466:1988201127"}
+{"app": "babel", "trial": 2, "engine": "bubali", "rss_kib": 47580, "anon_kib": 41760, "maxrss_kib": 47224, "signature": "-576590815:42365334"}
+{"app": "babel", "trial": 2, "engine": "d8", "rss_kib": 80476, "anon_kib": 52748, "maxrss_kib": 80156, "signature": "-576590815:42365334"}
+{"app": "babel", "trial": 2, "engine": "previous", "rss_kib": 47688, "anon_kib": 42032, "maxrss_kib": 47284, "signature": "-576590815:42365334"}
+{"app": "lodash", "trial": 2, "engine": "previous", "rss_kib": 12292, "anon_kib": 6508, "maxrss_kib": 12008, "signature": "-1414310113:-294773904"}
+{"app": "lodash", "trial": 2, "engine": "d8", "rss_kib": 43088, "anon_kib": 17600, "maxrss_kib": 42420, "signature": "-1414310113:-294773904"}
+{"app": "lodash", "trial": 2, "engine": "bubali", "rss_kib": 12396, "anon_kib": 6512, "maxrss_kib": 12016, "signature": "-1414310113:-294773904"}
+{"app": "richards", "trial": 2, "engine": "bubali", "rss_kib": 8580, "anon_kib": 2824, "maxrss_kib": 8188, "signature": "Richards"}
+{"app": "richards", "trial": 2, "engine": "d8", "rss_kib": 35548, "anon_kib": 9588, "maxrss_kib": 35040, "signature": "Richards"}
+{"app": "richards", "trial": 2, "engine": "previous", "rss_kib": 8240, "anon_kib": 2712, "maxrss_kib": 8024, "signature": "Richards"}
+{"app": "typescript", "trial": 2, "engine": "d8", "rss_kib": 81148, "anon_kib": 53500, "maxrss_kib": 80512, "signature": "-179435058:-1274887809"}
+{"app": "typescript", "trial": 2, "engine": "previous", "rss_kib": 65416, "anon_kib": 59760, "maxrss_kib": 65100, "signature": "-179435058:-1274887809"}
+{"app": "typescript", "trial": 2, "engine": "bubali", "rss_kib": 65484, "anon_kib": 59792, "maxrss_kib": 65084, "signature": "-179435058:-1274887809"}
+{"app": "handlebars", "trial": 2, "engine": "previous", "rss_kib": 11964, "anon_kib": 6372, "maxrss_kib": 11672, "signature": "-830198466:1988201127"}
+{"app": "handlebars", "trial": 2, "engine": "d8", "rss_kib": 38364, "anon_kib": 11128, "maxrss_kib": 37640, "signature": "-830198466:1988201127"}
+{"app": "handlebars", "trial": 2, "engine": "bubali", "rss_kib": 12008, "anon_kib": 6316, "maxrss_kib": 11736, "signature": "-830198466:1988201127"}
+{"app": "marked", "trial": 2, "engine": "bubali", "rss_kib": 12700, "anon_kib": 7008, "maxrss_kib": 12300, "signature": "-1035506818:909171635"}
+{"app": "marked", "trial": 2, "engine": "d8", "rss_kib": 44184, "anon_kib": 16692, "maxrss_kib": 44100, "signature": "-1035506818:909171635"}
+{"app": "marked", "trial": 2, "engine": "previous", "rss_kib": 13312, "anon_kib": 7592, "maxrss_kib": 12732, "signature": "-1035506818:909171635"}
+{"app": "prettier", "trial": 2, "engine": "d8", "rss_kib": 61444, "anon_kib": 34012, "maxrss_kib": 60460, "signature": "-1452733654:-1509353790"}
+{"app": "prettier", "trial": 2, "engine": "bubali", "rss_kib": 28872, "anon_kib": 23244, "maxrss_kib": 28692, "signature": "-1452733654:-1509353790"}
+{"app": "prettier", "trial": 2, "engine": "previous", "rss_kib": 29412, "anon_kib": 23756, "maxrss_kib": 28980, "signature": "-1452733654:-1509353790"}
+{"app": "deltablue", "trial": 3, "engine": "d8", "rss_kib": 38600, "anon_kib": 12728, "maxrss_kib": 37764, "signature": "DeltaBlue"}
+{"app": "deltablue", "trial": 3, "engine": "bubali", "rss_kib": 10016, "anon_kib": 4388, "maxrss_kib": 9860, "signature": "DeltaBlue"}
+{"app": "deltablue", "trial": 3, "engine": "previous", "rss_kib": 9788, "anon_kib": 4260, "maxrss_kib": 9604, "signature": "DeltaBlue"}
+{"app": "raytrace", "trial": 3, "engine": "d8", "rss_kib": 36932, "anon_kib": 10504, "maxrss_kib": 36484, "signature": "RayTrace"}
+{"app": "raytrace", "trial": 3, "engine": "bubali", "rss_kib": 9236, "anon_kib": 3544, "maxrss_kib": 9148, "signature": "RayTrace"}
+{"app": "raytrace", "trial": 3, "engine": "previous", "rss_kib": 9120, "anon_kib": 3528, "maxrss_kib": 8920, "signature": "RayTrace"}
+{"app": "richards", "trial": 3, "engine": "bubali", "rss_kib": 8440, "anon_kib": 2812, "maxrss_kib": 7996, "signature": "Richards"}
+{"app": "richards", "trial": 3, "engine": "previous", "rss_kib": 8232, "anon_kib": 2704, "maxrss_kib": 8024, "signature": "Richards"}
+{"app": "richards", "trial": 3, "engine": "d8", "rss_kib": 35096, "anon_kib": 9408, "maxrss_kib": 34440, "signature": "Richards"}
+{"app": "pako", "trial": 3, "engine": "bubali", "rss_kib": 11372, "anon_kib": 5616, "maxrss_kib": 11392, "signature": "714798:716570"}
+{"app": "pako", "trial": 3, "engine": "previous", "rss_kib": 11264, "anon_kib": 5608, "maxrss_kib": 11128, "signature": "714798:716570"}
+{"app": "pako", "trial": 3, "engine": "d8", "rss_kib": 61824, "anon_kib": 34932, "maxrss_kib": 61300, "signature": "714798:716570"}
+{"app": "typescript", "trial": 3, "engine": "d8", "rss_kib": 79872, "anon_kib": 53544, "maxrss_kib": 79168, "signature": "-179435058:-1274887809"}
+{"app": "typescript", "trial": 3, "engine": "bubali", "rss_kib": 65484, "anon_kib": 59792, "maxrss_kib": 64924, "signature": "-179435058:-1274887809"}
+{"app": "typescript", "trial": 3, "engine": "previous", "rss_kib": 65416, "anon_kib": 59760, "maxrss_kib": 64720, "signature": "-179435058:-1274887809"}
+{"app": "acorn", "trial": 3, "engine": "bubali", "rss_kib": 29144, "anon_kib": 23516, "maxrss_kib": 28684, "signature": "217748:29359:-402920651"}
+{"app": "acorn", "trial": 3, "engine": "previous", "rss_kib": 28952, "anon_kib": 23360, "maxrss_kib": 28556, "signature": "217748:29359:-402920651"}
+{"app": "acorn", "trial": 3, "engine": "d8", "rss_kib": 62596, "anon_kib": 35864, "maxrss_kib": 62016, "signature": "217748:29359:-402920651"}
+{"app": "navier-stokes", "trial": 3, "engine": "bubali", "rss_kib": 9104, "anon_kib": 3476, "maxrss_kib": 8708, "signature": "NavierStokes:71:2836441"}
+{"app": "navier-stokes", "trial": 3, "engine": "d8", "rss_kib": 37936, "anon_kib": 11912, "maxrss_kib": 37284, "signature": "NavierStokes:71:2836441"}
+{"app": "navier-stokes", "trial": 3, "engine": "previous", "rss_kib": 8812, "anon_kib": 3348, "maxrss_kib": 8412, "signature": "NavierStokes:71:2836441"}
+{"app": "prettier", "trial": 3, "engine": "bubali", "rss_kib": 28892, "anon_kib": 23264, "maxrss_kib": 28804, "signature": "-1452733654:-1509353790"}
+{"app": "prettier", "trial": 3, "engine": "d8", "rss_kib": 62348, "anon_kib": 34796, "maxrss_kib": 61564, "signature": "-1452733654:-1509353790"}
+{"app": "prettier", "trial": 3, "engine": "previous", "rss_kib": 29416, "anon_kib": 23760, "maxrss_kib": 28636, "signature": "-1452733654:-1509353790"}
+{"app": "react", "trial": 3, "engine": "d8", "rss_kib": 38844, "anon_kib": 11728, "maxrss_kib": 38160, "signature": "-15531571:1307342115"}
+{"app": "react", "trial": 3, "engine": "previous", "rss_kib": 10584, "anon_kib": 4928, "maxrss_kib": 10428, "signature": "-15531571:1307342115"}
+{"app": "react", "trial": 3, "engine": "bubali", "rss_kib": 10740, "anon_kib": 5048, "maxrss_kib": 10556, "signature": "-15531571:1307342115"}
+{"app": "mustache", "trial": 3, "engine": "bubali", "rss_kib": 8616, "anon_kib": 2924, "maxrss_kib": 8060, "signature": "-830198466:1988201127"}
+{"app": "mustache", "trial": 3, "engine": "d8", "rss_kib": 37512, "anon_kib": 10584, "maxrss_kib": 36776, "signature": "-830198466:1988201127"}
+{"app": "mustache", "trial": 3, "engine": "previous", "rss_kib": 8904, "anon_kib": 3248, "maxrss_kib": 8536, "signature": "-830198466:1988201127"}
+{"app": "splay", "trial": 3, "engine": "d8", "rss_kib": 156760, "anon_kib": 130692, "maxrss_kib": 155916, "signature": "Splay:8000:3990007"}
+{"app": "splay", "trial": 3, "engine": "previous", "rss_kib": 65748, "anon_kib": 60220, "maxrss_kib": 65320, "signature": "Splay:8000:3990007"}
+{"app": "splay", "trial": 3, "engine": "bubali", "rss_kib": 65968, "anon_kib": 60212, "maxrss_kib": 65968, "signature": "Splay:8000:3990007"}
+{"app": "marked", "trial": 3, "engine": "bubali", "rss_kib": 12768, "anon_kib": 6992, "maxrss_kib": 12540, "signature": "-1035506818:909171635"}
+{"app": "marked", "trial": 3, "engine": "d8", "rss_kib": 43444, "anon_kib": 16056, "maxrss_kib": 42988, "signature": "-1035506818:909171635"}
+{"app": "marked", "trial": 3, "engine": "previous", "rss_kib": 13316, "anon_kib": 7596, "maxrss_kib": 12988, "signature": "-1035506818:909171635"}
+{"app": "handlebars", "trial": 3, "engine": "d8", "rss_kib": 38244, "anon_kib": 11336, "maxrss_kib": 37204, "signature": "-830198466:1988201127"}
+{"app": "handlebars", "trial": 3, "engine": "previous", "rss_kib": 11956, "anon_kib": 6364, "maxrss_kib": 11672, "signature": "-830198466:1988201127"}
+{"app": "handlebars", "trial": 3, "engine": "bubali", "rss_kib": 12084, "anon_kib": 6328, "maxrss_kib": 11752, "signature": "-830198466:1988201127"}
+{"app": "babel", "trial": 3, "engine": "previous", "rss_kib": 47688, "anon_kib": 42032, "maxrss_kib": 47528, "signature": "-576590815:42365334"}
+{"app": "babel", "trial": 3, "engine": "d8", "rss_kib": 81028, "anon_kib": 53100, "maxrss_kib": 80216, "signature": "-576590815:42365334"}
+{"app": "babel", "trial": 3, "engine": "bubali", "rss_kib": 47580, "anon_kib": 41760, "maxrss_kib": 47228, "signature": "-576590815:42365334"}
+{"app": "lodash", "trial": 3, "engine": "bubali", "rss_kib": 12400, "anon_kib": 6516, "maxrss_kib": 12020, "signature": "-1414310113:-294773904"}
+{"app": "lodash", "trial": 3, "engine": "previous", "rss_kib": 12292, "anon_kib": 6508, "maxrss_kib": 11956, "signature": "-1414310113:-294773904"}
+{"app": "lodash", "trial": 3, "engine": "d8", "rss_kib": 40624, "anon_kib": 13860, "maxrss_kib": 39820, "signature": "-1414310113:-294773904"}
+{"app": "raytrace", "trial": 4, "engine": "bubali", "rss_kib": 9220, "anon_kib": 3528, "maxrss_kib": 9148, "signature": "RayTrace"}
+{"app": "raytrace", "trial": 4, "engine": "previous", "rss_kib": 9120, "anon_kib": 3528, "maxrss_kib": 8856, "signature": "RayTrace"}
+{"app": "raytrace", "trial": 4, "engine": "d8", "rss_kib": 36212, "anon_kib": 10148, "maxrss_kib": 35680, "signature": "RayTrace"}
+{"app": "react", "trial": 4, "engine": "previous", "rss_kib": 10584, "anon_kib": 4928, "maxrss_kib": 10240, "signature": "-15531571:1307342115"}
+{"app": "react", "trial": 4, "engine": "bubali", "rss_kib": 10736, "anon_kib": 5044, "maxrss_kib": 10556, "signature": "-15531571:1307342115"}
+{"app": "react", "trial": 4, "engine": "d8", "rss_kib": 39372, "anon_kib": 12404, "maxrss_kib": 38568, "signature": "-15531571:1307342115"}
+{"app": "handlebars", "trial": 4, "engine": "bubali", "rss_kib": 12020, "anon_kib": 6328, "maxrss_kib": 12004, "signature": "-830198466:1988201127"}
+{"app": "handlebars", "trial": 4, "engine": "previous", "rss_kib": 11968, "anon_kib": 6376, "maxrss_kib": 11420, "signature": "-830198466:1988201127"}
+{"app": "handlebars", "trial": 4, "engine": "d8", "rss_kib": 38456, "anon_kib": 11324, "maxrss_kib": 37612, "signature": "-830198466:1988201127"}
+{"app": "richards", "trial": 4, "engine": "d8", "rss_kib": 34732, "anon_kib": 9316, "maxrss_kib": 33788, "signature": "Richards"}
+{"app": "richards", "trial": 4, "engine": "bubali", "rss_kib": 8440, "anon_kib": 2812, "maxrss_kib": 7676, "signature": "Richards"}
+{"app": "richards", "trial": 4, "engine": "previous", "rss_kib": 8236, "anon_kib": 2708, "maxrss_kib": 8024, "signature": "Richards"}
+{"app": "deltablue", "trial": 4, "engine": "bubali", "rss_kib": 10016, "anon_kib": 4388, "maxrss_kib": 10096, "signature": "DeltaBlue"}
+{"app": "deltablue", "trial": 4, "engine": "d8", "rss_kib": 37588, "anon_kib": 11880, "maxrss_kib": 37200, "signature": "DeltaBlue"}
+{"app": "deltablue", "trial": 4, "engine": "previous", "rss_kib": 9784, "anon_kib": 4256, "maxrss_kib": 9672, "signature": "DeltaBlue"}
+{"app": "acorn", "trial": 4, "engine": "bubali", "rss_kib": 29272, "anon_kib": 23516, "maxrss_kib": 28904, "signature": "217748:29359:-402920651"}
+{"app": "acorn", "trial": 4, "engine": "d8", "rss_kib": 63372, "anon_kib": 36516, "maxrss_kib": 63108, "signature": "217748:29359:-402920651"}
+{"app": "acorn", "trial": 4, "engine": "previous", "rss_kib": 28952, "anon_kib": 23360, "maxrss_kib": 28728, "signature": "217748:29359:-402920651"}
+{"app": "typescript", "trial": 4, "engine": "bubali", "rss_kib": 65512, "anon_kib": 59792, "maxrss_kib": 65140, "signature": "-179435058:-1274887809"}
+{"app": "typescript", "trial": 4, "engine": "previous", "rss_kib": 65416, "anon_kib": 59760, "maxrss_kib": 65076, "signature": "-179435058:-1274887809"}
+{"app": "typescript", "trial": 4, "engine": "d8", "rss_kib": 81380, "anon_kib": 53320, "maxrss_kib": 80788, "signature": "-179435058:-1274887809"}
+{"app": "marked", "trial": 4, "engine": "d8", "rss_kib": 44952, "anon_kib": 17584, "maxrss_kib": 44632, "signature": "-1035506818:909171635"}
+{"app": "marked", "trial": 4, "engine": "bubali", "rss_kib": 12688, "anon_kib": 6996, "maxrss_kib": 12288, "signature": "-1035506818:909171635"}
+{"app": "marked", "trial": 4, "engine": "previous", "rss_kib": 13312, "anon_kib": 7592, "maxrss_kib": 12984, "signature": "-1035506818:909171635"}
+{"app": "mustache", "trial": 4, "engine": "bubali", "rss_kib": 8612, "anon_kib": 2920, "maxrss_kib": 8636, "signature": "-830198466:1988201127"}
+{"app": "mustache", "trial": 4, "engine": "previous", "rss_kib": 8884, "anon_kib": 3228, "maxrss_kib": 8536, "signature": "-830198466:1988201127"}
+{"app": "mustache", "trial": 4, "engine": "d8", "rss_kib": 35372, "anon_kib": 8456, "maxrss_kib": 34352, "signature": "-830198466:1988201127"}
+{"app": "pako", "trial": 4, "engine": "bubali", "rss_kib": 11384, "anon_kib": 5628, "maxrss_kib": 10848, "signature": "714798:716570"}
+{"app": "pako", "trial": 4, "engine": "previous", "rss_kib": 11216, "anon_kib": 5560, "maxrss_kib": 11120, "signature": "714798:716570"}
+{"app": "pako", "trial": 4, "engine": "d8", "rss_kib": 61580, "anon_kib": 34792, "maxrss_kib": 60488, "signature": "714798:716570"}
+{"app": "navier-stokes", "trial": 4, "engine": "previous", "rss_kib": 8808, "anon_kib": 3344, "maxrss_kib": 8412, "signature": "NavierStokes:71:2836441"}
+{"app": "navier-stokes", "trial": 4, "engine": "d8", "rss_kib": 38620, "anon_kib": 12120, "maxrss_kib": 37580, "signature": "NavierStokes:71:2836441"}
+{"app": "navier-stokes", "trial": 4, "engine": "bubali", "rss_kib": 9108, "anon_kib": 3480, "maxrss_kib": 8700, "signature": "NavierStokes:71:2836441"}
+{"app": "prettier", "trial": 4, "engine": "previous", "rss_kib": 29420, "anon_kib": 23764, "maxrss_kib": 28720, "signature": "-1452733654:-1509353790"}
+{"app": "prettier", "trial": 4, "engine": "bubali", "rss_kib": 28876, "anon_kib": 23248, "maxrss_kib": 28544, "signature": "-1452733654:-1509353790"}
+{"app": "prettier", "trial": 4, "engine": "d8", "rss_kib": 61928, "anon_kib": 34536, "maxrss_kib": 61340, "signature": "-1452733654:-1509353790"}
+{"app": "lodash", "trial": 4, "engine": "previous", "rss_kib": 12296, "anon_kib": 6512, "maxrss_kib": 11960, "signature": "-1414310113:-294773904"}
+{"app": "lodash", "trial": 4, "engine": "bubali", "rss_kib": 12408, "anon_kib": 6524, "maxrss_kib": 12028, "signature": "-1414310113:-294773904"}
+{"app": "lodash", "trial": 4, "engine": "d8", "rss_kib": 42400, "anon_kib": 15504, "maxrss_kib": 41200, "signature": "-1414310113:-294773904"}
+{"app": "splay", "trial": 4, "engine": "d8", "rss_kib": 127996, "anon_kib": 101724, "maxrss_kib": 127396, "signature": "Splay:8000:3990007"}
+{"app": "splay", "trial": 4, "engine": "previous", "rss_kib": 65760, "anon_kib": 60232, "maxrss_kib": 65092, "signature": "Splay:8000:3990007"}
+{"app": "splay", "trial": 4, "engine": "bubali", "rss_kib": 65964, "anon_kib": 60208, "maxrss_kib": 65232, "signature": "Splay:8000:3990007"}
+{"app": "babel", "trial": 4, "engine": "previous", "rss_kib": 47688, "anon_kib": 42032, "maxrss_kib": 47364, "signature": "-576590815:42365334"}
+{"app": "babel", "trial": 4, "engine": "bubali", "rss_kib": 47568, "anon_kib": 41748, "maxrss_kib": 46892, "signature": "-576590815:42365334"}
+{"app": "babel", "trial": 4, "engine": "d8", "rss_kib": 78616, "anon_kib": 50436, "maxrss_kib": 78132, "signature": "-576590815:42365334"}
+{"app": "react", "trial": 5, "engine": "d8", "rss_kib": 39096, "anon_kib": 11828, "maxrss_kib": 38700, "signature": "-15531571:1307342115"}
+{"app": "react", "trial": 5, "engine": "bubali", "rss_kib": 10740, "anon_kib": 5048, "maxrss_kib": 10556, "signature": "-15531571:1307342115"}
+{"app": "react", "trial": 5, "engine": "previous", "rss_kib": 10576, "anon_kib": 4920, "maxrss_kib": 10268, "signature": "-15531571:1307342115"}
+{"app": "marked", "trial": 5, "engine": "d8", "rss_kib": 42612, "anon_kib": 15408, "maxrss_kib": 41696, "signature": "-1035506818:909171635"}
+{"app": "marked", "trial": 5, "engine": "previous", "rss_kib": 13320, "anon_kib": 7600, "maxrss_kib": 13248, "signature": "-1035506818:909171635"}
+{"app": "marked", "trial": 5, "engine": "bubali", "rss_kib": 12688, "anon_kib": 6996, "maxrss_kib": 12292, "signature": "-1035506818:909171635"}
+{"app": "prettier", "trial": 5, "engine": "bubali", "rss_kib": 28896, "anon_kib": 23268, "maxrss_kib": 28488, "signature": "-1452733654:-1509353790"}
+{"app": "prettier", "trial": 5, "engine": "d8", "rss_kib": 61464, "anon_kib": 34100, "maxrss_kib": 60756, "signature": "-1452733654:-1509353790"}
+{"app": "prettier", "trial": 5, "engine": "previous", "rss_kib": 29416, "anon_kib": 23760, "maxrss_kib": 28924, "signature": "-1452733654:-1509353790"}
+{"app": "typescript", "trial": 5, "engine": "bubali", "rss_kib": 65480, "anon_kib": 59788, "maxrss_kib": 65144, "signature": "-179435058:-1274887809"}
+{"app": "typescript", "trial": 5, "engine": "d8", "rss_kib": 87604, "anon_kib": 59648, "maxrss_kib": 88072, "signature": "-179435058:-1274887809"}
+{"app": "typescript", "trial": 5, "engine": "previous", "rss_kib": 65416, "anon_kib": 59760, "maxrss_kib": 64976, "signature": "-179435058:-1274887809"}
+{"app": "acorn", "trial": 5, "engine": "bubali", "rss_kib": 29136, "anon_kib": 23508, "maxrss_kib": 28572, "signature": "217748:29359:-402920651"}
+{"app": "acorn", "trial": 5, "engine": "d8", "rss_kib": 63188, "anon_kib": 36656, "maxrss_kib": 63688, "signature": "217748:29359:-402920651"}
+{"app": "acorn", "trial": 5, "engine": "previous", "rss_kib": 28952, "anon_kib": 23360, "maxrss_kib": 28472, "signature": "217748:29359:-402920651"}
+{"app": "deltablue", "trial": 5, "engine": "previous", "rss_kib": 9792, "anon_kib": 4264, "maxrss_kib": 9680, "signature": "DeltaBlue"}
+{"app": "deltablue", "trial": 5, "engine": "d8", "rss_kib": 38908, "anon_kib": 12864, "maxrss_kib": 38280, "signature": "DeltaBlue"}
+{"app": "deltablue", "trial": 5, "engine": "bubali", "rss_kib": 10016, "anon_kib": 4388, "maxrss_kib": 10088, "signature": "DeltaBlue"}
+{"app": "handlebars", "trial": 5, "engine": "d8", "rss_kib": 38456, "anon_kib": 11440, "maxrss_kib": 37568, "signature": "-830198466:1988201127"}
+{"app": "handlebars", "trial": 5, "engine": "previous", "rss_kib": 11960, "anon_kib": 6368, "maxrss_kib": 11644, "signature": "-830198466:1988201127"}
+{"app": "handlebars", "trial": 5, "engine": "bubali", "rss_kib": 12096, "anon_kib": 6340, "maxrss_kib": 11764, "signature": "-830198466:1988201127"}
+{"app": "richards", "trial": 5, "engine": "d8", "rss_kib": 34724, "anon_kib": 8844, "maxrss_kib": 34808, "signature": "Richards"}
+{"app": "richards", "trial": 5, "engine": "bubali", "rss_kib": 8436, "anon_kib": 2808, "maxrss_kib": 8188, "signature": "Richards"}
+{"app": "richards", "trial": 5, "engine": "previous", "rss_kib": 8228, "anon_kib": 2700, "maxrss_kib": 7512, "signature": "Richards"}
+{"app": "babel", "trial": 5, "engine": "bubali", "rss_kib": 47568, "anon_kib": 41748, "maxrss_kib": 46932, "signature": "-576590815:42365334"}
+{"app": "babel", "trial": 5, "engine": "previous", "rss_kib": 47688, "anon_kib": 42032, "maxrss_kib": 47280, "signature": "-576590815:42365334"}
+{"app": "babel", "trial": 5, "engine": "d8", "rss_kib": 81188, "anon_kib": 53152, "maxrss_kib": 80416, "signature": "-576590815:42365334"}
+{"app": "lodash", "trial": 5, "engine": "bubali", "rss_kib": 12400, "anon_kib": 6516, "maxrss_kib": 11708, "signature": "-1414310113:-294773904"}
+{"app": "lodash", "trial": 5, "engine": "previous", "rss_kib": 12300, "anon_kib": 6516, "maxrss_kib": 12220, "signature": "-1414310113:-294773904"}
+{"app": "lodash", "trial": 5, "engine": "d8", "rss_kib": 42628, "anon_kib": 15608, "maxrss_kib": 41580, "signature": "-1414310113:-294773904"}
+{"app": "splay", "trial": 5, "engine": "bubali", "rss_kib": 65960, "anon_kib": 60204, "maxrss_kib": 65960, "signature": "Splay:8000:3990007"}
+{"app": "splay", "trial": 5, "engine": "previous", "rss_kib": 65748, "anon_kib": 60220, "maxrss_kib": 65556, "signature": "Splay:8000:3990007"}
+{"app": "splay", "trial": 5, "engine": "d8", "rss_kib": 172184, "anon_kib": 146360, "maxrss_kib": 170900, "signature": "Splay:8000:3990007"}
+{"app": "pako", "trial": 5, "engine": "d8", "rss_kib": 62336, "anon_kib": 35756, "maxrss_kib": 61828, "signature": "714798:716570"}
+{"app": "pako", "trial": 5, "engine": "previous", "rss_kib": 11136, "anon_kib": 5480, "maxrss_kib": 10692, "signature": "714798:716570"}
+{"app": "pako", "trial": 5, "engine": "bubali", "rss_kib": 11368, "anon_kib": 5612, "maxrss_kib": 11004, "signature": "714798:716570"}
+{"app": "navier-stokes", "trial": 5, "engine": "d8", "rss_kib": 38024, "anon_kib": 11888, "maxrss_kib": 37840, "signature": "NavierStokes:71:2836441"}
+{"app": "navier-stokes", "trial": 5, "engine": "previous", "rss_kib": 8808, "anon_kib": 3344, "maxrss_kib": 8524, "signature": "NavierStokes:71:2836441"}
+{"app": "navier-stokes", "trial": 5, "engine": "bubali", "rss_kib": 9108, "anon_kib": 3480, "maxrss_kib": 9016, "signature": "NavierStokes:71:2836441"}
+{"app": "raytrace", "trial": 5, "engine": "previous", "rss_kib": 9124, "anon_kib": 3532, "maxrss_kib": 8664, "signature": "RayTrace"}
+{"app": "raytrace", "trial": 5, "engine": "bubali", "rss_kib": 9224, "anon_kib": 3532, "maxrss_kib": 8828, "signature": "RayTrace"}
+{"app": "raytrace", "trial": 5, "engine": "d8", "rss_kib": 34920, "anon_kib": 10576, "maxrss_kib": 34448, "signature": "RayTrace"}
+{"app": "mustache", "trial": 5, "engine": "bubali", "rss_kib": 8604, "anon_kib": 2912, "maxrss_kib": 8636, "signature": "-830198466:1988201127"}
+{"app": "mustache", "trial": 5, "engine": "previous", "rss_kib": 8884, "anon_kib": 3228, "maxrss_kib": 8280, "signature": "-830198466:1988201127"}
+{"app": "mustache", "trial": 5, "engine": "d8", "rss_kib": 37476, "anon_kib": 10464, "maxrss_kib": 36672, "signature": "-830198466:1988201127"}
+{"app": "handlebars", "trial": 6, "engine": "previous", "rss_kib": 11956, "anon_kib": 6364, "maxrss_kib": 11668, "signature": "-830198466:1988201127"}
+{"app": "handlebars", "trial": 6, "engine": "d8", "rss_kib": 38700, "anon_kib": 11516, "maxrss_kib": 37584, "signature": "-830198466:1988201127"}
+{"app": "handlebars", "trial": 6, "engine": "bubali", "rss_kib": 12012, "anon_kib": 6320, "maxrss_kib": 12004, "signature": "-830198466:1988201127"}
+{"app": "react", "trial": 6, "engine": "bubali", "rss_kib": 10736, "anon_kib": 5044, "maxrss_kib": 10556, "signature": "-15531571:1307342115"}
+{"app": "react", "trial": 6, "engine": "d8", "rss_kib": 39240, "anon_kib": 11960, "maxrss_kib": 38488, "signature": "-15531571:1307342115"}
+{"app": "react", "trial": 6, "engine": "previous", "rss_kib": 10552, "anon_kib": 4896, "maxrss_kib": 10232, "signature": "-15531571:1307342115"}
+{"app": "navier-stokes", "trial": 6, "engine": "d8", "rss_kib": 37968, "anon_kib": 12108, "maxrss_kib": 37692, "signature": "NavierStokes:71:2836441"}
+{"app": "navier-stokes", "trial": 6, "engine": "previous", "rss_kib": 8808, "anon_kib": 3344, "maxrss_kib": 8540, "signature": "NavierStokes:71:2836441"}
+{"app": "navier-stokes", "trial": 6, "engine": "bubali", "rss_kib": 9104, "anon_kib": 3476, "maxrss_kib": 8708, "signature": "NavierStokes:71:2836441"}
+{"app": "raytrace", "trial": 6, "engine": "previous", "rss_kib": 9120, "anon_kib": 3528, "maxrss_kib": 8664, "signature": "RayTrace"}
+{"app": "raytrace", "trial": 6, "engine": "bubali", "rss_kib": 9228, "anon_kib": 3536, "maxrss_kib": 8828, "signature": "RayTrace"}
+{"app": "raytrace", "trial": 6, "engine": "d8", "rss_kib": 37468, "anon_kib": 11068, "maxrss_kib": 36760, "signature": "RayTrace"}
+{"app": "babel", "trial": 6, "engine": "previous", "rss_kib": 47680, "anon_kib": 42024, "maxrss_kib": 47528, "signature": "-576590815:42365334"}
+{"app": "babel", "trial": 6, "engine": "d8", "rss_kib": 81504, "anon_kib": 53696, "maxrss_kib": 81776, "signature": "-576590815:42365334"}
+{"app": "babel", "trial": 6, "engine": "bubali", "rss_kib": 47568, "anon_kib": 41748, "maxrss_kib": 46648, "signature": "-576590815:42365334"}
+{"app": "acorn", "trial": 6, "engine": "previous", "rss_kib": 28956, "anon_kib": 23364, "maxrss_kib": 28356, "signature": "217748:29359:-402920651"}
+{"app": "acorn", "trial": 6, "engine": "d8", "rss_kib": 63396, "anon_kib": 36572, "maxrss_kib": 62348, "signature": "217748:29359:-402920651"}
+{"app": "acorn", "trial": 6, "engine": "bubali", "rss_kib": 29280, "anon_kib": 23524, "maxrss_kib": 28744, "signature": "217748:29359:-402920651"}
+{"app": "richards", "trial": 6, "engine": "bubali", "rss_kib": 8444, "anon_kib": 2816, "maxrss_kib": 8188, "signature": "Richards"}
+{"app": "richards", "trial": 6, "engine": "d8", "rss_kib": 34960, "anon_kib": 9244, "maxrss_kib": 34520, "signature": "Richards"}
+{"app": "richards", "trial": 6, "engine": "previous", "rss_kib": 8228, "anon_kib": 2700, "maxrss_kib": 8024, "signature": "Richards"}
+{"app": "lodash", "trial": 6, "engine": "d8", "rss_kib": 42660, "anon_kib": 15572, "maxrss_kib": 41532, "signature": "-1414310113:-294773904"}
+{"app": "lodash", "trial": 6, "engine": "bubali", "rss_kib": 12396, "anon_kib": 6512, "maxrss_kib": 12012, "signature": "-1414310113:-294773904"}
+{"app": "lodash", "trial": 6, "engine": "previous", "rss_kib": 12304, "anon_kib": 6520, "maxrss_kib": 11816, "signature": "-1414310113:-294773904"}
+{"app": "pako", "trial": 6, "engine": "bubali", "rss_kib": 11368, "anon_kib": 5612, "maxrss_kib": 11144, "signature": "714798:716570"}
+{"app": "pako", "trial": 6, "engine": "previous", "rss_kib": 11136, "anon_kib": 5480, "maxrss_kib": 11068, "signature": "714798:716570"}
+{"app": "pako", "trial": 6, "engine": "d8", "rss_kib": 61848, "anon_kib": 35252, "maxrss_kib": 61056, "signature": "714798:716570"}
+{"app": "splay", "trial": 6, "engine": "d8", "rss_kib": 128788, "anon_kib": 102920, "maxrss_kib": 128128, "signature": "Splay:8000:3990007"}
+{"app": "splay", "trial": 6, "engine": "previous", "rss_kib": 65708, "anon_kib": 60180, "maxrss_kib": 65300, "signature": "Splay:8000:3990007"}
+{"app": "splay", "trial": 6, "engine": "bubali", "rss_kib": 65960, "anon_kib": 60204, "maxrss_kib": 65852, "signature": "Splay:8000:3990007"}
+{"app": "mustache", "trial": 6, "engine": "previous", "rss_kib": 8880, "anon_kib": 3224, "maxrss_kib": 8536, "signature": "-830198466:1988201127"}
+{"app": "mustache", "trial": 6, "engine": "bubali", "rss_kib": 8612, "anon_kib": 2920, "maxrss_kib": 8060, "signature": "-830198466:1988201127"}
+{"app": "mustache", "trial": 6, "engine": "d8", "rss_kib": 37552, "anon_kib": 10616, "maxrss_kib": 36544, "signature": "-830198466:1988201127"}
+{"app": "deltablue", "trial": 6, "engine": "d8", "rss_kib": 39220, "anon_kib": 13416, "maxrss_kib": 38484, "signature": "DeltaBlue"}
+{"app": "deltablue", "trial": 6, "engine": "previous", "rss_kib": 9796, "anon_kib": 4268, "maxrss_kib": 9684, "signature": "DeltaBlue"}
+{"app": "deltablue", "trial": 6, "engine": "bubali", "rss_kib": 10020, "anon_kib": 4392, "maxrss_kib": 9856, "signature": "DeltaBlue"}
+{"app": "marked", "trial": 6, "engine": "bubali", "rss_kib": 12684, "anon_kib": 6992, "maxrss_kib": 12284, "signature": "-1035506818:909171635"}
+{"app": "marked", "trial": 6, "engine": "d8", "rss_kib": 43784, "anon_kib": 16900, "maxrss_kib": 43044, "signature": "-1035506818:909171635"}
+{"app": "marked", "trial": 6, "engine": "previous", "rss_kib": 13316, "anon_kib": 7596, "maxrss_kib": 12988, "signature": "-1035506818:909171635"}
+{"app": "prettier", "trial": 6, "engine": "d8", "rss_kib": 62308, "anon_kib": 34760, "maxrss_kib": 61640, "signature": "-1452733654:-1509353790"}
+{"app": "prettier", "trial": 6, "engine": "previous", "rss_kib": 29416, "anon_kib": 23760, "maxrss_kib": 28928, "signature": "-1452733654:-1509353790"}
+{"app": "prettier", "trial": 6, "engine": "bubali", "rss_kib": 28980, "anon_kib": 23276, "maxrss_kib": 28536, "signature": "-1452733654:-1509353790"}
+{"app": "typescript", "trial": 6, "engine": "d8", "rss_kib": 82864, "anon_kib": 54612, "maxrss_kib": 82112, "signature": "-179435058:-1274887809"}
+{"app": "typescript", "trial": 6, "engine": "previous", "rss_kib": 65424, "anon_kib": 59768, "maxrss_kib": 64704, "signature": "-179435058:-1274887809"}
+{"app": "typescript", "trial": 6, "engine": "bubali", "rss_kib": 65524, "anon_kib": 59804, "maxrss_kib": 65256, "signature": "-179435058:-1274887809"}
+{"app": "typescript", "trial": 7, "engine": "d8", "rss_kib": 82440, "anon_kib": 54436, "maxrss_kib": 81628, "signature": "-179435058:-1274887809"}
+{"app": "typescript", "trial": 7, "engine": "previous", "rss_kib": 65420, "anon_kib": 59764, "maxrss_kib": 65124, "signature": "-179435058:-1274887809"}
+{"app": "typescript", "trial": 7, "engine": "bubali", "rss_kib": 65480, "anon_kib": 59788, "maxrss_kib": 65096, "signature": "-179435058:-1274887809"}
+{"app": "react", "trial": 7, "engine": "d8", "rss_kib": 39804, "anon_kib": 12488, "maxrss_kib": 38832, "signature": "-15531571:1307342115"}
+{"app": "react", "trial": 7, "engine": "previous", "rss_kib": 10580, "anon_kib": 4924, "maxrss_kib": 10100, "signature": "-15531571:1307342115"}
+{"app": "react", "trial": 7, "engine": "bubali", "rss_kib": 10752, "anon_kib": 5060, "maxrss_kib": 10556, "signature": "-15531571:1307342115"}
+{"app": "pako", "trial": 7, "engine": "bubali", "rss_kib": 11444, "anon_kib": 5688, "maxrss_kib": 11268, "signature": "714798:716570"}
+{"app": "pako", "trial": 7, "engine": "d8", "rss_kib": 62536, "anon_kib": 35504, "maxrss_kib": 61796, "signature": "714798:716570"}
+{"app": "pako", "trial": 7, "engine": "previous", "rss_kib": 11132, "anon_kib": 5476, "maxrss_kib": 10936, "signature": "714798:716570"}
+{"app": "deltablue", "trial": 7, "engine": "d8", "rss_kib": 38284, "anon_kib": 11920, "maxrss_kib": 37336, "signature": "DeltaBlue"}
+{"app": "deltablue", "trial": 7, "engine": "bubali", "rss_kib": 10012, "anon_kib": 4384, "maxrss_kib": 9856, "signature": "DeltaBlue"}
+{"app": "deltablue", "trial": 7, "engine": "previous", "rss_kib": 9792, "anon_kib": 4264, "maxrss_kib": 9444, "signature": "DeltaBlue"}
+{"app": "raytrace", "trial": 7, "engine": "d8", "rss_kib": 37240, "anon_kib": 10628, "maxrss_kib": 36896, "signature": "RayTrace"}
+{"app": "raytrace", "trial": 7, "engine": "previous", "rss_kib": 9120, "anon_kib": 3528, "maxrss_kib": 8920, "signature": "RayTrace"}
+{"app": "raytrace", "trial": 7, "engine": "bubali", "rss_kib": 9220, "anon_kib": 3528, "maxrss_kib": 8828, "signature": "RayTrace"}
+{"app": "splay", "trial": 7, "engine": "bubali", "rss_kib": 65968, "anon_kib": 60212, "maxrss_kib": 65480, "signature": "Splay:8000:3990007"}
+{"app": "splay", "trial": 7, "engine": "previous", "rss_kib": 65704, "anon_kib": 60176, "maxrss_kib": 65504, "signature": "Splay:8000:3990007"}
+{"app": "splay", "trial": 7, "engine": "d8", "rss_kib": 128780, "anon_kib": 103076, "maxrss_kib": 128800, "signature": "Splay:8000:3990007"}
+{"app": "handlebars", "trial": 7, "engine": "bubali", "rss_kib": 12016, "anon_kib": 6324, "maxrss_kib": 11504, "signature": "-830198466:1988201127"}
+{"app": "handlebars", "trial": 7, "engine": "previous", "rss_kib": 11964, "anon_kib": 6372, "maxrss_kib": 11416, "signature": "-830198466:1988201127"}
+{"app": "handlebars", "trial": 7, "engine": "d8", "rss_kib": 38476, "anon_kib": 11416, "maxrss_kib": 37932, "signature": "-830198466:1988201127"}
+{"app": "lodash", "trial": 7, "engine": "bubali", "rss_kib": 12404, "anon_kib": 6520, "maxrss_kib": 11916, "signature": "-1414310113:-294773904"}
+{"app": "lodash", "trial": 7, "engine": "d8", "rss_kib": 41912, "anon_kib": 14964, "maxrss_kib": 41632, "signature": "-1414310113:-294773904"}
+{"app": "lodash", "trial": 7, "engine": "previous", "rss_kib": 12296, "anon_kib": 6512, "maxrss_kib": 12104, "signature": "-1414310113:-294773904"}
+{"app": "acorn", "trial": 7, "engine": "bubali", "rss_kib": 29140, "anon_kib": 23512, "maxrss_kib": 28628, "signature": "217748:29359:-402920651"}
+{"app": "acorn", "trial": 7, "engine": "d8", "rss_kib": 63040, "anon_kib": 35912, "maxrss_kib": 64180, "signature": "217748:29359:-402920651"}
+{"app": "acorn", "trial": 7, "engine": "previous", "rss_kib": 28956, "anon_kib": 23364, "maxrss_kib": 28660, "signature": "217748:29359:-402920651"}
+{"app": "babel", "trial": 7, "engine": "bubali", "rss_kib": 47572, "anon_kib": 41752, "maxrss_kib": 46976, "signature": "-576590815:42365334"}
+{"app": "babel", "trial": 7, "engine": "d8", "rss_kib": 83032, "anon_kib": 55056, "maxrss_kib": 82320, "signature": "-576590815:42365334"}
+{"app": "babel", "trial": 7, "engine": "previous", "rss_kib": 47680, "anon_kib": 42024, "maxrss_kib": 47372, "signature": "-576590815:42365334"}
+{"app": "prettier", "trial": 7, "engine": "previous", "rss_kib": 29428, "anon_kib": 23772, "maxrss_kib": 28720, "signature": "-1452733654:-1509353790"}
+{"app": "prettier", "trial": 7, "engine": "bubali", "rss_kib": 28896, "anon_kib": 23268, "maxrss_kib": 28552, "signature": "-1452733654:-1509353790"}
+{"app": "prettier", "trial": 7, "engine": "d8", "rss_kib": 61936, "anon_kib": 34408, "maxrss_kib": 60840, "signature": "-1452733654:-1509353790"}
+{"app": "richards", "trial": 7, "engine": "d8", "rss_kib": 35036, "anon_kib": 9164, "maxrss_kib": 34496, "signature": "Richards"}
+{"app": "richards", "trial": 7, "engine": "previous", "rss_kib": 8228, "anon_kib": 2700, "maxrss_kib": 7512, "signature": "Richards"}
+{"app": "richards", "trial": 7, "engine": "bubali", "rss_kib": 8440, "anon_kib": 2812, "maxrss_kib": 8188, "signature": "Richards"}
+{"app": "navier-stokes", "trial": 7, "engine": "d8", "rss_kib": 38316, "anon_kib": 11876, "maxrss_kib": 37612, "signature": "NavierStokes:71:2836441"}
+{"app": "navier-stokes", "trial": 7, "engine": "bubali", "rss_kib": 9116, "anon_kib": 3488, "maxrss_kib": 8712, "signature": "NavierStokes:71:2836441"}
+{"app": "navier-stokes", "trial": 7, "engine": "previous", "rss_kib": 8808, "anon_kib": 3344, "maxrss_kib": 8540, "signature": "NavierStokes:71:2836441"}
+{"app": "marked", "trial": 7, "engine": "previous", "rss_kib": 13312, "anon_kib": 7592, "maxrss_kib": 12988, "signature": "-1035506818:909171635"}
+{"app": "marked", "trial": 7, "engine": "bubali", "rss_kib": 12680, "anon_kib": 6988, "maxrss_kib": 12536, "signature": "-1035506818:909171635"}
+{"app": "marked", "trial": 7, "engine": "d8", "rss_kib": 42312, "anon_kib": 15348, "maxrss_kib": 41284, "signature": "-1035506818:909171635"}
+{"app": "mustache", "trial": 7, "engine": "bubali", "rss_kib": 8616, "anon_kib": 2924, "maxrss_kib": 8380, "signature": "-830198466:1988201127"}
+{"app": "mustache", "trial": 7, "engine": "previous", "rss_kib": 8884, "anon_kib": 3228, "maxrss_kib": 8536, "signature": "-830198466:1988201127"}
+{"app": "mustache", "trial": 7, "engine": "d8", "rss_kib": 37520, "anon_kib": 10512, "maxrss_kib": 36856, "signature": "-830198466:1988201127"}

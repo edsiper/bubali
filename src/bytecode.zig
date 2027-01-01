@@ -981,7 +981,7 @@ pub const Program = struct {
     script: @import("source_info.zig") = .{},
     script_hash: Value = Value.undef,
     extra: std.ArrayList(TargetSet) = .empty,
-    arena: std.heap.ArenaAllocator,
+    arena: @import("arena.zig"),
     parent: ?*Program = null,
     // Compilation inputs for validating dynamically created bytecode.
     eval_site: ?*EvalScope = null,

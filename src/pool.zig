@@ -31,6 +31,10 @@ pub const Pages = struct {
     /// major collections. No allocation phase in it needed these.
     low: usize = 0,
     cycles: u8 = 0,
+    /// Lets the host's allocator give back memory on the same occasions.
+    host: ?Host = null,
+
+    pub const Host = struct { context: *anyopaque, release: *const fn (*anyopaque) void };
 
     /// Programs often repeat phases that last several collections. Faulting
     /// pages back in costs more than allocating from them, so a busy program
@@ -93,6 +97,7 @@ pub const Pages = struct {
         self.cycles = 0;
         self.release(self.low);
         self.low = self.resident();
+        if (self.host) |host| host.release(host.context);
     }
 
     /// Release every idle page, for hosts with nothing left to run.
@@ -100,6 +105,7 @@ pub const Pages = struct {
         self.release(self.resident());
         self.low = 0;
         self.cycles = 0;
+        if (self.host) |host| host.release(host.context);
     }
 
     fn release(self: *Pages, wanted: usize) void {
@@ -595,4 +601,20 @@ test "a large heap grows by aligned huge pages where the host permits it" {
     const again = try pages.take();
     if (builtin.os.tag == .linux and std.heap.pageSize() <= page_bytes) try std.testing.expectEqual(0, again[0]);
     pages.give(again);
+}
+
+test "the host's allocator is asked for memory when pages are trimmed or decay" {
+    const Count = struct {
+        fn add(context: *anyopaque) void {
+            const n: *usize = @ptrCast(@alignCast(context));
+            n.* += 1;
+        }
+    };
+    var calls: usize = 0;
+    var pages = Pages{ .a = std.testing.allocator, .host = .{ .context = &calls, .release = Count.add } };
+    defer pages.deinit();
+    pages.trim();
+    try std.testing.expectEqual(1, calls);
+    for (0..Pages.window) |_| pages.decay();
+    try std.testing.expectEqual(2, calls);
 }

@@ -71,7 +71,7 @@ fn repl(vm: *VM, input: V) Error!V {
     if (vm.callLimitReached()) return vm.rangeError("Maximum eval depth exceeded");
     vm.call_depth += 1;
     defer vm.call_depth -= 1;
-    var arena = std.heap.ArenaAllocator.init(vm.heap.payloadAllocator());
+    var arena = @import("arena.zig").init(vm.heap.payloadAllocator());
     defer arena.deinit();
     const a = arena.allocator();
     vm.freshDiagnostic();

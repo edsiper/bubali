@@ -74,10 +74,171 @@ pub const Copy = struct {
     }
 };
 
+/// Fresh storage that both backends can take from a partly filled page.
+/// The operand is the layout, the shared store of a record with a deferred
+/// array or the length of a short array. A receiver also has a prototype.
+pub const Fresh = enum {
+    record,
+    pair,
+    receiver,
+    deferred_record,
+    deferred_pair,
+    array,
+
+    pub fn pool(comptime kind: Fresh) []const u8 {
+        return switch (kind) {
+            .record, .receiver, .deferred_record => "objects",
+            .pair, .deferred_pair => "pairs",
+            .array => "small_arrays",
+        };
+    }
+
+    pub fn deferred(kind: Fresh) bool {
+        return kind == .deferred_record or kind == .deferred_pair;
+    }
+
+    /// Safe builds keep a lock in each list. All its bits are clear until
+    /// a caller takes it.
+    pub fn listLock() ?u32 {
+        const List = std.ArrayList(V);
+        const empty: List = .empty;
+        if (@sizeOf(@TypeOf(empty.pointer_stability)) == 0) return null;
+        std.debug.assert(@backingInt(empty.pointer_stability.state) == 0 and @sizeOf(@TypeOf(empty.pointer_stability)) == 8);
+        return Object.items_offset + @offsetOf(List, "pointer_stability");
+    }
+
+    /// The constant part of a new object. Backends store the other fields.
+    pub fn model(comptime kind: Fresh) Object {
+        return .{
+            .header = .{ .kind = .object, .storage = switch (kind) {
+                .record, .receiver, .deferred_record => .record,
+                .pair, .deferred_pair => .pair,
+                .array => .small_array,
+            } },
+            .proto = V.nil,
+            .data = if (kind == .array) .{ .array = .{ .elements = .embedded } } else .{ .ordinary = undefined },
+        };
+    }
+};
+
+/// What a literal site allocates, according to its current feedback.
+const Target = union(enum) {
+    // The enclosing literal is the only reader of this array.
+    hidden: *const ArrayField,
+    deferred: *const memory.Properties.Store,
+    record: struct { layout: *shapes.Layout, site: ?*const bc.Literal },
+    array,
+
+    const memory = @import("heap.zig");
+    const shapes = @import("shapes.zig");
+    const ArrayField = memory.Properties.ArrayField;
+
+    fn find(vm: *rt.Engine, code: *const bc.Code, ins: bc.Inst) ?Target {
+        const table = vm.heap.shapes_table orelse return null;
+        if (vm.heap.budget != null or vm.options.profile) return null;
+        if (ins.slot == .literal_store) {
+            const store = ins.payload.literal_store;
+            const field = &store.array_field;
+            if (field.code == null or field.accessed) return null;
+            if (ins.op == .array) return .{ .hidden = field };
+            return if (field.layout.names.len == ins.c) .{ .deferred = store } else null;
+        }
+        if (ins.op == .array) return if (@max(ins.c, ins.d) <= shapes.inline_count and !vm.options.dialect.native_syntax) .array else null;
+        if (ins.c > shapes.record_capacity) return null;
+        const site = if (ins.c == 0) null else &code.tables().literals[ins.d];
+        const layout = if (site) |s| s.layout orelse return null else &table.root;
+        if (layout.table != table or !shapes.inlineSlots(layout.id) or layout.wider != null or layout.names.len != ins.c) return null;
+        if (site) |s| if (s.sparse_indices) return null;
+        if (layout.inline_capacity != shapes.pair_count and layout.inline_capacity != shapes.record_capacity) return null;
+        if (ins.c > layout.inline_capacity) return null;
+        return .{ .record = .{ .layout = layout, .site = site } };
+    }
+
+    // Fields whose representation the layout does not accept blindly.
+    fn checks(layout: *const shapes.Layout) u32 {
+        return ((@as(u32, 1) << @intCast(layout.names.len)) - 1) & ~layout.generic;
+    }
+
+    /// Leave the value in the result register. All guards come before the
+    /// slot is taken. No call or exit follows until every field is stored.
+    fn emit(target: Target, as: anytype, code: *const bc.Code, ins: bc.Inst, inputs: anytype, misses: *std.ArrayList(u32)) !void {
+        switch (target) {
+            .hidden => |field| {
+                try as.freshFlag(&field.accessed, misses);
+                return as.constant(V.undef);
+            },
+            .deferred => |store| {
+                const field = &store.array_field;
+                try as.freshUndefined(inputs.at(field.index), misses);
+                const small = field.layout.inline_capacity == shapes.pair_count;
+                try as.freshPoint(store);
+                try as.freshSlot(if (small) .deferred_pair else .deferred_record, misses);
+                for (0..ins.c) |i| try as.freshField(Object.payloadOffset(.ordinary), i, if (i == field.index) .{ .literal = V.empty } else inputs.at(i));
+            },
+            .record => |record| {
+                const layout = record.layout;
+                var check = checks(layout);
+                while (check != 0) : (check &= check - 1) {
+                    const slot = @ctz(check);
+                    try as.freshNumber(inputs.at(slot), layout.doubles & (@as(u32, 1) << @intCast(slot)) == 0, misses);
+                }
+                try as.freshPoint(layout);
+                if (record.site) |site| try as.freshLayout(&site.layout, misses);
+                try as.freshSlot(if (layout.inline_capacity == shapes.pair_count) .pair else .record, misses);
+                for (0..ins.c) |i| try as.freshField(Object.payloadOffset(.ordinary), i, inputs.at(i));
+            },
+            .array => {
+                try as.freshCount(ins.c);
+                try as.freshSlot(.array, misses);
+                for (0..ins.c) |i| try as.freshField(Object.local_offset, i, if (ins.e == 0) .{ .literal = code.constants[ins.b + i] } else inputs.at(i));
+            },
+        }
+        try as.freshValue();
+    }
+};
+
+/// Allocate a literal in machine code outside an inlined region.
+pub fn emit(as: anytype, code: *const bc.Code, ins: bc.Inst, pc: bc.Index) !bool {
+    if (as.hooks.counters == null or as.hooks.tier_controls) return false;
+    const target = Target.find(as.hooks.engine orelse return false, code, ins) orelse return false;
+    var misses: std.ArrayList(u32) = .empty;
+    defer misses.deinit(as.allocator);
+    const inputs: struct {
+        first: bc.Index,
+        fn at(self: @This(), i: usize) recovery.Source {
+            return .{ .input = self.first + @as(bc.Index, @intCast(i)) };
+        }
+    } = .{ .first = ins.b };
+    try target.emit(as, code, ins, inputs, &misses);
+    try as.store(ins.a);
+    const done = try as.decisionJump();
+    for (misses.items) |at| as.resolveCall(at);
+    try as.slow(ins.op, pc);
+    as.resolveCall(done);
+    return true;
+}
+
 pub const Plan = struct {
     code: *bc.Code,
     pc: bc.Index,
     inputs: recovery.Inputs,
+
+    /// The same allocation with SSA operands. The helper handles a miss
+    /// from the beginning, including one caused by a pending collection.
+    pub fn lower(plan: *const Plan, as: anytype, live: u16, misses: *std.ArrayList(u32)) !void {
+        const address = @intFromPtr(&commit);
+        const ins = plan.code.insts[plan.pc];
+        const target = (if (as.hooks.counters == null or as.hooks.tier_controls) null else if (as.hooks.engine) |vm| Target.find(vm, plan.code, ins) else null) orelse
+            return as.ssaLeaf(live, @intFromPtr(plan), address, misses);
+        var local: std.ArrayList(u32) = .empty;
+        defer local.deinit(as.allocator);
+        try as.pendingCollection(&local);
+        try target.emit(as, plan.code, ins, plan.inputs, &local);
+        const done = try as.decisionJump();
+        for (local.items) |at| as.resolveCall(at);
+        try as.ssaLeaf(live, @intFromPtr(plan), address, misses);
+        as.resolveCall(done);
+    }
 
     pub inline fn create(plan: *const Plan, f: *rt.Frame, spills: [*]const V) rt.Error!V {
         const ins = plan.code.insts[plan.pc];

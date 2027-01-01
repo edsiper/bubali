@@ -294,6 +294,7 @@ pub fn main(init: std.process.Init) !u8 {
             return 1;
         };
     vm.heap.pages.huge = true;
+    vm.heap.pages.host = .{ .context = &cache, .release = @TypeOf(cache).release };
     defer vm.deinit();
     defer shell.deinit(&vm);
     if (snapshot_in == null or arg_start < args.len) {

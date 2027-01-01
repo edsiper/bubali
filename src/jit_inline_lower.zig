@@ -1180,7 +1180,7 @@ pub fn lower(as: anytype, g: *const ir.Graph, dest: bc.Index, storage: *recovery
             const plan = try a.create(Literal);
             const inputs = try recovery.Inputs.init(a, s.op.new_literal, g.sources.items);
             plan.* = .{ .code = state.code, .pc = state.pc, .inputs = inputs };
-            try as.ssaLeaf(s.live_regs, @intFromPtr(plan), @intFromPtr(&Literal.commit), failures);
+            try plan.lower(as, s.live_regs, failures);
             try as.ssaSave(g.sources.items[s.result].spill, false);
         } else if (s.op == .construct and s.op.construct.reusePrototype()) {
             // Both receivers are virtual and this use needs no additional
@@ -1246,6 +1246,8 @@ pub fn lower(as: anytype, g: *const ir.Graph, dest: bc.Index, storage: *recovery
                     plan.entry();
                 if (@hasDecl(@TypeOf(as.*), "ssaVirtual") and alloc.prototype_guard != null and g.construction_receiver != s.result)
                     try as.ssaVirtual(s.live_regs, plan, null, entry_point, failures)
+                else if (g.construction_receiver == s.result and alloc.program == .instance)
+                    try as.ssaReceiverRecord(s.live_regs, plan, entry_point, failures)
                 else if (@hasDecl(@TypeOf(as.*), "ssaRecord") and alloc.prototype_guard == null and g.construction_receiver != s.result)
                     try as.ssaRecord(s.live_regs, plan, entry_point, failures)
                 else

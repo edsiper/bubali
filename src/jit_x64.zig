@@ -34,7 +34,7 @@ pub const Assembler = struct {
     // The placeholder holds the previous offset until finish().
     word_overflow: [16]u32 = @splat(0),
     records: [2]u32 = @splat(0),
-    literal_calls: [2]u32 = @splat(0),
+    fresh: [@typeInfo(@import("jit_literal.zig").Fresh).@"enum".field_names.len]u32 = @splat(0),
     proofs: [2]u32 = @splat(0),
     forwarded_offset: u32 = 0,
     cold: @import("jit_slow.zig") = .{},
@@ -2423,7 +2423,7 @@ pub const Assembler = struct {
         try self.missIf(local, 0x85);
     }
 
-    noinline fn pendingCollection(self: *Assembler, local: *std.ArrayList(u32)) !void {
+    pub noinline fn pendingCollection(self: *Assembler, local: *std.ArrayList(u32)) !void {
         const vm = @import("vm.zig").Engine;
         const heap = memory_layout.Heap;
         inline for (.{ "gc_requested", "scratch_used" }) |flag| {
@@ -2603,7 +2603,7 @@ pub const Assembler = struct {
         try self.missIf(fail, 0x84);
 
         try self.cacheLoad(6, @offsetOf(constructs.Program, "layout"));
-        try self.placeRecord(false, fail);
+        try self.placeRecord(.record, fail);
         for (failures.items) |at| self.resolveCall(at);
         try self.emit(&.{ 0xf9, 0xc3 });
     }
@@ -2663,87 +2663,117 @@ pub const Assembler = struct {
         try self.emit(&.{ 0xf8, 0xc3 });
     }
 
-    // With the trained field layout in rsi, create an ordinary record
-    // using the active realm's prototype. No pool state changes on a miss.
-    fn literalReceiver(self: *Assembler, comptime small: bool) !void {
+    const Fresh = @import("jit_literal.zig").Fresh;
+
+    // RSI holds the operand and RDX the prototype of a receiver. Return
+    // RAX with CF clear. No pool state changes on a miss.
+    fn allocateFresh(self: *Assembler, comptime kind: Fresh) !void {
         var failures: std.ArrayList(u32) = .empty;
         defer failures.deinit(self.allocator);
-        self.bindChain(self.literal_calls[@intFromBool(small)]);
+        self.bindChain(self.fresh[@backingInt(kind)]);
         try self.heapPlace(&.{ 0x49, 0x83, 0xbf }, "budget");
         try self.imm(u8, 0);
         try self.missIf(&failures, 0x85);
-        try self.emit(&.{ 0x48, 0x83 }); // cmp qword [rsi+wider],0
-        try self.memSlot(7, 6, @offsetOf(RecordLayout, "wider"));
-        try self.imm(u8, 0);
-        try self.missIf(&failures, 0x85);
+        if (kind == .record or kind == .pair) {
+            try self.emit(&.{ 0x48, 0x83 }); // cmp qword [rsi+wider],0
+            try self.memSlot(7, 6, @offsetOf(RecordLayout, "wider"));
+            try self.imm(u8, 0);
+            try self.missIf(&failures, 0x85);
+        }
         try self.vmPlace(&.{ 0x49, 0x8b, 0xbf }, "realm");
         try self.heapPlace(&.{ 0x49, 0x3b, 0xbf }, "realm");
         try self.missIf(&failures, 0x85);
-        try self.emit(&.{ 0x48, 0x8b });
-        try self.memSlot(2, 7, @offsetOf(record_vm.Realm, "prototypes") + @as(u32, @backingInt(record_vm.Proto.object)) * @sizeOf(V));
-        try self.placeRecord(small, &failures);
+        if (kind != .receiver) {
+            const proto: record_vm.Proto = if (kind == .array) .array else .object;
+            try self.emit(&.{ 0x48, 0x8b });
+            try self.memSlot(2, 7, @offsetOf(record_vm.Realm, "prototypes") + @as(u32, @backingInt(proto)) * @sizeOf(V));
+        }
+        try self.placeRecord(kind, &failures);
         for (failures.items) |at| self.resolveCall(at);
         try self.emit(&.{ 0xf9, 0xc3 });
     }
 
-    // The bytecode already evaluated all field values. Check their
-    // representations and the site's current layout before taking a
-    // slot. There are no calls or safepoints between publication and
-    // the final field copy. The slow path can update the field types.
-    pub fn objectLiteral(self: *Assembler, code: *const bc.Code, ins: bc.Inst, pc: Index) !bool {
-        if (self.hooks.counters == null or self.hooks.tier_controls or ins.slot == .literal_store) return false;
-        const vm = self.hooks.engine orelse return false;
-        const table = vm.heap.shapes_table orelse return false;
-        if (vm.heap.budget != null or vm.options.profile) return false;
-        const shapes = @import("shapes.zig");
-        if (ins.c > shapes.record_capacity) return false;
-        const site = if (ins.c == 0) null else &code.tables().literals[ins.d];
-        const layout = if (site) |s| s.layout orelse return false else &table.root;
-        if (layout.table != table or !shapes.inlineSlots(layout.id) or layout.wider != null or layout.names.len != ins.c) return false;
-        if (site) |s| if (s.sparse_indices) return false;
-        const small = layout.inline_capacity == shapes.pair_count;
-        if (ins.c > layout.inline_capacity or (!small and layout.inline_capacity != shapes.record_capacity)) return false;
-        const mask = (@as(u32, 1) << @intCast(ins.c)) - 1;
-        const check = mask & ~layout.generic;
-        if (@popCount(check) > 1) return false;
-        var local: std.ArrayList(u32) = .empty;
-        defer local.deinit(self.allocator);
-        if (check != 0) {
-            const slot = @ctz(check);
-            try self.load(ins.b + slot);
-            try self.guardInput(if (layout.doubles & (@as(u32, 1) << @intCast(slot)) != 0) .number else .small, &local);
-        }
-
-        try self.ssaPoint(layout);
-        if (site) |s| {
-            try self.immRax(@intFromPtr(&s.layout));
-            try self.emit(&.{ 0x48, 0x39, 0x30 }); // cmp [rax],rsi
-            try self.missIf(&local, 0x85);
-        }
+    /// RDI holds a fresh allocation while its fields are stored.
+    pub fn freshSlot(self: *Assembler, kind: Fresh, misses: *std.ArrayList(u32)) !void {
         try self.emit(&.{0xe8});
         const at = self.position();
-        const chain = &self.literal_calls[@intFromBool(small)];
+        const chain = &self.fresh[@backingInt(kind)];
         try self.imm(u32, chain.*);
         chain.* = at;
-        try self.missIf(&local, 0x82);
-        for (0..ins.c) |i| {
-            try self.emit(&.{ 0x48, 0x8b });
-            try self.frameSlot(1, ins.b + @as(Index, @intCast(i)), 0);
-            try self.emit(&.{ 0x48, 0x89 });
-            try self.memSlot(1, 0, Object.payloadOffset(.ordinary) + @as(u32, @intCast(i)) * 8);
-        }
-        try self.emit(&.{ 0x4c, 0x09, 0xf0 }); // or rax,r14
-        try self.store(ins.a);
-        const end = try self.branch(&.{0xe9});
-        for (local.items) |fix| self.resolveCall(fix);
-        try self.slow(ins.op, pc);
-        self.resolveCall(end);
-        return true;
+        try self.missIf(misses, 0x82);
+        try self.emit(&.{ 0x48, 0x89, 0xc7 }); // mov rdi,rax
+    }
+    pub fn freshPoint(self: *Assembler, point: *const anyopaque) !void {
+        try self.ssaPoint(point);
+    }
+    pub fn freshCount(self: *Assembler, count_: u32) !void {
+        try self.emit(&.{0xbe}); // mov esi,count
+        try self.imm(u32, count_);
+    }
+    pub fn freshLayout(self: *Assembler, current: *const ?*RecordLayout, misses: *std.ArrayList(u32)) !void {
+        try self.immRax(@intFromPtr(current));
+        try self.emit(&.{ 0x48, 0x39, 0x30 }); // cmp [rax],rsi
+        try self.missIf(misses, 0x85);
+    }
+    pub fn freshFlag(self: *Assembler, flag: *const bool, misses: *std.ArrayList(u32)) !void {
+        try self.immRax(@intFromPtr(flag));
+        try self.emit(&.{ 0x80, 0x38, 0 }); // cmp byte [rax],0
+        try self.missIf(misses, 0x85);
+    }
+    pub fn freshUndefined(self: *Assembler, source: recovery.Source, misses: *std.ArrayList(u32)) !void {
+        try self.ssaLoad(source);
+        try self.emit(&.{ 0x49, 0x8d, 0x4d, V.undef.bits - V.no.bits, 0x48, 0x39, 0xc8 });
+        try self.missIf(misses, 0x85);
+    }
+    pub fn freshNumber(self: *Assembler, source: recovery.Source, small: bool, misses: *std.ArrayList(u32)) !void {
+        try self.ssaLoad(source);
+        try self.guardInput(if (small) .small else .number, misses);
+    }
+    pub fn freshField(self: *Assembler, base: u32, i: usize, source: recovery.Source) !void {
+        try self.ssaLoad(source);
+        try self.emit(&.{ 0x48, 0x89 });
+        try self.memSlot(0, 7, base + @as(u32, @intCast(i)) * @sizeOf(V));
+    }
+    pub fn freshValue(self: *Assembler) !void {
+        try self.emit(&.{ 0x48, 0x89, 0xf8, 0x4c, 0x09, 0xf0 }); // mov rax,rdi; or rax,r14
     }
 
-    fn placeRecord(self: *Assembler, comptime small: bool, fail: *std.ArrayList(u32)) !void {
-        try self.takeSlot(if (small) "pairs" else "objects", fail);
-        const model = Object{ .header = .{ .kind = .object, .storage = if (small) .pair else .record }, .proto = V.nil, .data = .{ .ordinary = undefined } };
+    /// The receiver of a constructor whose body is part of the region. The
+    /// target guard proved the closure. Its prototype slot is live.
+    pub fn ssaReceiverRecord(self: *Assembler, live: u16, plan: *constructs.Inline, address: usize, misses: *std.ArrayList(u32)) !void {
+        const table = if (self.hooks.engine) |vm| (if (vm.heap.budget == null and !vm.options.profile) vm.heap.shapes_table else null) else null;
+        if (table == null or self.hooks.counters == null or self.hooks.tier_controls) return self.ssaLeaf(live, @intFromPtr(plan), address, misses);
+        const slot = @offsetOf(constructs.Program, "prototype");
+        var local: std.ArrayList(u32) = .empty;
+        defer local.deinit(self.allocator);
+        try self.pendingCollection(&local);
+        try self.ssaLoad(plan.callee);
+        try self.ssaPoint(&plan.program.instance);
+        try self.untag(0);
+        try self.emit(&.{ 0x48, 0x83 });
+        try self.memSlot(7, 0, Object.items_offset + @offsetOf(std.ArrayList(V), "items") + sliceOffset([]V, "len"));
+        try self.imm(u8, 0);
+        try self.missIf(&local, 0x85);
+        try self.emit(&.{0x83}); // An unstamped slot proves nothing.
+        try self.memSlot(7, 6, slot + @offsetOf(constructs.Slot, "revision"));
+        try self.imm(u8, 0);
+        try self.missIf(&local, 0x84);
+        try self.guardRevision(0, slot + @offsetOf(constructs.Slot, "revision"), &local);
+        try self.cacheLoad(1, slot + @offsetOf(constructs.Slot, "address"));
+        try self.emit(&.{ 0x48, 0x8b, 0x01, 0x48, 0x89, 0xc2 }); // rax = rdx = prototype
+        try self.objectResult(&local);
+        try self.freshPoint(&table.?.root);
+        try self.freshSlot(.receiver, &local);
+        try self.freshValue();
+        const end = try self.branch(&.{0xe9});
+        for (local.items) |at| self.resolveCall(at);
+        try self.ssaLeaf(live, @intFromPtr(plan), address, misses);
+        self.resolveCall(end);
+    }
+
+    fn placeRecord(self: *Assembler, comptime kind: Fresh, fail: *std.ArrayList(u32)) !void {
+        try self.takeSlot(comptime kind.pool(), fail);
+        const model = kind.model();
         const h = @offsetOf(Object, "header");
         const a = @offsetOf(Object, "array_flags");
         comptime {
@@ -2757,17 +2787,62 @@ pub const Assembler = struct {
         try self.memSlot(7, 0, @offsetOf(Object, "realm"));
         try self.emit(&.{ 0x48, 0x89 });
         try self.memSlot(2, 0, @offsetOf(Object, "proto"));
-        try self.emit(&.{ 0x48, 0x89, 0xf1 }); // mov rcx,rsi
-        try self.emit(&.{ 0x48, 0x89 });
-        try self.memSlot(1, 0, @offsetOf(Object, "props") + @offsetOf(memory_layout.Properties, "layout"));
-        try self.emit(&.{ 0x48, 0x8d });
-        try self.memSlot(2, 0, Object.payloadOffset(.ordinary));
-        try self.emit(&.{ 0x48, 0x89 });
-        try self.memSlot(2, 0, @offsetOf(Object, "props") + @offsetOf(memory_layout.Properties, "storage"));
-        try self.emit(&.{0x8b});
-        try self.memSlot(1, 1, @offsetOf(RecordLayout, "id"));
-        try self.emit(&.{0x89});
-        try self.memSlot(1, 0, @offsetOf(Object, "shape"));
+        const layout_at = @offsetOf(Object, "props") + @offsetOf(memory_layout.Properties, "layout");
+        const storage_at = @offsetOf(Object, "props") + @offsetOf(memory_layout.Properties, "storage");
+        if (kind == .array) {
+            // RSI is the length. All elements fit in the object.
+            const list = Object.items_offset + @offsetOf(std.ArrayList(V), "items");
+            try self.heapPlace(&.{ 0x49, 0x8b, 0x8f }, "shapes_table");
+            try self.emit(&.{ 0x48, 0x81, 0xc1 });
+            try self.imm(u32, @offsetOf(@import("shapes.zig").Table, "array_root"));
+            try self.emit(&.{ 0x48, 0x89 });
+            try self.memSlot(1, 0, layout_at);
+            try self.emit(&.{ 0x48, 0x8d });
+            try self.memSlot(2, 0, Object.local_offset);
+            inline for (.{ storage_at, list + sliceOffset([]V, "ptr") }) |at| {
+                try self.emit(&.{ 0x48, 0x89 });
+                try self.memSlot(2, 0, at);
+            }
+            try self.emit(&.{ 0x48, 0x89 });
+            try self.memSlot(6, 0, list + sliceOffset([]V, "len"));
+            try self.emit(&.{0x89});
+            try self.memSlot(6, 0, Object.lengthOffset());
+            try self.emit(&.{ 0x48, 0xc7 });
+            try self.memSlot(0, 0, Object.items_offset + @offsetOf(std.ArrayList(V), "capacity"));
+            try self.imm(u32, @import("shapes.zig").inline_count);
+            if (comptime Fresh.listLock()) |lock| {
+                try self.emit(&.{ 0x48, 0xc7 });
+                try self.memSlot(0, 0, lock);
+                try self.imm(u32, 0);
+            }
+            try self.emit(&.{0xc6});
+            try self.memSlot(0, 0, Object.elementsOffset());
+            try self.imm(u8, @backingInt(model.data.array.elements));
+            try self.emit(&.{0xc7});
+            try self.memSlot(0, 0, @offsetOf(Object, "shape"));
+            try self.imm(u32, @import("shapes.zig").array);
+        } else if (comptime kind.deferred()) {
+            try self.emit(&.{ 0x48, 0xc7 });
+            try self.memSlot(0, 0, layout_at);
+            try self.imm(u32, 0);
+            try self.emit(&.{ 0x48, 0x89 });
+            try self.memSlot(6, 0, storage_at);
+            try self.emit(&.{0xc7});
+            try self.memSlot(0, 0, @offsetOf(Object, "shape"));
+            try self.imm(u32, model.shape);
+        } else {
+            try self.emit(&.{ 0x48, 0x89, 0xf1 }); // mov rcx,rsi
+            try self.emit(&.{ 0x48, 0x89 });
+            try self.memSlot(1, 0, @offsetOf(Object, "props") + @offsetOf(memory_layout.Properties, "layout"));
+            try self.emit(&.{ 0x48, 0x8d });
+            try self.memSlot(2, 0, Object.payloadOffset(.ordinary));
+            try self.emit(&.{ 0x48, 0x89 });
+            try self.memSlot(2, 0, @offsetOf(Object, "props") + @offsetOf(memory_layout.Properties, "storage"));
+            try self.emit(&.{0x8b});
+            try self.memSlot(1, 1, @offsetOf(RecordLayout, "id"));
+            try self.emit(&.{0x89});
+            try self.memSlot(1, 0, @offsetOf(Object, "shape"));
+        }
         try self.emit(&.{0xc7});
         try self.memSlot(0, 0, a);
         try self.emit(std.mem.asBytes(&model)[a .. a + 4]);
@@ -2802,12 +2877,7 @@ pub const Assembler = struct {
         try self.missIf(&local, 0x82);
         try self.emit(&.{ 0x48, 0x89, 0xc7 });
         for (0..p.count) |i| {
-            const source: recovery.Source = switch (plan.fields) {
-                .registers => |reg| .{ .input = reg + @as(bc.Index, @intCast(i)) },
-                .constants => |v| .{ .literal = v[i] },
-                .mapped => |v| v[i],
-                .spills => |slot| .{ .spill = slot + @as(u16, @intCast(i)) },
-            };
+            const source = plan.fields.at(i);
             const off = Object.payloadOffset(.ordinary) + @as(u32, @intCast(i)) * 8;
             if (source == .spill and source.spill < lowering.registers)
                 try self.fieldRegister(@intCast(source.spill), 7, off, true)
@@ -5954,8 +6024,7 @@ pub const Assembler = struct {
             try as.checkPrototype(i == 1);
         }
         if (as.records[0] != 0 or as.records[1] != 0) try as.allocateRecord();
-        if (as.literal_calls[0] != 0) try as.literalReceiver(false);
-        if (as.literal_calls[1] != 0) try as.literalReceiver(true);
+        inline for (@typeInfo(Fresh).@"enum".field_names, 0..) |name, i| if (as.fresh[i] != 0) try as.allocateFresh(@field(Fresh, name));
         for (as.word_overflow, 0..) |head, src| {
             if (head == 0) continue;
             as.bindChain(head);

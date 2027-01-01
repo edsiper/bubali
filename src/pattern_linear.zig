@@ -194,7 +194,7 @@ const Builder = struct {
 };
 
 pub fn compile(a: Allocator, pattern: *const re.Program, looks: []Look, captures: bool) Error!*const Program {
-    var temp = std.heap.ArenaAllocator.init(a);
+    var temp = @import("arena.zig").init(a);
     defer temp.deinit();
     var b = Builder{ .a = a, .scratch = temp.allocator() };
     const accept = try b.append(.accept, 0);
@@ -272,7 +272,7 @@ pub const Program = struct {
     pub fn search(p: *const Program, a: Allocator, s: []const u8, start: usize, sticky: bool, meter: ?Meter) RunError!?[]const usize {
         const size = p.slots + p.looks.len;
         const result = try a.alloc(usize, size);
-        var arena = std.heap.ArenaAllocator.init(a);
+        var arena = @import("arena.zig").init(a);
         defer arena.deinit();
         const scratch = arena.allocator();
         const stride = s.len / 8 + 1;

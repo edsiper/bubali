@@ -1,4 +1,5 @@
 const std = @import("std");
+const Arena = @import("arena.zig");
 const bc = @import("bytecode.zig");
 const compiler = @import("compiler.zig");
 const lex = @import("lexer.zig");
@@ -509,7 +510,7 @@ pub const NativeRoots = struct {
 /// can reset the scratch arena, so keep the caller's allocations separate.
 pub const CallbackScope = struct {
     roots: NativeRoots,
-    saved: ?std.heap.ArenaAllocator = null,
+    saved: ?Arena = null,
 
     pub fn enter(scope: *CallbackScope, vm: *Engine) void {
         std.debug.assert(vm.gc_block == 1);
@@ -752,11 +753,11 @@ pub const Engine = struct {
     wasm_run: ?*@import("wasm/run.zig") = null,
     formatting_stack: bool = false,
     stack_targets: V = V.undef,
-    storage: std.heap.ArenaAllocator,
-    scratch: std.heap.ArenaAllocator,
+    storage: Arena,
+    scratch: Arena,
     scratch_used: bool = false,
-    emission_scratch: std.heap.ArenaAllocator.State = .init,
-    inline_scratch: std.heap.ArenaAllocator.State = .init,
+    emission_scratch: Arena.State = .init,
+    inline_scratch: Arena.State = .init,
     syntax: @import("syntax_arena.zig"),
     programs: std.ArrayList(*bc.Code) = .empty,
     filenames: std.StringHashMapUnmanaged(void) = .empty,
@@ -872,7 +873,7 @@ pub const Engine = struct {
 
     pub fn init(a: Allocator, options: Options) Error!Engine {
         if (!bc.supported and (options.jit == .baseline or options.jit == .optimized)) return error.JitUnavailable;
-        var storage = std.heap.ArenaAllocator.init(a);
+        var storage = Arena.init(a);
         // The engine is returned by value. Keep the shared flags at a
         // stable address alongside the first realm.
         const root = try storage.allocator().create(struct { home: Realm, protectors: Protectors, remembered: memory.Remembered, budget: Budget });
@@ -1389,7 +1390,7 @@ pub const Engine = struct {
 
     /// Move the successfully compiled source unit into the collector. Nested
     /// function bodies and their inline caches share the same arena.
-    pub fn adopt(vm: *Engine, arena: *std.heap.ArenaAllocator, code: *bc.Code, parent: ?*bc.Program) Error!void {
+    pub fn adopt(vm: *Engine, arena: *Arena, code: *bc.Code, parent: ?*bc.Program) Error!void {
         defer vm.resetSyntax();
         const a = arena.allocator();
         const unit = try a.create(bc.Program);
@@ -1475,7 +1476,7 @@ pub const Engine = struct {
 
     /// Storage for a program, used to read a source file that compileIn()
     /// keeps without another copy.
-    pub fn programArena(vm: *Engine) std.heap.ArenaAllocator {
+    pub fn programArena(vm: *Engine) Arena {
         return .init(vm.heap.programAllocator());
     }
 
@@ -1521,11 +1522,11 @@ pub const Engine = struct {
 
     /// Compile a source allocated from programArena(). The program takes over
     /// the arena's memory if this succeeds. The caller still calls deinit().
-    pub fn compileIn(vm: *Engine, arena: *std.heap.ArenaAllocator, source: Name, filename: Name) Error!*bc.Code {
+    pub fn compileIn(vm: *Engine, arena: *Arena, source: Name, filename: Name) Error!*bc.Code {
         return vm.compileScript(arena, source, filename) catch |err| vm.allocationError(err);
     }
 
-    fn compileScript(vm: *Engine, arena: *std.heap.ArenaAllocator, source: Name, filename: Name) Error!*bc.Code {
+    fn compileScript(vm: *Engine, arena: *Arena, source: Name, filename: Name) Error!*bc.Code {
         const a = arena.allocator();
         vm.filename = vm.filenames.getKey(filename) orelse blk: {
             const path = try vm.storage.allocator().dupe(u8, filename);
@@ -1851,8 +1852,6 @@ pub const Engine = struct {
         if (timer) |*t| t.finish("trace_ns");
         heap.reclaim();
         if (!minor) vm.regexp_cache.dropIdle();
-        // An explicit full collection also asks for memory back now.
-        if (explicit and !minor) vm.releaseIdleMemory();
         var i: usize = 0;
         while (i < vm.programs.items.len) {
             const unit = vm.programs.items[i].owner.?;
@@ -1861,6 +1860,8 @@ pub const Engine = struct {
                 i += 1;
             } else vm.freeProgram(vm.programs.swapRemove(i));
         }
+        // An explicit full collection also asks for memory back now.
+        if (explicit and !minor) vm.releaseIdleMemory();
         if (heap.budget) |b| b.schedule();
         if (timer) |*t| t.complete(vm);
     }

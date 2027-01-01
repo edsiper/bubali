@@ -43,7 +43,9 @@ test {
     _ = @import("jit_inline_loops_test.zig");
     _ = @import("jit_inline_objects_test.zig");
     _ = @import("jit_inline_values_test.zig");
+    _ = @import("arena.zig");
     _ = @import("jit_literal.zig");
+    _ = @import("jit_literal_test.zig");
     _ = @import("jit_pattern.zig");
     _ = @import("jit_rows.zig");
     _ = @import("pattern_first.zig");

@@ -2,6 +2,7 @@
 //! literals owned by the program. All other references must be reachable
 //! through the VM roots at a safepoint.
 const std = @import("std");
+const builtin = @import("builtin");
 const wasm = @import("wasm/store.zig");
 const val = @import("value.zig");
 const bc = @import("bytecode.zig");
@@ -1027,6 +1028,11 @@ pub const Object = struct {
     // offsets. Private state follows all the inline fields.
     pub const internal_items_offset = @offsetOf(Internal, "vector") - @offsetOf(Internal, "base") - @offsetOf(Wide, "object");
     pub const items_offset = @offsetOf(Indexed, "vector") - @offsetOf(Indexed, "object");
+    /// The embedded elements of a short array.
+    pub const local_offset = local: {
+        std.debug.assert(@offsetOf(ShortArray, "base") == 0 and @offsetOf(Indexed, "object") == 0);
+        break :local @offsetOf(ShortArray, "local");
+    };
 
     // Use the enclosing allocation to span the payload and the
     // adjacent tail. Never index a two-element array beyond its bound.
@@ -2036,7 +2042,12 @@ pub const Heap = struct {
         if (self.shapes_table) |table| table.deinit(self.payloadAllocator());
     }
 
+    /// In tests, the number of times the runtime prepared an allocation.
+    /// Records and arrays from machine code do not count.
+    pub threadlocal var runtime_allocations: if (builtin.is_test) usize else u0 = 0;
+
     inline fn reserve(self: *Heap, n: usize) !void {
+        if (builtin.is_test) runtime_allocations += n;
         if (n > self.members.len - self.live) try self.grow(n);
     }
 

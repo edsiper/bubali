@@ -98,7 +98,7 @@ pub fn compile(vm: *VM, src: Name, filename: Name) Error!*bc.Code {
     vm.freshDiagnostic();
     const m = try a.create(Module);
     m.* = .{ .filename = key };
-    var arena = std.heap.ArenaAllocator.init(vm.heap.programAllocator());
+    var arena = @import("arena.zig").init(vm.heap.programAllocator());
     defer arena.deinit();
     const unit = arena.allocator();
     const code = compiler.compileModule(vm.syntax.allocator(), unit, try unit.dupe(u8, src), m, &vm.diagnostic, vm.options.dialect, .v3) catch |err| {

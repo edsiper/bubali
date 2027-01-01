@@ -185,7 +185,7 @@ fn loadUnit(p: *Programs, vm: *VM, r: *Reader) Error!void {
     const layout: bc.Code.Layout = if (r.format == 2) .v2 else try r.read(bc.Code.Layout);
     const persistent = vm.storage.allocator();
     const filename = try persistent.dupe(u8, try r.bytes());
-    var arena: std.heap.ArenaAllocator = .init(vm.heap.programAllocator());
+    var arena: @import("../arena.zig") = .init(vm.heap.programAllocator());
     defer arena.deinit();
     const a = arena.allocator();
     const source = try a.dupe(u8, try r.bytes());

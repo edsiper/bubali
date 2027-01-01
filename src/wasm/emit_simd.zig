@@ -951,7 +951,7 @@ test "native SIMD operations agree with scalar lanes on arbitrary bits" {
     if (comptime !@import("../bytecode.zig").supported) return error.SkipZigTest;
     const std = @import("std");
     const Entry = *const fn ([*]Raw, [*]u8, usize) callconv(.c) u32;
-    var m = w.Module{ .arena = std.heap.ArenaAllocator.init(std.testing.allocator), .source = "" };
+    var m = w.Module{ .arena = .init(std.testing.allocator), .source = "" };
     defer m.arena.deinit();
     var prng = std.Random.DefaultPrng.init(0xca9134587);
     const rng = prng.random();

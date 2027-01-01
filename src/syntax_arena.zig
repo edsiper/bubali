@@ -7,7 +7,7 @@ const Allocator = std.mem.Allocator;
 const Alignment = std.mem.Alignment;
 const SyntaxArena = @This();
 
-arena: std.heap.ArenaAllocator,
+arena: @import("arena.zig"),
 blocks: ?*Block = null,
 
 const large = 128 * 1024;
@@ -131,7 +131,7 @@ test "large blocks grow, shrink and are returned one by one" {
         try std.testing.expectEqual(149_999 * 0, lists[0].items[149_999]);
         const aligned = try a.alignedAlloc(u8, .fromByteUnits(4096), large);
         try std.testing.expect(std.mem.isAligned(@intFromPtr(aligned.ptr), 4096));
-        var nested = std.heap.ArenaAllocator.init(a);
+        var nested = @import("arena.zig").init(a);
         for (0..200) |_| _ = try nested.allocator().alloc(u8, 5000);
         nested.deinit();
         arena.reset(4096);

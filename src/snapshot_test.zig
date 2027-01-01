@@ -492,7 +492,7 @@ test "version two snapshots can resume alongside newly compiled programs" {
         \\function unused(a,b) { "use strict"; return arguments[0]+b; }
         \\const g=older(1,2); g.next().value;
     ;
-    var arena = std.heap.ArenaAllocator.init(vm.heap.programAllocator());
+    var arena = @import("arena.zig").init(vm.heap.programAllocator());
     defer arena.deinit();
     const code = try @import("compiler.zig").compileScript(vm.syntax.allocator(), arena.allocator(), source, filename, &vm.diagnostic, false, options.dialect, false, .v2);
     try vm.adopt(&arena, code, null);
