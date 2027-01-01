@@ -20,7 +20,7 @@ pub const max_fields = 128;
 pub const computed_limit = 19;
 const indexed_at = 24;
 const max_shapes = 64 * 1024;
-const variant_start = (1 << 17) + 8;
+pub const variant_start = (1 << 17) + 8;
 const max_variants = 16384;
 
 // Fixed-name caches reserve the largest 24-bit shape ID for empty slots.
@@ -317,7 +317,7 @@ pub const Layout = struct {
 // These layouts share property metadata and the same tagged GC slots.
 pub const Family = struct {
     pub const Kind = enum(u2) { integer, number, other, mixed };
-    const start: u32 = 1 << 18;
+    pub const start: u32 = 1 << 18;
     pub const limit = 8192;
     base: *Layout,
     current: *Layout,

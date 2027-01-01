@@ -119,6 +119,7 @@ pub const CallSite = packed struct(u64) {
 pub const ArrayRegion = extern struct { address: usize = 0, length: usize = 0 };
 pub const Hooks = struct {
     engine: ?*@import("vm.zig").Engine = null,
+    copied: ?*const @import("jit_background.zig").Job = null,
     inline_counters: bool = true,
     /// Offset of the pointer to the first register in the VM frame.
     regs: u32,
@@ -211,7 +212,7 @@ pub const Hooks = struct {
 };
 
 const Assembler = if (builtin.cpu.arch == .aarch64) @import("jit_arm64.zig").Assembler else @import("jit_x64.zig").Assembler;
-const Error = error{ OutOfMemory, CodeTooLarge, InvalidBranch, Unavailable };
+pub const Error = error{ OutOfMemory, CodeTooLarge, InvalidBranch, Unavailable };
 extern fn __clear_cache(start: usize, end: usize) callconv(.c) void;
 
 // A sort can reuse a frame for (x, y) => fn(x, y, ...captures).
@@ -375,14 +376,14 @@ pub fn compile(a: Allocator, code: *const bc.Code, tier: bc.Tier, hooks: *const 
                 if (hooks.span_loop != null and !hooks.tier_controls and hooks.engine != null) {
                     if (StringMap.analyze(code, ins.a, @intCast(i))) |map| {
                         const storage = try @import("jit_resume.zig").Storage.ensure(a, &inline_data);
-                        const plan = try storage.arena.allocator().create(StringMap);
+                        const plan = try storage.owned().create(StringMap);
                         plan.* = map;
                         try span_plans.put(temp, ins.a, .{ .tail = @intCast(i), .op = .{ .string_map = plan } });
                         continue;
                     }
                     if (rows.Plan.analyze(code, ins.a, @intCast(i))) |row| {
                         const storage = try @import("jit_resume.zig").Storage.ensure(a, &inline_data);
-                        const r = try storage.arena.allocator().create(rows.Program);
+                        const r = try storage.owned().create(rows.Program);
                         r.* = .{ .plan = row };
                         try span_plans.put(temp, ins.a, .{ .tail = @intCast(i), .op = .{ .rows = r } });
                         continue;
@@ -518,7 +519,7 @@ pub fn compile(a: Allocator, code: *const bc.Code, tier: bc.Tier, hooks: *const 
         const plan = Params.captured(code, joins) orelse break :blk null;
         const pc = Callback.capture(code, plan.end) orelse break :blk null;
         const storage = try @import("jit_resume.zig").Storage.ensure(a, &inline_data);
-        const slot = try storage.arena.allocator().create(Callback);
+        const slot = try storage.owned().create(Callback);
         slot.* = .{ .pc = pc, .make = hooks.stubs[@backingInt(bc.Op.closure)] };
         break :blk .{ .end = plan.end, .slot = slot };
     };
@@ -706,7 +707,7 @@ pub fn compile(a: Allocator, code: *const bc.Code, tier: bc.Tier, hooks: *const 
                 const graph = try @import("jit_inline.zig").Graph.analyzeWithLocals(inline_arena.allocator(), code, pc + 1, call, hooks.engine.?, locals) orelse break :attempt;
                 if (!Callback.allowed(&graph, ins.a)) break :attempt;
                 const storage = try @import("jit_resume.zig").Storage.ensure(a, &inline_data);
-                const slot = if (captured) |plan| plan.slot else try storage.arena.allocator().create(Callback);
+                const slot = if (captured) |plan| plan.slot else try storage.owned().create(Callback);
                 if (captured != null) std.debug.assert(slot.pc == pc);
                 slot.* = .{ .pc = pc, .make = hooks.stubs[@backingInt(bc.Op.closure)] };
                 try as.programCall(slot, &Callback.acquire);
@@ -1328,7 +1329,7 @@ pub fn compile(a: Allocator, code: *const bc.Code, tier: bc.Tier, hooks: *const 
                         };
                     }
                     if (previous != null and hooks.engine != null) {
-                        if (equality.nullCapture(hooks.engine.?, code, ins, previous.?)) |slot| {
+                        if (equality.nullCapture(hooks.engine.?, code, pc, ins, previous.?)) |slot| {
                             try as.capturedNull(ins, pc, slot, branch);
                             if (branch != null) try branches.append(temp, pc + 1);
                             known[ins.a] = false;

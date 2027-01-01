@@ -63,7 +63,8 @@ pub const Assembler = struct {
 
     noinline fn imm(self: *Assembler, comptime T: type, val: T) !void {
         var buf: [@sizeOf(T)]u8 = undefined;
-        std.mem.writeInt(T, &buf, val, .little);
+        const word = if (T == u64) (if (self.hooks.copied) |job| job.translate(val) else val) else val;
+        std.mem.writeInt(T, &buf, word, .little);
         try self.emit(&buf);
     }
 
@@ -6883,7 +6884,8 @@ pub const Assembler = struct {
 };
 
 test "loading helper addresses preserves bit 31 and the upper half of rax" {
-    var as = Assembler{ .allocator = std.testing.allocator, .hooks = undefined };
+    const hooks = Hooks{ .regs = 0, .stubs = undefined, .deopt = undefined };
+    var as = Assembler{ .allocator = std.testing.allocator, .hooks = &hooks };
     defer as.bytes.deinit(as.allocator);
     try as.immRax(0xffff_ffff);
     try as.immRax(0x1_0000_0000);
@@ -6894,7 +6896,8 @@ test "loading helper addresses preserves bit 31 and the upper half of rax" {
 }
 
 test "SSA spill addresses at zero and the signed byte boundary" {
-    var as = Assembler{ .allocator = std.testing.allocator, .hooks = undefined };
+    const hooks = Hooks{ .regs = 0, .stubs = undefined, .deopt = undefined };
+    var as = Assembler{ .allocator = std.testing.allocator, .hooks = &hooks };
     defer as.bytes.deinit(as.allocator);
     try as.stackSlot(0x10, 0, 4);
     try as.stackSlot(0x10, 15, 15);

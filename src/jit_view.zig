@@ -68,6 +68,7 @@ pub fn feedsField(code: *const bc.Code, pc: bc.Index, joins: []const bool) bool 
 }
 
 pub fn observe(vm: *VM, code: *const bc.Code, pc: bc.Index, a: std.mem.Allocator, dependencies: *std.ArrayList(u32)) !?Guard {
+    if (vm.copied) |job| return job.viewGuard(pc, a, dependencies);
     const ins = code.insts[pc];
     if (ins.feedback == .generic or ins.d != bc.none) return null;
     const base = if (ins.op == .get) ins.b else ins.a;
@@ -80,6 +81,7 @@ pub fn observe(vm: *VM, code: *const bc.Code, pc: bc.Index, a: std.mem.Allocator
 }
 
 pub fn dataView(vm: *VM, code: *const bc.Code, pc: bc.Index, a: std.mem.Allocator, dependencies: *std.ArrayList(u32)) !?Guard {
+    if (vm.copied) |job| return job.viewGuard(pc, a, dependencies);
     const value = global(vm, code, pc, code.insts[pc].c) orelse return null;
     if (!value.isObject()) return null;
     const obj = mem.Object.from(value);
@@ -119,6 +121,7 @@ fn invalidate(vm: *VM, code: *bc.Code, id: u32) void {
 /// checks detachment on every access until its last active frame returns.
 pub fn detached(vm: *VM, buf: *mem.Buffer) void {
     if (buf.watch_id == 0) return;
+    vm.detached_buffers += 1;
     for (vm.programs.items) |code| invalidate(vm, code, buf.watch_id);
     buf.watch_id = 0;
 }

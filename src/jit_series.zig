@@ -426,7 +426,7 @@ pub const Inline = struct {
         var body: loop.Plan = undefined;
         const plan = analyze(site, &body) orelse return false;
         const storage = try @import("jit_resume.zig").Storage.ensure(a, data);
-        const local = try storage.arena.allocator().create(Inline);
+        const local = try storage.owned().create(Inline);
         local.* = plan;
         try local.emit(&body, backend, site, success);
         try storage.series.append(storage.arena.allocator(), &local.program);
@@ -513,7 +513,7 @@ pub const Reduction = struct {
 
     pub fn emit(r: *const Reduction, backend: anytype, storage: *recovery.Storage, inputs: [3]recovery.Source, live: u16, failures: *std.ArrayList(u32)) !void {
         const a = storage.arena.allocator();
-        const call = try a.create(Nested);
+        const call = try storage.owned().create(Nested);
         call.* = .{ .plan = r.plan, .inputs = inputs };
         try backend.ssaLeaf(live, @intFromPtr(call), @intFromPtr(&Nested.run), failures);
         const skip = try backend.decisionJump();

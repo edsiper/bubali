@@ -86,7 +86,7 @@ pub const Cache = struct {
 
     /// Native transitions can outlive feedback changes. Keep a private
     /// copy of the active entries in the image's arena.
-    pub fn snapshot(cache: *const Cache, a: std.mem.Allocator) !Cache {
+    pub fn snapshot(cache: *const Cache, a: anytype) !Cache {
         var copy = cache.*;
         copy.entries = try a.dupe(Path, cache.entries[0..cache.count]);
         return copy;

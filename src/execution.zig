@@ -603,6 +603,21 @@ pub noinline fn deoptAfter(f: *Frame) bc.Status {
     return .deopt;
 }
 
+pub fn compilerHooks(vm: *VM, tier: bc.Tier) jit.Hooks {
+    var native_hooks = hooks(vm.options.profile);
+    native_hooks.engine = vm;
+    native_hooks.tier_controls = vm.options.dialect.native_syntax;
+    native_hooks.inline_counters = vm.options.inline_counters;
+    if (tier == .optimized and !vm.options.profile) {
+        native_hooks.stubs[@backingInt(bc.Op.call)] = if (vm.metered()) meteredCallStub else fastCallStub;
+        native_hooks.known_call = knownCallStub;
+        native_hooks.arrow_call = arrowCallStub;
+        native_hooks.transfer_call = transferCallStub;
+        native_hooks.polymorphic_call = polymorphicCallStub;
+    }
+    return native_hooks;
+}
+
 noinline fn image(f: *Frame, tier: bc.Tier) Error!?*const bc.Image {
     const vm = f.vm;
     const code = f.code;
@@ -646,18 +661,9 @@ noinline fn image(f: *Frame, tier: bc.Tier) Error!?*const bc.Image {
         code.deferred_exits += 1;
         return null;
     }
-    var native_hooks = hooks(vm.options.profile);
-    native_hooks.engine = vm;
-    native_hooks.tier_controls = vm.options.dialect.native_syntax;
-    native_hooks.inline_counters = vm.options.inline_counters;
-    if (tier == .optimized and !vm.options.profile) {
-        native_hooks.stubs[@backingInt(bc.Op.call)] = if (vm.metered()) meteredCallStub else fastCallStub;
-        native_hooks.known_call = knownCallStub;
-        native_hooks.arrow_call = arrowCallStub;
-        native_hooks.transfer_call = transferCallStub;
-        native_hooks.polymorphic_call = polymorphicCallStub;
-    }
-    const img = jit.compile(vm.a, code, tier, &native_hooks) catch |err| {
+    const native_hooks = compilerHooks(vm, tier);
+    const checked = if (tier == .optimized and vm.options.jit_background == .check) @import("jit_background.zig").Check.run(vm, code, &native_hooks) else null;
+    const img = (checked orelse jit.compile(vm.a, code, tier, &native_hooks)) catch |err| {
         if (err == error.OutOfMemory) {
             // Native code is optional. Keep interpreting if only the heap
             // limit stands in the way of compiling this function.
@@ -671,6 +677,13 @@ noinline fn image(f: *Frame, tier: bc.Tier) Error!?*const bc.Image {
         if (vm.options.trace_jit) std.debug.print("[jit] interpreter fallback for {s} ({t})\n", .{ code.name, err });
         return null;
     };
+    return try install(vm, code, tier, img);
+}
+
+/// Publish a compiled image as the entry point of its tier.
+pub fn install(vm: *VM, code: *bc.Code, tier: bc.Tier, img: bc.Image) error{OutOfMemory}!*bc.Image {
+    const slot = if (tier == .baseline) &code.baseline else &code.optimized;
+    std.debug.assert(slot.* == null);
     errdefer img.deinit(vm.a);
     const entry = try vm.a.create(bc.Image);
     entry.* = img;
@@ -697,6 +710,13 @@ noinline fn image(f: *Frame, tier: bc.Tier) Error!?*const bc.Image {
 }
 
 fn hot(vm: *VM, code: *bc.Code) bool {
+    if (!hotNow(vm, code)) return false;
+    if (vm.options.jit_background == .on and (code.optimized == null or code.tiering.invalidated))
+        return @import("jit_background.zig").ready(vm, code);
+    return true;
+}
+
+fn hotNow(vm: *VM, code: *bc.Code) bool {
     if (code.tiering.request == .never or code.tiering.retire_image) return false;
     return atThreshold(vm, code);
 }
@@ -735,7 +755,7 @@ pub fn arrayCallback(vm: *VM, source: V, len: usize, callback: V, mode: Callback
     const fun = Object.from(callback);
     if (fun.realm != vm.realm) return null;
     const code = fun.functionCode() orelse return null;
-    if (!hot(vm, code) or code.tiering.request != .normal) return null;
+    if (!hotNow(vm, code) or code.tiering.request != .normal) return null;
     const reduce = mode == .reduce;
     const items = array.itemSlice()[0..len];
     const from: usize = @intFromBool(reduce and initial.is(V.empty));
@@ -2376,7 +2396,7 @@ noinline fn forwardingCandidate(site: bc.Inst) bool {
         @import("jit_array_wrapper.zig").analyze(site) != null;
 }
 
-noinline fn inlineCandidate(site: bc.Inst) bool {
+pub noinline fn inlineCandidate(site: bc.Inst) bool {
     if (site.op == .construct and @import("jit_construct.zig").composed(site, null)) return true;
     return @import("jit_loop.zig").Plan.function(site) != null or @import("jit_decision.zig").Plan.analyze(site) != null or forwardingCandidate(site);
 }

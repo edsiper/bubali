@@ -181,7 +181,7 @@ pub const Plan = struct {
         }
         // The emitted guard outlives the compiler's temporary plans.
         const data = try @import("jit_resume.zig").Storage.ensure(owner, storage);
-        p.tail_guard = try data.arena.allocator().create(TailGuard);
+        p.tail_guard = try data.owned().create(TailGuard);
         p.tail_guard.?.* = proof;
         return p;
     }

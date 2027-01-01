@@ -14,7 +14,7 @@ const Allocator = std.mem.Allocator;
 const V = bc.Value;
 const Name = memory.Name;
 const Object = memory.Object;
-const Protectors = @import("protectors.zig").State;
+pub const Protectors = @import("protectors.zig").State;
 
 pub const Error = error{ OutOfMemory, MemoryLimit, Exception, SyntaxError, WriteFailed, ExecutionLimit, Terminated, JitUnavailable };
 pub const HostFunction = *const fn (*Engine, V, []const V) Error!V;
@@ -33,6 +33,11 @@ pub const Options = struct {
     efficiency_mode: ?bool = null,
     battery_saver_mode: ?bool = null,
     trace_jit: bool = false,
+    /// Compile optimized code on helper threads. The engine allocator must
+    /// then be thread safe. Limits, profiling and workers use the ordinary
+    /// compiler. `check` compiles on the calling thread, both directly and
+    /// from a copy, and compares the machine code.
+    jit_background: enum { off, on, check } = .off,
     /// Emit instrumentation in machine code for per-operation hit counts.
     /// Compilation, GC, entry and side-exit counts are always collected.
     inline_counters: bool = true,
@@ -837,6 +842,15 @@ pub const Engine = struct {
     // A strict tail call can remove its caller from the JS stack while
     // an inline exit still has to return through that native activation.
     tail_roots: ?*const TailRoot = null,
+    /// Set only on the private engine that describes copied compiler inputs.
+    copied: ?*const @import("jit_background.zig").Job = null,
+    /// A background compilation with such a dependency is out of date
+    /// when one of these counts has changed.
+    detached_buffers: u64 = 0,
+    global_changes: u64 = 0,
+    copies: u32 = 0,
+    background: ?*@import("jit_background.zig").Background = null,
+    background_check: ?*@import("jit_background.zig").Check = null,
 
     pub const TailRoot = struct {
         frame: *Frame,
@@ -947,6 +961,8 @@ pub const Engine = struct {
     }
 
     pub fn deinit(vm: *Engine) void {
+        if (vm.background) |b| b.deinit(vm);
+        if (vm.background_check) |check| check.deinit(vm);
         vm.regexp_subject.deinit(vm.a);
         vm.wasm_scratch.deinit(vm.a);
         @import("shared.zig").shutdown(vm);
@@ -1435,6 +1451,7 @@ pub const Engine = struct {
     }
 
     fn freeProgram(vm: *Engine, code: *bc.Code) void {
+        if (vm.background) |b| b.cancel(code.owner.?);
         vm.characters.clear();
         if (vm.search_hint) |hint| hint.clear();
         for (&vm.text_regions) |*region| region.key = null;

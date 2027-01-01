@@ -136,6 +136,7 @@ const Runner = struct {
     counts: @import("agents.zig").Counts = .{},
     require_native: bool = false,
     baseline_first: bool = false,
+    background: bool = false,
     crashes: usize = 0,
     other: ?external.Options = null,
 
@@ -198,7 +199,7 @@ const Runner = struct {
         var output = Io.Writer.Allocating.init(a);
         defer output.deinit();
         var agents = @import("agents.zig").Pool{ .io = self.io };
-        var vm = try bubali.Engine.init(a, .{ .time_zone = self.time_zone, .host_data = &agents, .can_block = !contains(t.flags, "CanBlockIsFalse"), .jit = self.jit, .baseline_first = self.baseline_first, .inline_counters = self.inline_counters, .output = &output.writer, .io = self.io, .fuel = self.fuel, .gc_interval = self.gc_interval, .module_dir = self.test_dir });
+        var vm = try bubali.Engine.init(a, .{ .time_zone = self.time_zone, .host_data = &agents, .can_block = !contains(t.flags, "CanBlockIsFalse"), .jit = self.jit, .baseline_first = self.baseline_first, .jit_background = if (self.background) .on else .off, .inline_counters = self.inline_counters, .output = &output.writer, .io = self.io, .fuel = self.fuel, .gc_interval = self.gc_interval, .module_dir = self.test_dir });
         defer vm.deinit();
         defer {
             agents.deinit(&vm);
@@ -308,7 +309,7 @@ pub fn main(init: std.process.Init) !u8 {
     const a = init.arena.allocator();
     const args = try init.minimal.args.toSlice(a);
     if (args.len < 2) {
-        std.debug.print("Usage: zig build test262 -- PATH_TO_CHECKOUT [subtree ...] [--jit=auto|off|baseline|optimized] [--require-native] [--baseline-first] [--no-inline-counters] [--limit=N] [--skip=N] [--shard=I/N] [--exclude=PATH] [--fuel=N] [--gc-interval=N] [--verbose] [--rust=PATH | --v8=PATH --adapter=DIR [--proposals]] [--timeout=SECONDS]\n", .{});
+        std.debug.print("Usage: zig build test262 -- PATH_TO_CHECKOUT [subtree ...] [--jit=auto|off|baseline|optimized] [--require-native] [--baseline-first] [--jit-background] [--no-inline-counters] [--limit=N] [--skip=N] [--shard=I/N] [--exclude=PATH] [--fuel=N] [--gc-interval=N] [--verbose] [--rust=PATH | --v8=PATH --adapter=DIR [--proposals]] [--timeout=SECONDS]\n", .{});
         return 2;
     }
     const io = init.io;
@@ -337,6 +338,8 @@ pub fn main(init: std.process.Init) !u8 {
         if (eq(opt, "--no-inline-counters")) {
             runner.inline_counters = false;
             engine_flags = true;
+        } else if (eq(opt, "--jit-background")) {
+            runner.background = true;
         } else if (eq(opt, "--baseline-first")) {
             runner.baseline_first = true;
             engine_flags = true;

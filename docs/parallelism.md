@@ -1,6 +1,6 @@
 # What Bubali could run on other threads
 
-January 1, 2027. An analysis with private prototypes, at `7b0fd02`. None of the prototypes is in the source tree.
+January 1, 2027. An analysis with private prototypes, at `7b0fd02`. None of the prototypes is in the source tree. [Background compilation](background-jit.md) was built later from the design below.
 
 **82% of Bubali's elapsed time on the 15 applications is JavaScript execution**, which these threads cannot shorten. Compilation, garbage collection, parsing, startup and exit make up the rest. If all of them cost nothing, the elapsed time would drop from 1.84× to about 1.50× that of d8.
 

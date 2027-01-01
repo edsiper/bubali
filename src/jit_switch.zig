@@ -56,7 +56,7 @@ fn eql(x: V, y: V) bool {
     return if (x.isNumber() and y.isNumber()) x.asNum() == y.asNum() else x.is(y);
 }
 
-fn create(arena: std.mem.Allocator, count: usize) !*Table {
+fn create(arena: recovery.Storage.Owned, count: usize) !*Table {
     const table = try arena.create(Table);
     const size = std.math.ceilPowerOfTwoAssert(usize, count * 4);
     const indices = try arena.alloc(u8, size);
@@ -109,7 +109,7 @@ pub const Region = struct {
             return;
         }
         const saved = try recovery.Storage.ensure(a, storage);
-        const table = try create(saved.arena.allocator(), count);
+        const table = try create(saved.owned(), count);
         try as.switchTable(src, table, 0);
         for (0..count) |i| {
             const pc = r.start + 3 * i;
@@ -161,7 +161,7 @@ fn caseKey(s: ir.Step, next: ir.Step, values: []const recovery.Source) ?V {
     return if (eligible(key)) key else null;
 }
 
-pub noinline fn lower(as: anytype, g: *const ir.Graph, steps: []const ir.Step, arena: std.mem.Allocator) !usize {
+pub noinline fn lower(as: anytype, g: *const ir.Graph, steps: []const ir.Step, arena: recovery.Storage.Owned) !usize {
     if (steps.len < minimum * 2) return 0;
     const first = steps[0];
     const values = g.sources.items;
@@ -204,16 +204,16 @@ pub noinline fn lower(as: anytype, g: *const ir.Graph, steps: []const ir.Step, a
 }
 
 test "literal dispatch retains the first matching case and checks collisions" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
+    var storage = recovery.Storage{ .arena = .init(std.testing.allocator) };
+    defer storage.arena.deinit();
+    const a = storage.arena.allocator();
     const one = try V.literal(a, "abcd11MMMM11wxyz");
     const two = try V.literal(a, "abcd22MMMM22wxyz");
     const miss = try V.literal(a, "abcd33MMMM33wxyz");
     try std.testing.expectEqual(bits(one), bits(two));
     try std.testing.expectEqual(bits(one), bits(miss));
     const keys = [_]V{ one, V.num(-0.0), two, V.zero, V.nan, V.nil, V.no, one };
-    const table = try create(a, keys.len);
+    const table = try create(storage.owned(), keys.len);
     for (keys, 0..) |v, i| table.insert(i, v);
     const copy = try V.literal(a, one.bytes());
     try std.testing.expectEqual(0, table.choose(copy.bits));

@@ -96,7 +96,8 @@ pub const Assembler = struct {
         }
         self.bytes.appendSliceAssumeCapacity(&bytes);
     }
-    fn loadImm(self: *Assembler, r: u32, bits: u64) !void {
+    fn loadImm(self: *Assembler, r: u32, source: u64) !void {
+        const bits = if (self.hooks.copied) |job| job.translate(source) else source;
         var first = true;
         inline for (0..4) |lane| {
             const half: u32 = @truncate((bits >> (lane * 16)) & 65535);
@@ -5452,7 +5453,8 @@ pub const Assembler = struct {
 };
 
 test "SSA spill pairs preserve sparse live register offsets in both directions" {
-    var as = Assembler{ .allocator = std.testing.allocator, .hooks = undefined };
+    const hooks = Hooks{ .regs = 0, .stubs = undefined, .deopt = undefined };
+    var as = Assembler{ .allocator = std.testing.allocator, .hooks = &hooks };
     defer as.bytes.deinit(as.allocator);
     const mask = 0xc13; // d16, d17, d20, d26, d27
     try as.ssaTemps(mask, true);

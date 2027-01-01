@@ -255,6 +255,7 @@ pub const Fixed = struct {
 };
 
 pub fn fixed(vm: *rt.Engine, code: *const bc.Code, pc: bc.Index) ?Fixed {
+    if (vm.copied) |job| return job.element(pc);
     if (pc < 3) return null;
     const read_op = code.insts[pc];
     const index = code.insts[pc - 1];

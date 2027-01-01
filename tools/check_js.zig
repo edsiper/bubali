@@ -99,7 +99,7 @@ fn differential(a: Allocator, io: Io, exe: Name, options: []const Name) !u8 {
     }
     std.mem.sort(Name, files.items, {}, less);
     if (files.items.len == 0) return error.NoTests;
-    const tiers = [_]Name{ "--jit=off", "--jit=baseline", "--jit=auto", "--jit=optimized" };
+    const tiers = [_]Name{ "--jit=off", "--jit=baseline", "--jit=auto", "--jit-background", "--jit=optimized" };
     const shell = options.len == 2 and std.mem.eql(u8, options[1], "--d8");
     const other = options.len >= 2 and !shell;
     const rust = other and std.mem.startsWith(u8, options[1], "--rust=");

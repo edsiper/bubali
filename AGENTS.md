@@ -79,6 +79,16 @@ timing, so reproduce tier bugs with the default settings too.
   only after proving the recurrence and its conversion to 32 bits. Check
   seed signedness, pinned registers, unaligned views, full groups and
   scalar tails in [word reductions](tests/word-reductions.js).
+- With `--jit-background`, a compiler thread sees only the copy made by
+  `Job.capture` in `src/jit_background.zig` and immutable program data.
+  When the optimizer reads new engine state, copy it there. Allocate data
+  that machine code refers to with `Storage.owned`, which records its type
+  so that copied addresses become live ones. A new hook that retires an
+  installed image also needs a test in `Job.current`. Free a program only
+  after `Background.cancel`. Run the JS tests with
+  `--jit-background=check --jit-stats` in a debug build. It compares the
+  machine code with direct compilation. A `leaks` count that repeats
+  means that some output data was not recorded.
 - A sort can reuse a comparator frame only while a verified wrapper cannot
   run user code outside its guarded region. Cancel reuse before a miss
   resumes JavaScript or a comparison result needs conversion. Always finish
@@ -190,9 +200,10 @@ zig build embed -Doptimize=safe
   checks on `jit_supported`.
 - For observable behavior, add a deterministic top-level `tests/*.js` script
   with nonempty `print` output. `tools/check_js.zig` compares stdout byte for
-  byte across `off` (reference), `baseline`, `auto` and `optimized`. Warm the
+  byte across `off` (reference), `baseline`, `auto`, `--jit-background` and
+  `optimized`. Warm the
   path, then change a type, target or descriptor and check side effects.
-- For a V8 compatibility check across all four modes, run
+- For a V8 compatibility check across all five modes, run
   `zig build differential -Doptimize=fast -- /path/to/d8 --d8`.
   The final `--d8` changes the shell dialect and disables lazy compilation.
   Omit it to test Bubali's default dialect against d8.

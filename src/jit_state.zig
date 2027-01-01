@@ -63,6 +63,8 @@ const Root = struct {
 // receive prepared slots and a null register base.
 const Entry = *const fn (*State, ?[*]const V) callconv(.c) i32;
 pub const Program = struct {
+    // Only the first `count` roots are initialized.
+    pub const counted = .{ "roots", "count" };
     roots: [max_roots]Root = undefined,
     count: Id = 0,
     tail: Index,

@@ -38,6 +38,7 @@ fn invalidate(vm: *rt.Engine, realm: *rt.Realm, code: *bc.Code, key: ?[]const u8
 pub fn changed(vm: *rt.Engine, obj: *Object, key: ?[]const u8) void {
     const realm = obj.realm orelse return;
     if (!realm.bindings().is(obj.valueOf())) return;
+    vm.global_changes += 1;
     for (vm.programs.items) |code| invalidate(vm, realm, code, key);
 }
 
@@ -126,21 +127,24 @@ pub fn numeric(a: std.mem.Allocator, vm: *rt.Engine, code: *const bc.Code, ins: 
     if (ins.op != .read_global or ins.feedback == .generic or
         code.globals[ins.b].realm != @intFromPtr(vm.realm)) return null;
     const key = code.keys[ins.b];
-    const cell = vm.realm.lexical.get(key) orelse return null;
-    if (!cell.value.isNumber() or cell.repl or cell.changed) return null;
+    const value = if (vm.copied) |job| job.binding(ins.b) orelse return null else blk: {
+        const cell = vm.realm.lexical.get(key) orelse return null;
+        if (!cell.value.isNumber() or cell.repl or cell.changed) return null;
+        break :blk cell.value;
+    };
     // Reuse the same live word for every read of a binding. A function
     // with many independent globals can keep its ordinary inline caches.
     var remaining: u8 = 32;
     var prior = list.*;
     while (prior) |w| : (prior = w.owned) {
-        if (std.mem.eql(u8, w.name, key)) return .{ .guard = w, .value = cell.value };
+        if (std.mem.eql(u8, w.name, key)) return .{ .guard = w, .value = value };
         remaining -= 1;
     }
     if (remaining == 0) return null;
     const watch = try a.create(Binding);
     watch.* = .{ .name = key, .lexical = true, .owner = undefined, .link = null, .next = null, .owned = list.* };
     list.* = watch;
-    return .{ .guard = watch, .value = cell.value };
+    return .{ .guard = watch, .value = value };
 }
 
 fn publish(w: *Binding, realm: *rt.Realm, code: *bc.Code) void {

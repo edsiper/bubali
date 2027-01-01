@@ -1156,6 +1156,11 @@ pub const Code = struct {
     optimized_depth: u32 = 0,
     tiering: TierState = .{},
     jit_failed: bool = false,
+    // A copy of this function is waiting for its optimized image.
+    compiling: bool = false,
+    // The last background copy of this function and its index there.
+    copied_by: u32 = 0,
+    copied_at: u32 = 0,
     interpreted_feedback: bool = false,
     // Count across image generations so repeated invalidations always
     // reach baseline, even when every replacement exits immediately.

@@ -2,6 +2,8 @@
 
 The [current comparison with V8](bubali-v8-20261231-3/README.md) measures 15 applications against standalone d8 and Bubali at `4fd19fe140b7`. It includes CPU time, elapsed time, peak resident memory and a [replay with full string checks](bubali-v8-20261231-3/README.md#full-string-checks).
 
+The [background compilation results](background-jit/README.md) measure `--jit-background` on the same 15 applications against the default, the previous build and d8.
+
 The [previous comparison with V8](bubali-v8-20261231-2/README.md) measures 15 applications against standalone d8 and Bubali at `1eecf21b507b`. It includes CPU time, elapsed time, peak resident memory and a [replay with full string checks](bubali-v8-20261231-2/README.md#full-string-checks). For the archived source, use [Bubali at `4fd19fe`](https://github.com/edsiper/bubali/commit/4fd19fe).
 
 The [first December 31 comparison with V8](bubali-v8-20261231/README.md) measures 15 applications against standalone d8 and Bubali at `75372b2d3a9f`. It includes CPU time, elapsed time, peak resident memory and a [replay with full string checks](bubali-v8-20261231/README.md#full-string-checks). For the archived source, use [Bubali at `1eecf21b507b`](https://github.com/edsiper/bubali/commit/1eecf21b507b4a035e534eaef549d1c770aa6488).

@@ -57,7 +57,7 @@ pub const Inputs = union(enum) {
     constants: []const V,
     mapped: []const Source,
 
-    pub fn init(a: std.mem.Allocator, ids: []const Id, sources: []const Source) !Inputs {
+    pub fn init(a: anytype, ids: []const Id, sources: []const Source) !Inputs {
         if (ids.len == 0) return .{ .mapped = &.{} };
         switch (sources[ids[0]]) {
             .input => |start| {
@@ -190,6 +190,30 @@ pub const Storage = struct {
         storage.* = .{ .arena = .init(a) };
         slot.* = storage;
         return storage;
+    }
+
+    /// Allocate data that the machine code refers to. A compilation from
+    /// copied inputs needs the type of each block to correct its pointers.
+    pub const Owned = struct {
+        storage: *Storage,
+
+        pub fn create(o: Owned, comptime T: type) !*T {
+            return &(try o.alloc(T, 1))[0];
+        }
+        pub fn alloc(o: Owned, comptime T: type, n: usize) ![]T {
+            const data = try o.storage.arena.allocator().alloc(T, n);
+            try @import("jit_background.zig").track(o.storage.arena.child_allocator, T, data);
+            return data;
+        }
+        pub fn dupe(o: Owned, comptime T: type, values: []const T) ![]T {
+            const data = try o.alloc(T, values.len);
+            @memcpy(data, values);
+            return data;
+        }
+    };
+
+    pub fn owned(storage: *Storage) Owned {
+        return .{ .storage = storage };
     }
 
     pub fn destroy(storage: *Storage, a: std.mem.Allocator) void {
@@ -563,7 +587,7 @@ pub const Transfer = struct {
         return if (id == 0) .{ .literal = V.undef } else point.sources[id];
     }
 
-    pub fn init(a: std.mem.Allocator, point: *const Point) !*const Transfer {
+    pub fn init(a: anytype, point: *const Point) !*const Transfer {
         const state = point.leaf;
         const ins = state.code.insts[state.pc];
         std.debug.assert(ins.tail and state.parent == null and !state.via_call and ins.e <= max_regs);

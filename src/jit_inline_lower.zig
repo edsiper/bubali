@@ -70,7 +70,7 @@ pub fn stackBytes(slots: u16) u32 {
 
 const Recipes = struct {
     temp: Allocator,
-    owned: Allocator,
+    owned: recovery.Storage.Owned,
     sources: []const recovery.Source,
     states: std.AutoHashMapUnmanaged(*const recovery.State, *const recovery.State) = .empty,
 
@@ -458,7 +458,7 @@ pub const PathTable = struct {
     entries: *const Entries,
     revision: bool,
 
-    pub fn plan(a: Allocator, p: *const ir.Property) !?PathTable {
+    pub fn plan(a: anytype, p: *const ir.Property) !?PathTable {
         if (p.alternatives.len < 3 or !p.singleLinkSet()) return null;
         // Use the low three bits of a revision or shape only when
         // they distinguish all trained paths. Otherwise keep the chain.
@@ -487,7 +487,7 @@ pub const PathTable = struct {
 
 fn emitPath(as: anytype, s: ir.Step, values: []const recovery.Source, misses: *std.ArrayList(u32), input: enum { source, loaded, key }, storage: *recovery.Storage) !bool {
     const p = s.op.property;
-    if (try PathTable.plan(storage.arena.allocator(), p)) |table| {
+    if (try PathTable.plan(storage.owned(), p)) |table| {
         if (input != .key) {
             if (!s.prepared) try as.ssaBase(if (input == .loaded) null else values[s.x], p.check_object, p.check_realm, misses);
             try as.ssaPrototypeKey(misses);
@@ -512,7 +512,7 @@ fn emitStep(as: anytype, s: ir.Step, values: []const recovery.Source, misses: *s
         try emitKnown(as, s, values, &miss, loaded);
         const done = try as.decisionJump();
         for (miss.items) |at| as.resolveCall(at);
-        const plan = try storage.arena.allocator().create(Cached);
+        const plan = try storage.owned().create(Cached);
         plan.* = .{ .base = values[s.x], .key = values[s.y] };
         try as.ssaLeaf(s.live_regs, @intFromPtr(plan), @intFromPtr(&Cached.read), misses);
         try as.ssaSave(values[s.result].spill, false);
@@ -523,7 +523,7 @@ fn emitStep(as: anytype, s: ir.Step, values: []const recovery.Source, misses: *s
 
     const Lookup = @import("jit_named.zig").Lookup;
     const read = s.op.wide;
-    const plan = try storage.arena.allocator().create(Lookup);
+    const plan = try storage.owned().create(Lookup);
     plan.* = .{ .key = read.key, .base = values[s.x], .storage = storage };
     plan.table.init();
     var done: ?u32 = null;
@@ -904,7 +904,7 @@ const Comparison = struct {
                 needed = count;
             }
         }
-        if (best != null) storage.comparison_checks = try storage.arena.allocator().dupe(recovery.ComparisonCheck, checks[0..needed]);
+        if (best != null) storage.comparison_checks = try storage.owned().dupe(recovery.ComparisonCheck, checks[0..needed]);
         return best;
     }
 
@@ -970,7 +970,7 @@ pub fn lower(as: anytype, g: *const ir.Graph, dest: bc.Index, storage: *recovery
     try as.ssaDepth(g.depth, &entry);
     if (loaded and as.hooks.inline_counters) try as.ssaCount(as.hooks.inline_hits.?);
     if (reuse != null) try as.ssaMove(.{ .literal = bc.Value.empty }, pair_slot);
-    var recipes = Recipes{ .temp = g.a, .owned = storage.arena.allocator(), .sources = g.sources.items };
+    var recipes = Recipes{ .temp = g.a, .owned = storage.owned(), .sources = g.sources.items };
     var element_guard: ?usize = null;
     var nullish_arm: ?u32 = null;
     var checked_hit: ?u32 = null;
@@ -991,7 +991,7 @@ pub fn lower(as: anytype, g: *const ir.Graph, dest: bc.Index, storage: *recovery
         word = 0;
         if (step_index < switch_end) continue;
         if (s.branch != null and (s.op == .identity or s.op == .strict or s.op == .compare)) {
-            const length = try @import("jit_switch.zig").lower(as, g, steps[step_index..], storage.arena.allocator());
+            const length = try @import("jit_switch.zig").lower(as, g, steps[step_index..], storage.owned());
             if (length != 0) {
                 switch_end = step_index + length;
                 continue;
@@ -1128,38 +1128,38 @@ pub fn lower(as: anytype, g: *const ir.Graph, dest: bc.Index, storage: *recovery
         } else if (s.op == .dense_sum) {
             const ArraySum = @import("jit_dense_sum.zig");
             const v = g.sources.items;
-            const plan = try storage.arena.allocator().create(ArraySum);
+            const plan = try storage.owned().create(ArraySum);
             plan.* = s.op.dense_sum.bind(.{ v[s.x], v[s.y], v[s.z] });
             try as.ssaLeaf(s.live_regs, @intFromPtr(plan), @intFromPtr(&ArraySum.read), failures);
             try as.ssaSave(v[s.result].spill, false);
         } else if (s.op == .memo) {
             const Inline = @import("jit_function.zig").Memo.Inline;
-            const plan = try storage.arena.allocator().create(Inline);
+            const plan = try storage.owned().create(Inline);
             plan.* = .{ .code = s.op.memo.code, .depth = s.op.memo.depth, .callee = g.sources.items[s.x], .argument = g.sources.items[s.y] };
             try as.ssaLeaf(s.live_regs, @intFromPtr(plan), @intFromPtr(&Inline.read), failures);
             try as.ssaSave(g.sources.items[s.result].spill, false);
             if (as.hooks.memo_hits) |hits| try as.ssaCount(hits);
         } else if (s.op == .join_read) {
             const Inline = @import("jit_join_read.zig").Inline;
-            const plan = try storage.arena.allocator().create(Inline);
+            const plan = try storage.owned().create(Inline);
             plan.* = .{ .program = s.op.join_read, .code = s.before.?.code, .left = g.sources.items[s.x], .right = g.sources.items[s.y] };
             try as.ssaLeaf(s.live_regs, @intFromPtr(plan), @intFromPtr(&Inline.read), failures);
             try as.ssaSave(g.sources.items[s.result].spill, false);
         } else if (s.op == .concat) {
             const Inline = @import("jit_string_add.zig").Inline;
-            const plan = try storage.arena.allocator().create(Inline);
+            const plan = try storage.owned().create(Inline);
             plan.* = .{ .kind = s.op.concat, .left = g.sources.items[s.x], .right = g.sources.items[s.y] };
             try as.ssaLeaf(s.live_regs, @intFromPtr(plan), @intFromPtr(&Inline.commit), failures);
             try as.ssaSave(g.sources.items[s.result].spill, false);
         } else if (s.op == .descriptor_store) {
             const Write = @import("property_cache.zig").InlineWrite;
-            const plan = try storage.arena.allocator().create(Write);
+            const plan = try storage.owned().create(Write);
             const t = s.op.descriptor_store;
             plan.* = .{ .key = t.key, .hint = t.hint, .base = g.sources.items[s.x], .input = g.sources.items[s.y] };
             try as.ssaLeaf(s.live_regs, @intFromPtr(plan), @intFromPtr(&Write.commit), failures);
         } else if (s.op == .copy_record) {
             const Copy = @import("jit_literal.zig").Copy;
-            const plan = try storage.arena.allocator().create(Copy);
+            const plan = try storage.owned().create(Copy);
             plan.* = .{ .target = g.sources.items[s.x], .source = g.sources.items[s.y], .assign = s.op.copy_record == .assign };
             try as.ssaLeaf(s.live_regs, @intFromPtr(plan), @intFromPtr(&Copy.commit), failures);
         } else if (s.op == .enumeration) {
@@ -1167,7 +1167,7 @@ pub fn lower(as: anytype, g: *const ir.Graph, dest: bc.Index, storage: *recovery
                 try as.ssaEnumNext(g.sources.items[s.x], g.sources.items[s.y], failures);
             } else {
                 const Enum = @import("iterator.zig").Enumeration;
-                const plan = try storage.arena.allocator().create(Enum);
+                const plan = try storage.owned().create(Enum);
                 plan.* = .{ .input = g.sources.items[s.x] };
                 const entry_point = if (s.op.enumeration == .start) &Enum.start else &Enum.step;
                 try as.ssaLeaf(s.live_regs, @intFromPtr(plan), @intFromPtr(entry_point), failures);
@@ -1176,7 +1176,7 @@ pub fn lower(as: anytype, g: *const ir.Graph, dest: bc.Index, storage: *recovery
         } else if (s.op == .new_literal) {
             const Literal = @import("jit_literal.zig").Plan;
             const state = s.before.?;
-            const a = storage.arena.allocator();
+            const a = storage.owned();
             const plan = try a.create(Literal);
             const inputs = try recovery.Inputs.init(a, s.op.new_literal, g.sources.items);
             plan.* = .{ .code = state.code, .pc = state.pc, .inputs = inputs };
@@ -1194,29 +1194,29 @@ pub fn lower(as: anytype, g: *const ir.Graph, dest: bc.Index, storage: *recovery
             }
         } else if (s.op == .construct) {
             const Inline = @import("jit_construct.zig").Inline;
-            const plan = try storage.arena.allocator().create(Inline);
+            const plan = try storage.owned().create(Inline);
             const v = g.sources.items;
             const alloc = s.op.construct;
             plan.* = .{
                 .program = alloc.program,
-                .fields = try recovery.Inputs.init(storage.arena.allocator(), alloc.fields, v),
+                .fields = try recovery.Inputs.init(storage.owned(), alloc.fields, v),
                 .callee = v[s.x],
                 .prior_result = if (s.y == 0) null else v[s.y],
                 .prior_is_prototype = alloc.prior_is_prototype,
                 .expected_revision = alloc.prototype_guard orelse 0,
             };
             if (alloc.literal) |lit| {
-                const a = storage.arena.allocator();
+                const a = storage.owned();
                 const child = try a.create(Inline.Literal);
                 const inputs = try recovery.Inputs.init(a, lit.inputs, v);
                 child.* = .{ .plan = .{ .code = lit.code, .pc = lit.pc, .inputs = inputs }, .fields = lit.fields };
                 plan.literal = child;
             }
-            plan.parents = try storage.arena.allocator().alloc(Inline.Parent, alloc.parents.items.len);
+            plan.parents = try storage.owned().alloc(Inline.Parent, alloc.parents.items.len);
             for (plan.parents, alloc.parents.items) |*parent, outer| {
                 parent.* = .{ .program = outer.program, .callee = v[outer.callee] };
                 if (outer.fields.len != 0) {
-                    const a = storage.arena.allocator();
+                    const a = storage.owned();
                     const extra = try a.create(Inline.Parent.Extra);
                     const fields = try a.alloc(recovery.Source, outer.fields.len);
                     for (fields, outer.fields) |*out, id| out.* = v[id];
@@ -1225,14 +1225,14 @@ pub fn lower(as: anytype, g: *const ir.Graph, dest: bc.Index, storage: *recovery
                 }
             }
             if (reuse == step_index) {
-                const pair = try storage.arena.allocator().create(Inline.PrivateArray);
+                const pair = try storage.owned().create(Inline.PrivateArray);
                 pair.* = .{ .site = plan };
                 reusable = pair;
                 try as.ssaLeaf(s.live_regs, @intFromPtr(pair), @intFromPtr(&Inline.PrivateArray.acquire), failures);
                 try as.ssaSave(pair_slot, false);
                 try as.ssaSave(v[s.result].spill, false);
             } else if (alloc.discard) |discard| {
-                const check = try storage.arena.allocator().create(Inline.CheckDiscard);
+                const check = try storage.owned().create(Inline.CheckDiscard);
                 check.* = .{ .site = plan, .links = discard.links };
                 if (@hasDecl(@TypeOf(as.*), "ssaVirtual")) try as.ssaVirtual(s.live_regs, plan, check, @intFromPtr(&Inline.CheckDiscard.validate), failures) else try as.ssaLeaf(s.live_regs, @intFromPtr(check), @intFromPtr(&Inline.CheckDiscard.validate), failures);
             } else {
@@ -1254,13 +1254,13 @@ pub fn lower(as: anytype, g: *const ir.Graph, dest: bc.Index, storage: *recovery
             }
         } else if (s.op == .metadata) {
             const Read = @import("jit_view.zig").Read;
-            const plan = try storage.arena.allocator().create(Read);
+            const plan = try storage.owned().create(Read);
             plan.* = .{ .base = g.sources.items[s.x], .field = s.op.metadata, .checked = s.checked };
             try as.ssaLeaf(s.live_regs, @intFromPtr(plan), @intFromPtr(&Read.run), failures);
             try as.ssaSave(g.sources.items[s.result].spill, false);
         } else if (s.op == .array_method) {
             const Inline = @import("array_move.zig").Inline;
-            const a = storage.arena.allocator();
+            const a = storage.owned();
             const plan = try a.create(Inline);
             const operation = s.op.array_method;
             plan.* = .{
@@ -1273,7 +1273,7 @@ pub fn lower(as: anytype, g: *const ir.Graph, dest: bc.Index, storage: *recovery
             try as.ssaSave(g.sources.items[s.result].spill, false);
         } else if (s.op == .membership) {
             const Membership = @import("jit_builtin.zig").Membership;
-            const plan = try storage.arena.allocator().create(Membership);
+            const plan = try storage.owned().create(Membership);
             const v = g.sources.items;
             plan.* = .{ .receiver = v[s.x], .key = v[s.y] };
             try as.ssaLeaf(s.live_regs, @intFromPtr(plan), @intFromPtr(&Membership.run), failures);
@@ -1281,13 +1281,13 @@ pub fn lower(as: anytype, g: *const ir.Graph, dest: bc.Index, storage: *recovery
         } else if (s.op == .replace_literal) {
             const Plan = @import("regexp.zig").LiteralReplace.Projected;
             const v = g.sources.items;
-            const proj = try storage.arena.allocator().create(Plan);
+            const proj = try storage.owned().create(Plan);
             proj.* = .{ .site = s.op.replace_literal, .code = s.before.?.code, .callee = v[s.y], .subject = v[s.x] };
             try as.ssaLeaf(s.live_regs, @intFromPtr(proj), @intFromPtr(&Plan.run), failures);
             try as.ssaSave(v[s.result].spill, false);
         } else if (s.op == .builtin_op) {
             const Inline = @import("jit_builtin.zig").Inline;
-            const plan = try storage.arena.allocator().create(Inline);
+            const plan = try storage.owned().create(Inline);
             const v = g.sources.items;
             plan.* = .{ .kind = s.op.builtin_op, .repeating = nesting != 0, .receiver = v[s.x], .first = v[s.y], .second = v[s.z] };
             var done: ?u32 = null;
@@ -1327,9 +1327,9 @@ pub fn lower(as: anytype, g: *const ir.Graph, dest: bc.Index, storage: *recovery
             } else {
                 var field_branches: @import("jit_transition.zig").Branches = .{};
                 if (!t.key.is(bc.Value.empty)) try field_branches.emit(as, t.cache, t.check, v[s.x], v[s.y], null);
-                const plan = try storage.arena.allocator().create(Plan);
+                const plan = try storage.owned().create(Plan);
                 plan.* = .{
-                    .cache = try t.cache.snapshot(storage.arena.allocator()),
+                    .cache = try t.cache.snapshot(storage.owned()),
                     .key = if (t.key.is(bc.Value.empty)) v[s.z] else .{ .literal = t.key },
                     .base = v[s.x],
                     .input = v[s.y],
@@ -1343,7 +1343,7 @@ pub fn lower(as: anytype, g: *const ir.Graph, dest: bc.Index, storage: *recovery
             try as.ssaPopPushed(g.sources.items[s.x]);
         } else if (s.op == .resize) {
             const Resize = @import("jit_indexed.zig").Resize;
-            const plan = try storage.arena.allocator().create(Resize);
+            const plan = try storage.owned().create(Resize);
             const v = g.sources.items;
             plan.* = .{ .base = v[s.x], .input = v[s.y] };
             // Every miss precedes publication. The ordinary resize helper
@@ -1461,7 +1461,7 @@ pub fn lower(as: anytype, g: *const ir.Graph, dest: bc.Index, storage: *recovery
             const inserted = try as.decisionJump();
             for (edge.misses.items) |at| as.resolveCall(at);
             const Insertion = @import("jit_indexed.zig").Insertion;
-            const plan = try storage.arena.allocator().create(Insertion);
+            const plan = try storage.owned().create(Insertion);
             const v = g.sources.items;
             plan.* = .{ .base = v[s.x], .key = v[s.y], .input = v[s.z] };
             try as.ssaLeaf(s.live_regs, @intFromPtr(plan), @intFromPtr(&Insertion.fill), failures);

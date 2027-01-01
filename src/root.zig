@@ -37,6 +37,7 @@ test {
     _ = @import("jit_resume.zig");
     _ = @import("jit_inline.zig");
     _ = @import("jit_switch.zig");
+    _ = @import("jit_background_test.zig");
     _ = @import("jit_inline_calls_test.zig");
     _ = @import("jit_inline_indexed_test.zig");
     _ = @import("jit_inline_loops_test.zig");

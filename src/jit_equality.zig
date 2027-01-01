@@ -235,9 +235,10 @@ pub fn guardRight(code: *const bc.Code, pc: usize, rhs: bc.Index) bool {
 /// A null-valued closure variable makes abstract equality a nullish
 /// test for any possible other operand. The generated code still tests
 /// the live capture, since a closure can be shared or rebound.
-pub fn nullCapture(vm: *rt.Engine, code: *const bc.Code, ins: bc.Inst, prev: bc.Inst) ?bc.Index {
+pub fn nullCapture(vm: *rt.Engine, code: *const bc.Code, pc: bc.Index, ins: bc.Inst, prev: bc.Inst) ?bc.Index {
     if (ins.feedback != .nullable_objects or (ins.op != .eq and ins.op != .ne) or
         prev.op != .read_up or (prev.a != ins.b and prev.a != ins.c)) return null;
+    if (vm.copied) |job| return if (job.capturedNull(pc)) prev.a else null;
     const frame = vm.frame orelse return null;
     if (frame.code != code or !frame.callee.isObject()) return null;
     const closure = @import("heap.zig").Object.from(frame.callee);

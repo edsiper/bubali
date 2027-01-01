@@ -96,7 +96,7 @@ zig build differential -Doptimize=fast -- /path/to/d8
 zig build differential -Doptimize=fast -- /path/to/d8 /path/to/other-engine
 ```
 
-With no extra arguments the interpreter supplies expected results for all three JIT modes. With an external reference the runner checks all four Bubali modes. Two external paths compare the second executable to the first.
+With no extra arguments the interpreter supplies expected results for baseline, automatic and optimized compilation and for automatic mode with `--jit-background`. With an external reference the runner checks all five Bubali modes. Two external paths compare the second executable to the first.
 
 ## V8 mjsunit selection
 

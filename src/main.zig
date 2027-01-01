@@ -15,6 +15,7 @@ const usage =
     \\  --baseline-first      Start all scripts in the baseline JIT in auto mode
     \\  --trace-jit           Log compilation and tier transitions to stderr
     \\  --profile             Show per-function times and runtime helper counts
+    \\  --jit-background      Compile optimized code on helper threads (Linux)
     \\  --jit-stats           Print native code and GC statistics to stderr
     \\  --dump-bytecode       Print compiled instructions to stderr
     \\  --module              Treat the next input as a module (automatic for .mjs)
@@ -205,6 +206,10 @@ pub fn main(init: std.process.Init) !u8 {
         } else if (std.mem.startsWith(u8, arg, "--jit=")) {
             const mode = arg[6..];
             options.jit = if (eq(mode, "off")) .off else if (eq(mode, "auto")) .auto else if (eq(mode, "baseline")) .baseline else if (eq(mode, "optimized")) .optimized else return invalid(arg);
+        } else if (eq(arg, "--jit-background")) {
+            options.jit_background = .on;
+        } else if (eq(arg, "--jit-background=check")) {
+            options.jit_background = .check;
         } else if (eq(arg, "--baseline-first")) {
             options.baseline_first = true;
         } else if (std.mem.startsWith(u8, arg, "--jit-threshold=")) {
@@ -305,6 +310,11 @@ pub fn main(init: std.process.Init) !u8 {
     defer if (stats) {
         const s = vm.stats;
         if (vm.liveHeapBytes()) |n| std.debug.print("[heap] live_bytes={d} max_bytes={d}\n", .{ n, vm.options.max_heap_bytes });
+        if (vm.background) |b| {
+            const n = b.stats;
+            std.debug.print("[background] jobs={d} installed={d} repeated={d} stale={d} failed={d} canceled={d} busy={d} copied_bytes={d} copy_us={d} compile_us={d} install_us={d} wait_us={d}\n", .{ n.jobs, n.installed, n.repeated, n.stale, n.failed, n.canceled, n.busy, n.copied_bytes, n.copy_ns / 1000, n.compile_ns / 1000, n.install_ns / 1000, n.wait_ns / 1000 });
+        }
+        if (vm.background_check) |c| std.debug.print("[background] same={d} different={d} stale={d} leaks={d}\n", .{ c.counts.same, c.counts.different, c.counts.stale, c.counts.leaks });
         std.debug.print("[jit] baseline={d} optimized={d} native_entries={d} optimized_entries={d} interpreter_entries={d} osr={d} deopts={d} specializations={d} register_loops={d} register_loop_entries={d} spill_loop_entries={d} integer_loop_entries={d} property_hits={d} element_hits={d} inline_sites={d} inline_hits={d}", .{
             s.baseline_compilations, s.optimized_compilations, s.native_entries,     s.optimized_entries,
             s.interpreted_entries,   s.loop_transfers,         s.deoptimizations,    s.specializations,
