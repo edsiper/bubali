@@ -157,9 +157,9 @@ pub inline fn findAt(name: Name, s: Name, needle: Name, index: usize, meta: ?*co
     if (ends) return V.boolean(text.endsWith(s[0..offset], needle));
     if (eq(name, "startsWith")) return V.boolean(text.startsWith(s[offset..], needle));
     const found = if (needle.len == 0) offset else if (last)
-        std.mem.findLast(u8, s[0..@min(s.len, offset + needle.len)], needle)
+        text.findBytesLast(s[0..@min(s.len, offset + needle.len)], needle)
     else
-        std.mem.findPos(u8, s, offset, needle);
+        text.findBytesPos(s, offset, needle);
     if (!first and !last) return V.boolean(found != null);
     return if (found) |i| V.int(if (meta) |m| m.unitsBefore(i) else text.len(s[0..i])) else V.int(-1);
 }
@@ -315,7 +315,7 @@ const CharSwap = struct {
     pub fn fill(swap: CharSwap, out: []u8) void {
         var used: usize = 0;
         var from: usize = 0;
-        while (std.mem.findScalarPos(u8, swap.data, from, swap.needle)) |at| {
+        while (text.findBytePos(swap.data, from, swap.needle)) |at| {
             const size = at - from;
             @memcpy(out[used..][0..size], swap.data[from..at]);
             used += size;
@@ -342,7 +342,7 @@ fn replace(vm: *VM, subject: V, value: V, replacement: V, all: bool, parent: ?V)
     if (all and !callback and needle.len == 1 and needle[0] < 128 and !vm.metered() and
         vm.options.parent_interrupt == null and std.mem.findScalar(u8, repl, '$') == null)
     {
-        const count = std.mem.countScalar(u8, s, needle[0]);
+        const count = text.countByte(s, needle[0]);
         if (count == 0) return subject;
         const size = (s.len - count) +| count *| repl.len;
         if (size <= max_size) {
@@ -423,7 +423,7 @@ const AsciiCase = struct {
     src: Name,
     upper: bool,
     pub fn fill(c: AsciiCase, out: []u8) void {
-        if (c.upper) _ = std.ascii.upperString(out, c.src) else _ = std.ascii.lowerString(out, c.src);
+        if (c.upper) text.asciiToUpper(out, c.src) else text.asciiToLower(out, c.src);
     }
 };
 
@@ -488,6 +488,7 @@ pub fn invoke(vm: *VM, callee: V, name: Name, this: V, args: []const V) Error!V 
     }
     if (eq(name, "toWellFormed")) return vm.str(try text.fromUtf8(vm.temp(), try text.utf8(vm.temp(), s)));
     if (eq(name, "isWellFormed")) {
+        if (text.findByte(s, 0xed) == null) return V.yes;
         var i: usize = 0;
         while (i < s.len) {
             const cp = text.codePoint(s, &i);

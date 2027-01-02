@@ -4,6 +4,7 @@
 //! input and cannot stop half way. Only engines with a fuel limit or an
 //! interrupt flag come here.
 const std = @import("std");
+const txt = @import("text.zig");
 const VM = @import("vm.zig").Engine;
 const Error = @import("vm.zig").Error;
 
@@ -23,7 +24,7 @@ pub const Finder = struct {
         const n = f.needle;
         if (n.len > rest.len) return null;
         if (n.len <= 1 or !vm.metered() or rest.len * n.len <= small) {
-            const found = std.mem.findPos(u8, s, start, n);
+            const found = txt.findBytesPos(s, start, n);
             // A single byte is found much faster than it can be charged for.
             try vm.work(16 + (if (found) |i| i - start else rest.len) / 16);
             return found;
@@ -36,7 +37,7 @@ pub const Finder = struct {
         if (needle.len > s.len) return null;
         if (!vm.metered() or s.len * @max(1, needle.len) <= small) {
             try vm.work(16);
-            return std.mem.findLast(u8, s, needle);
+            return txt.findBytesLast(s, needle);
         }
         var f = Finder{ .needle = needle, .reverse = true };
         const end = try f.scan(vm, s) orelse return null;

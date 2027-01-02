@@ -60,6 +60,206 @@ inline fn equalBlocks(comptime width: usize, a: []const u8, b: []const u8) bool 
     return !@reduce(.Or, load(Block, a[last..]) != load(Block, b[last..]));
 }
 
+pub const simd_width: usize = blk: {
+    const suggested = std.simd.suggestVectorLength(u8) orelse 16;
+    break :blk if (suggested >= 32) 32 else 16;
+};
+const Vec = @Vector(simd_width, u8);
+const MaskInt = @Int(.unsigned, simd_width);
+const is_little = @import("builtin").cpu.arch.endian() == .little;
+
+inline fn firstBit(mask: MaskInt) usize {
+    return if (is_little) @ctz(mask) else @clz(mask);
+}
+
+inline fn lastBit(mask: MaskInt) usize {
+    return if (is_little) (simd_width - 1 - @clz(mask)) else @ctz(mask);
+}
+
+inline fn clearFirstBit(mask: MaskInt, lane: usize) MaskInt {
+    return if (is_little) mask & (mask - 1) else mask ^ (@as(MaskInt, 1) << @intCast(simd_width - 1 - lane));
+}
+
+inline fn clearLastBit(mask: MaskInt, lane: usize) MaskInt {
+    return mask ^ (@as(MaskInt, 1) << @intCast(if (is_little) lane else simd_width - 1 - lane));
+}
+
+pub fn findByte(s: []const u8, byte: u8) ?usize {
+    const target: Vec = @splat(byte);
+    var i: usize = 0;
+    while (s.len - i >= simd_width) : (i += simd_width) {
+        const v: Vec = s[i..][0..simd_width].*;
+        const mask: MaskInt = @bitCast(v == target);
+        if (mask != 0) return i + firstBit(mask);
+    }
+    while (i < s.len) : (i += 1) {
+        if (s[i] == byte) return i;
+    }
+    return null;
+}
+
+pub inline fn findBytePos(s: []const u8, start: usize, byte: u8) ?usize {
+    if (start >= s.len) return null;
+    return if (findByte(s[start..], byte)) |off| start + off else null;
+}
+
+pub fn findByteLast(s: []const u8, byte: u8) ?usize {
+    const target: Vec = @splat(byte);
+    var end = s.len;
+    while (end >= simd_width) {
+        const base = end - simd_width;
+        const v: Vec = s[base..][0..simd_width].*;
+        const mask: MaskInt = @bitCast(v == target);
+        if (mask != 0) return base + lastBit(mask);
+        end = base;
+    }
+    while (end > 0) {
+        end -= 1;
+        if (s[end] == byte) return end;
+    }
+    return null;
+}
+
+pub fn countByte(s: []const u8, byte: u8) usize {
+    const target: Vec = @splat(byte);
+    var total: usize = 0;
+    var i: usize = 0;
+    while (s.len - i >= simd_width) : (i += simd_width) {
+        const v: Vec = s[i..][0..simd_width].*;
+        const mask: MaskInt = @bitCast(v == target);
+        total += @popCount(mask);
+    }
+    while (i < s.len) : (i += 1) {
+        total += @intFromBool(s[i] == byte);
+    }
+    return total;
+}
+
+/// Portable SIMD two-byte prefilter substring search. Never reads beyond s.
+pub fn findBytes(s: []const u8, needle: []const u8) ?usize {
+    if (needle.len == 0) return 0;
+    if (needle.len > s.len) return null;
+    if (needle.len == 1) return findByte(s, needle[0]);
+
+    const first = needle[0];
+    const last = needle[needle.len - 1];
+    const span = needle.len - 1;
+    const v_first: Vec = @splat(first);
+    const v_last: Vec = @splat(last);
+    const mid = needle[1..span];
+
+    var i: usize = 0;
+    while (s.len - i >= span + simd_width) : (i += simd_width) {
+        const a: Vec = s[i..][0..simd_width].*;
+        const b: Vec = s[i + span ..][0..simd_width].*;
+        var mask: MaskInt = @as(MaskInt, @bitCast(a == v_first)) & @as(MaskInt, @bitCast(b == v_last));
+        while (mask != 0) {
+            const lane = firstBit(mask);
+            const pos = i + lane;
+            if (mid.len == 0 or equalBytes(s[pos + 1 .. pos + span], mid)) return pos;
+            mask = clearFirstBit(mask, lane);
+        }
+    }
+
+    const limit = s.len - needle.len;
+    while (i <= limit) : (i += 1) {
+        if (s[i] == first and s[i + span] == last) {
+            if (mid.len == 0 or equalBytes(s[i + 1 .. i + span], mid)) return i;
+        }
+    }
+    return null;
+}
+
+pub inline fn findBytesPos(s: []const u8, start: usize, needle: []const u8) ?usize {
+    if (start > s.len) return null;
+    return if (findBytes(s[start..], needle)) |off| start + off else null;
+}
+
+/// Reverse portable SIMD two-byte prefilter substring search. Never reads beyond s.
+pub fn findBytesLast(s: []const u8, needle: []const u8) ?usize {
+    if (needle.len == 0) return s.len;
+    if (needle.len > s.len) return null;
+    if (needle.len == 1) return findByteLast(s, needle[0]);
+
+    const first = needle[0];
+    const last = needle[needle.len - 1];
+    const span = needle.len - 1;
+    const v_first: Vec = @splat(first);
+    const v_last: Vec = @splat(last);
+    const mid = needle[1..span];
+
+    var end = s.len - span; // exclusive upper bound of valid start indices
+    while (end >= simd_width) {
+        const base = end - simd_width;
+        const a: Vec = s[base..][0..simd_width].*;
+        const b: Vec = s[base + span ..][0..simd_width].*;
+        var mask: MaskInt = @as(MaskInt, @bitCast(a == v_first)) & @as(MaskInt, @bitCast(b == v_last));
+        while (mask != 0) {
+            const lane = lastBit(mask);
+            const pos = base + lane;
+            if (mid.len == 0 or equalBytes(s[pos + 1 .. pos + span], mid)) return pos;
+            mask = clearLastBit(mask, lane);
+        }
+        end = base;
+    }
+
+    while (end > 0) {
+        end -= 1;
+        if (s[end] == first and s[end + span] == last) {
+            if (mid.len == 0 or equalBytes(s[end + 1 .. end + span], mid)) return end;
+        }
+    }
+    return null;
+}
+
+pub fn asciiPrefixLen(s: []const u8) usize {
+    const hi: Vec = @splat(0x80);
+    var i: usize = 0;
+    while (s.len - i >= simd_width) : (i += simd_width) {
+        const v: Vec = s[i..][0..simd_width].*;
+        const mask: MaskInt = @bitCast(v >= hi);
+        if (mask != 0) return i + firstBit(mask);
+    }
+    while (i < s.len) : (i += 1) {
+        if (s[i] >= 0x80) break;
+    }
+    return i;
+}
+
+pub fn asciiToLower(out: []u8, src: []const u8) void {
+    std.debug.assert(out.len == src.len);
+    const lo: Vec = @splat('A');
+    const hi: Vec = @splat('Z');
+    const bit: Vec = @splat(0x20);
+    var i: usize = 0;
+    while (src.len - i >= simd_width) : (i += simd_width) {
+        const v: Vec = src[i..][0..simd_width].*;
+        const upper = @select(bool, v >= lo, v <= hi, @as(@Vector(simd_width, bool), @splat(false)));
+        out[i..][0..simd_width].* = @select(u8, upper, v | bit, v);
+    }
+    while (i < src.len) : (i += 1) {
+        const c = src[i];
+        out[i] = if (c >= 'A' and c <= 'Z') c | 0x20 else c;
+    }
+}
+
+pub fn asciiToUpper(out: []u8, src: []const u8) void {
+    std.debug.assert(out.len == src.len);
+    const lo: Vec = @splat('a');
+    const hi: Vec = @splat('z');
+    const mask: Vec = @splat(0xdf);
+    var i: usize = 0;
+    while (src.len - i >= simd_width) : (i += simd_width) {
+        const v: Vec = src[i..][0..simd_width].*;
+        const lower = @select(bool, v >= lo, v <= hi, @as(@Vector(simd_width, bool), @splat(false)));
+        out[i..][0..simd_width].* = @select(u8, lower, v & mask, v);
+    }
+    while (i < src.len) : (i += 1) {
+        const c = src[i];
+        out[i] = if (c >= 'a' and c <= 'z') c & 0xdf else c;
+    }
+}
+
 test "unaligned byte equality covers every position and stops at the slice boundary" {
     var first: [516]u8 = undefined;
     var second: [521]u8 = @splat(0xcc);
@@ -127,7 +327,7 @@ pub fn wtf8(a: Allocator, s: []const u8) ![]const u8 {
 }
 
 fn external(a: Allocator, s: []const u8, preserve: bool) ![]const u8 {
-    if (std.mem.indexOfScalar(u8, s, 0xed) == null) return s;
+    if (findByte(s, 0xed) == null) return s;
     var out: Bytes = .empty;
     var i: usize = 0;
     while (i < s.len) {
@@ -138,22 +338,56 @@ fn external(a: Allocator, s: []const u8, preserve: bool) ![]const u8 {
 }
 
 pub fn fromUtf8(a: Allocator, s: []const u8) ![]const u8 {
+    const prefix = asciiPrefixLen(s);
+    if (prefix == s.len) return a.dupe(u8, s);
     var out: Bytes = .empty;
-    var i: usize = 0;
-    while (i < s.len) try append(&out, a, read(s, &i));
+    try out.ensureTotalCapacity(a, s.len);
+    out.appendSliceAssumeCapacity(s[0..prefix]);
+    var i: usize = prefix;
+    while (i < s.len) {
+        if (s[i] < 128) {
+            const run = asciiPrefixLen(s[i..]);
+            try out.appendSlice(a, s[i .. i + run]);
+            i += run;
+        } else {
+            try append(&out, a, read(s, &i));
+        }
+    }
     return out.items;
 }
 
 pub fn len(s: []const u8) usize {
-    var n: usize = 0;
-    for (s) |byte| n += @intFromBool(byte & 0xc0 != 0x80);
-    return n;
+    const mask_c0: Vec = @splat(0xc0);
+    const tag_80: Vec = @splat(0x80);
+    var continuations: usize = 0;
+    var i: usize = 0;
+    while (s.len - i >= simd_width) : (i += simd_width) {
+        const v: Vec = s[i..][0..simd_width].*;
+        const cont: MaskInt = @bitCast((v & mask_c0) == tag_80);
+        continuations += @popCount(cont);
+    }
+    while (i < s.len) : (i += 1) {
+        continuations += @intFromBool(s[i] & 0xc0 == 0x80);
+    }
+    return s.len - continuations;
 }
 
 pub fn offset(s: []const u8, units: usize) usize {
+    if (units == 0) return 0;
+    const mask_c0: Vec = @splat(0xc0);
+    const tag_80: Vec = @splat(0x80);
     var n: usize = 0;
-    for (s, 0..) |byte, i| {
-        if (byte & 0xc0 == 0x80) continue;
+    var i: usize = 0;
+    while (s.len - i >= simd_width) {
+        const v: Vec = s[i..][0..simd_width].*;
+        const cont: MaskInt = @bitCast((v & mask_c0) == tag_80);
+        const chunk_units = simd_width - @popCount(cont);
+        if (n + chunk_units > units) break;
+        n += chunk_units;
+        i += simd_width;
+    }
+    while (i < s.len) : (i += 1) {
+        if (s[i] & 0xc0 == 0x80) continue;
         if (n == units) return i;
         n += 1;
     }
@@ -177,18 +411,73 @@ pub fn isSpace(c: u21) bool {
     };
 }
 
+inline fn isAsciiSpace(c: u8) bool {
+    return c == ' ' or (c >= 9 and c <= 13);
+}
+
+inline fn asciiSpaceMask(v: Vec) MaskInt {
+    const sp: Vec = @splat(' ');
+    const lo: Vec = @splat(9);
+    const hi: Vec = @splat(13);
+    const ctrl = @select(bool, v >= lo, v <= hi, @as(@Vector(simd_width, bool), @splat(false)));
+    return @as(MaskInt, @bitCast(v == sp)) | @as(MaskInt, @bitCast(ctrl));
+}
+
 pub fn trim(s: []const u8, left: bool, right: bool) []const u8 {
     var start: usize = 0;
-    var end: usize = 0;
-    var i: usize = 0;
-    while (i < s.len) {
-        const prev = i;
-        if (isSpace(read(s, &i))) {
-            if (start == prev) start = i;
-        } else end = i;
+    var end: usize = s.len;
+    if (left) {
+        while (end - start >= simd_width) {
+            const v: Vec = s[start..][0..simd_width].*;
+            const non_ws: MaskInt = ~asciiSpaceMask(v);
+            if (non_ws != 0) {
+                start += firstBit(non_ws);
+                break;
+            }
+            start += simd_width;
+        }
+        while (start < end) {
+            if (s[start] < 128) {
+                if (!isAsciiSpace(s[start])) break;
+                start += 1;
+            } else {
+                var next = start;
+                if (!isSpace(read(s, &next))) break;
+                start = next;
+            }
+        }
     }
-    const from = if (left) start else 0;
-    return s[from..if (right) @max(from, end) else s.len];
+    if (right) {
+        while (end - start >= simd_width) {
+            const base = end - simd_width;
+            const v: Vec = s[base..][0..simd_width].*;
+            const non_ws: MaskInt = ~asciiSpaceMask(v);
+            if (non_ws != 0) {
+                end = base + lastBit(non_ws) + 1;
+                break;
+            }
+            end = base;
+        }
+        while (end > start) {
+            const last_byte = s[end - 1];
+            if (last_byte < 128) {
+                if (!isAsciiSpace(last_byte)) break;
+                end -= 1;
+            } else {
+                var lead = end - 1;
+                var backed: usize = 0;
+                while (lead > start and backed < 3 and (s[lead] & 0xc0) == 0x80) {
+                    lead -= 1;
+                    backed += 1;
+                }
+                var probe = lead;
+                const cp = read(s[0..end], &probe);
+                if (probe != end or !isSpace(cp)) break;
+                end = lead;
+            }
+        }
+    }
+    return s[start..end];
 }
 
 pub fn digit(c: u8) u8 {
@@ -440,5 +729,95 @@ test "optimized fraction formatting agrees with shortest decimal rendering" {
             const expected = try std.fmt.float.render(&b, n, .{ .mode = .decimal });
             try std.testing.expectEqualStrings(expected, number(&a, n));
         }
+    }
+}
+
+test "SIMD byte and substring searches agree with std.mem across lengths and alignments" {
+    var hay: [260]u8 = undefined;
+    for (&hay, 0..) |*b, i| b.* = @intCast('a' + (i * 13 + 7) % 19);
+    hay[0] = 'X';
+    hay[15] = 'Y';
+    hay[16] = 'Z';
+    hay[31] = 'W';
+    hay[32] = 'Q';
+    hay[259] = 'K';
+
+    for (0..64) |off| {
+        const s = hay[off..];
+        for ([_]u8{ 'X', 'Y', 'Z', 'W', 'Q', 'K', 'a', 'z', 0 }) |ch| {
+            try std.testing.expectEqual(std.mem.findScalar(u8, s, ch), findByte(s, ch));
+            try std.testing.expectEqual(std.mem.findScalarLast(u8, s, ch), findByteLast(s, ch));
+            try std.testing.expectEqual(std.mem.countScalar(u8, s, ch), countByte(s, ch));
+        }
+    }
+
+    for (0..80) |len_s| {
+        const s = hay[3..][0..len_s];
+        for (0..12) |len_n| {
+            if (len_n <= len_s) {
+                const start = (len_s - len_n) / 2;
+                const needle = s[start..][0..len_n];
+                try std.testing.expectEqual(std.mem.find(u8, s, needle), findBytes(s, needle));
+                try std.testing.expectEqual(std.mem.findLast(u8, s, needle), findBytesLast(s, needle));
+            }
+            var miss: [12]u8 = @splat('!');
+            if (len_n > 0) {
+                miss[0] = 'a';
+                try std.testing.expectEqual(std.mem.find(u8, s, miss[0..len_n]), findBytes(s, miss[0..len_n]));
+                try std.testing.expectEqual(std.mem.findLast(u8, s, miss[0..len_n]), findBytesLast(s, miss[0..len_n]));
+            }
+        }
+    }
+}
+
+test "SIMD len, offset, fromUtf8, trim and ASCII case agree with scalar semantics" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    // Mixed ASCII, 2-byte, 3-byte, 4-byte emoji
+    const sample = try fromUtf8(a, "0123456789abcdef_caf\xc3\xa9_\xe2\x80\x94_\xf0\x9f\x98\x80_0123456789abcdef0123456789abcdef");
+    var scalar_len: usize = 0;
+    for (sample) |b| scalar_len += @intFromBool(b & 0xc0 != 0x80);
+    try std.testing.expectEqual(scalar_len, len(sample));
+    for (0..scalar_len + 2) |u| {
+        var n: usize = 0;
+        var expected: usize = sample.len;
+        for (sample, 0..) |b, idx| {
+            if (b & 0xc0 == 0x80) continue;
+            if (n == u) {
+                expected = idx;
+                break;
+            }
+            n += 1;
+        }
+        try std.testing.expectEqual(expected, offset(sample, u));
+    }
+
+    // Trim edge cases: ASCII spaces, Unicode spaces (NBSP, BOM, U+2028, U+3000), all-space, empty
+    const nbsp = "\xc2\xa0";
+    const bom = "\xef\xbb\xbf";
+    const ideographic = "\xe3\x80\x80";
+    const padded = "                    \t\r\n" ++ nbsp ++ "hello world" ++ ideographic ++ bom ++ "                    \t\n";
+    try std.testing.expectEqualStrings("hello world", trim(padded, true, true));
+    try std.testing.expectEqualStrings("hello world" ++ ideographic ++ bom ++ "                    \t\n", trim(padded, true, false));
+    try std.testing.expectEqualStrings("                    \t\r\n" ++ nbsp ++ "hello world", trim(padded, false, true));
+    try std.testing.expectEqualStrings("", trim("                                    \t\r\n" ++ nbsp, true, true));
+    try std.testing.expectEqualStrings("", trim("", true, true));
+
+    // ASCII case conversion across all lengths 0..80
+    var src_buf: [80]u8 = undefined;
+    var out_lo: [80]u8 = undefined;
+    var out_hi: [80]u8 = undefined;
+    var ref_lo: [80]u8 = undefined;
+    var ref_hi: [80]u8 = undefined;
+    for (&src_buf, 0..) |*b, i| b.* = @intCast(32 + (i % 95));
+    for (0..81) |n| {
+        asciiToLower(out_lo[0..n], src_buf[0..n]);
+        asciiToUpper(out_hi[0..n], src_buf[0..n]);
+        _ = std.ascii.lowerString(ref_lo[0..n], src_buf[0..n]);
+        _ = std.ascii.upperString(ref_hi[0..n], src_buf[0..n]);
+        try std.testing.expectEqualStrings(ref_lo[0..n], out_lo[0..n]);
+        try std.testing.expectEqualStrings(ref_hi[0..n], out_hi[0..n]);
     }
 }
