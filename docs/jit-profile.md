@@ -229,6 +229,35 @@ What remains is a larger redesign: sweep each page only when the allocator needs
 
 Both prototypes passed the 15 application checks. The 287 JavaScript tests ran in the default mode on the first one, alone and combined, and on the second one combined. No other suite was run.
 
+### Measured result for item 5
+
+**A first working stage of item 5 saved nothing overall.** Nothing was merged. The baseline was commit ad2b5d1. Against d8 it takes 1.80× the elapsed time and 1.17× the CPU time, with 0.33× the peak memory (24 runs per application).
+
+**Ceiling.** Building the ordinary optimized code with each register read, move, constant, argument and captured variable emitted twice cost 4.5% of CPU time. Doubling only the property reads cost 2.3%. Removing all of that work would therefore save about 4.5%, less than the 6.1% estimated above.
+
+**Design.** The function's own body is compiled in SSA regions. A region ends before an operation that needs ordinary code, stores the registers that changed and continues in the ordinary code at the same instruction. A failed guard does the same, so it needs no lower tier and no rebuilt frame. The frame is complete whenever JavaScript or the collector runs.
+
+All figures below are x86-64 CPU time against the baseline, with 4 to 6 runs per application.
+
+| Variant | All 15 | Mustache | pako | RayTrace | TypeScript |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| First version | +9.5% | +6% | −15% | +11% | +9% |
+| Keeps native loops and in-place string appends | +2.1% | −15% | −14% | +12% | +11% |
+| No calls inside regions, only regions that remove checks | +0.2% | +1% | −4% | +1% | +3% |
+| Calls inside regions only in functions with loops | +0.4% | −13% | −13% | +6% | +4% |
+
+Two applications gain 13 to 15% and Splay about 2%. Taking the best variant for each application afterwards would give about −2.4%, and that choice favors lucky runs. No single rule came near it.
+
+- **Calls.** The existing inliner already handles small calls well. Regions that absorb them lose some of its work. RayTrace freed 5.5 million objects instead of 3.5 million because temporary objects were no longer removed.
+- **Short regions.** Most regions end at a call or a variable that lives in a cell. They load and store the frame again after a few instructions.
+- **Code size.** Machine code grew by 40 to 60% in Acorn and TypeScript with the first version, and compilation took longer. Peak memory rose by about 1.5%.
+
+One variant seemed to save 5.5%. It was a compiler error: Splay no longer built its trees, and the benchmark's signature does not check them. The error is fixed in the saved prototype, [a new test](../tests/whole-function.js) covers it, and the table uses the corrected code.
+
+The 289 JavaScript tests gave the same output as the interpreter in three modes with a safe build. The AArch64 code was written but never run, and the native and Test262 suites were not run.
+
+A second attempt should start from the inliner instead: keep its results for each call, hold values in registers across calls that are not inlined, and allocate registers for the whole function. That is the large redesign this stage tried to avoid, and its ceiling stays near 4.5%.
+
 The ranges cannot simply be added. Items 2, 5 and 6 overlap, and faster code exposes other limits. Without overlap, all of them would save 15–32%. That would put Bubali at about 1.26–1.57× the elapsed time of d8 and 0.82–1.02× its CPU. Parity in elapsed time would also need more work on other threads.
 
 ### Constraints
@@ -245,7 +274,7 @@ The ranges cannot simply be added. Items 2, 5 and 6 overlap, and faster code exp
 2. **Item 2 was tried and did not pay off.** Cheaper calls save little, so the gain has to come from avoiding calls through more inlining. That overlaps with item 5.
 3. **Item 3 is merged together with a new allocator.** The sum saves 2.1%.
 4. **Item 4** probably cannot pass the 2% rule alone.
-5. **Design item 5** in parallel. It has the highest realistic ceiling and would absorb much of item 6, so item 6 should not be built first.
+5. **A first stage of item 5 was tried and did not pay off.** Its ceiling is about 4.5%, and reaching 2% needs the full redesign described above.
 
 ## Method and limits
 
