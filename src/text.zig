@@ -84,12 +84,14 @@ inline fn clearLastBit(mask: MaskInt, lane: usize) MaskInt {
     return mask ^ (@as(MaskInt, 1) << @intCast(if (is_little) lane else simd_width - 1 - lane));
 }
 
+/// Short inputs and early matches are common, so start with simple blocks.
+/// The standard search is unrolled and uses wider vectors on a long input.
 pub fn findByte(s: []const u8, byte: u8) ?usize {
     const target: Vec = @splat(byte);
     var i: usize = 0;
     while (s.len - i >= simd_width) : (i += simd_width) {
-        const v: Vec = s[i..][0..simd_width].*;
-        const mask: MaskInt = @bitCast(v == target);
+        if (i == 8 * simd_width) return std.mem.findScalarPos(u8, s, i, byte);
+        const mask: MaskInt = @bitCast(@as(Vec, s[i..][0..simd_width].*) == target);
         if (mask != 0) return i + firstBit(mask);
     }
     while (i < s.len) : (i += 1) {
@@ -139,7 +141,7 @@ pub fn countByte(s: []const u8, byte: u8) usize {
 pub fn findBytes(s: []const u8, needle: []const u8) ?usize {
     if (needle.len == 0) return 0;
     if (needle.len > s.len) return null;
-    if (needle.len == 1) return findByte(s, needle[0]);
+    if (needle.len == 1) return std.mem.findScalar(u8, s, needle[0]);
 
     const first = needle[0];
     const last = needle[needle.len - 1];
@@ -227,37 +229,31 @@ pub fn asciiPrefixLen(s: []const u8) usize {
 }
 
 pub fn asciiToLower(out: []u8, src: []const u8) void {
-    std.debug.assert(out.len == src.len);
-    const lo: Vec = @splat('A');
-    const hi: Vec = @splat('Z');
-    const bit: Vec = @splat(0x20);
-    var i: usize = 0;
-    while (src.len - i >= simd_width) : (i += simd_width) {
-        const v: Vec = src[i..][0..simd_width].*;
-        const upper = @select(bool, v >= lo, v <= hi, @as(@Vector(simd_width, bool), @splat(false)));
-        out[i..][0..simd_width].* = @select(u8, upper, v | bit, v);
-    }
-    while (i < src.len) : (i += 1) {
-        const c = src[i];
-        out[i] = if (c >= 'A' and c <= 'Z') c | 0x20 else c;
-    }
+    convertCase(out, src, 'A');
 }
 
 pub fn asciiToUpper(out: []u8, src: []const u8) void {
+    convertCase(out, src, 'a');
+}
+
+/// Flip the case of the 26 letters from `first`. The last block may overlap
+/// the one before it. Every block reads the source, so that is harmless.
+fn convertCase(out: []u8, src: []const u8, comptime first: u8) void {
     std.debug.assert(out.len == src.len);
-    const lo: Vec = @splat('a');
-    const hi: Vec = @splat('z');
-    const mask: Vec = @splat(0xdf);
-    var i: usize = 0;
-    while (src.len - i >= simd_width) : (i += simd_width) {
-        const v: Vec = src[i..][0..simd_width].*;
-        const lower = @select(bool, v >= lo, v <= hi, @as(@Vector(simd_width, bool), @splat(false)));
-        out[i..][0..simd_width].* = @select(u8, lower, v & mask, v);
-    }
-    while (i < src.len) : (i += 1) {
-        const c = src[i];
-        out[i] = if (c >= 'a' and c <= 'z') c & 0xdf else c;
-    }
+    inline for (.{ simd_width, 16, 8, 4 }) |width| if (src.len >= width) {
+        var i: usize = 0;
+        while (src.len - i > width) : (i += width) caseBlock(width, first, out[i..][0..width], src[i..][0..width]);
+        const last = src.len - width;
+        return caseBlock(width, first, out[last..][0..width], src[last..][0..width]);
+    };
+    for (out, src) |*o, c| o.* = if (c -% first < 26) c ^ 0x20 else c;
+}
+
+inline fn caseBlock(comptime width: usize, comptime first: u8, out: *[width]u8, src: *const [width]u8) void {
+    const Block = @Vector(width, u8);
+    const v: Block = src.*;
+    const letter = v -% @as(Block, @splat(first)) < @as(Block, @splat(26));
+    out.* = v ^ @select(u8, letter, @as(Block, @splat(0x20)), @as(Block, @splat(0)));
 }
 
 test "unaligned byte equality covers every position and stops at the slice boundary" {
@@ -357,31 +353,28 @@ pub fn fromUtf8(a: Allocator, s: []const u8) ![]const u8 {
 }
 
 pub fn len(s: []const u8) usize {
-    const mask_c0: Vec = @splat(0xc0);
-    const tag_80: Vec = @splat(0x80);
-    var continuations: usize = 0;
+    var n: usize = 0;
     var i: usize = 0;
-    while (s.len - i >= simd_width) : (i += simd_width) {
-        const v: Vec = s[i..][0..simd_width].*;
-        const cont: MaskInt = @bitCast((v & mask_c0) == tag_80);
-        continuations += @popCount(cont);
+    // The plain loop is as fast on short strings, which are the common case.
+    if (s.len >= 64) {
+        while (s.len - i >= simd_width) : (i += simd_width) n += simd_width - continuationCount(s[i..][0..simd_width].*);
     }
-    while (i < s.len) : (i += 1) {
-        continuations += @intFromBool(s[i] & 0xc0 == 0x80);
-    }
-    return s.len - continuations;
+    for (s[i..]) |byte| n += @intFromBool(byte & 0xc0 != 0x80);
+    return n;
 }
 
+inline fn continuationCount(v: Vec) usize {
+    const cont: MaskInt = @bitCast((v & @as(Vec, @splat(0xc0))) == @as(Vec, @splat(0x80)));
+    return @popCount(cont);
+}
+
+/// The byte position of a code unit. The slice must start at a character.
 pub fn offset(s: []const u8, units: usize) usize {
     if (units == 0) return 0;
-    const mask_c0: Vec = @splat(0xc0);
-    const tag_80: Vec = @splat(0x80);
     var n: usize = 0;
     var i: usize = 0;
     while (s.len - i >= simd_width) {
-        const v: Vec = s[i..][0..simd_width].*;
-        const cont: MaskInt = @bitCast((v & mask_c0) == tag_80);
-        const chunk_units = simd_width - @popCount(cont);
+        const chunk_units = simd_width - continuationCount(s[i..][0..simd_width].*);
         if (n + chunk_units > units) break;
         n += chunk_units;
         i += simd_width;
@@ -819,5 +812,90 @@ test "SIMD len, offset, fromUtf8, trim and ASCII case agree with scalar semantic
         _ = std.ascii.upperString(ref_hi[0..n], src_buf[0..n]);
         try std.testing.expectEqualStrings(ref_lo[0..n], out_lo[0..n]);
         try std.testing.expectEqualStrings(ref_hi[0..n], out_hi[0..n]);
+    }
+}
+
+test "vector text helpers match scalar references on random and malformed bytes" {
+    const t = std.testing;
+    const Reference = struct {
+        fn trim(s: []const u8, left: bool, right: bool) []const u8 {
+            var start: usize = 0;
+            var end: usize = 0;
+            var i: usize = 0;
+            while (i < s.len) {
+                const prev = i;
+                if (isSpace(read(s, &i))) {
+                    if (start == prev) start = i;
+                } else end = i;
+            }
+            const from = if (left) start else 0;
+            return s[from..if (right) @max(from, end) else s.len];
+        }
+        fn fromUtf8(a: Allocator, s: []const u8) ![]const u8 {
+            var out: Bytes = .empty;
+            var i: usize = 0;
+            while (i < s.len) try append(&out, a, read(s, &i));
+            return out.items;
+        }
+    };
+    const pieces = [_][]const u8{
+        "a",                 "b",        "Z",            "@",        "[",            "`",            "{",            " ",            " ",            " ",            "\t",           "\n",               "\x0b", "\x00", "\x7f",     "0123456789abcdef",
+        "                 ", "\xc2\xa0", "\xc2\x85",     "\xc3\xa9", "\xe2\x80\xa8", "\xe3\x80\x80", "\xef\xbb\xbf", "\xe1\x9a\x80", "\xe2\x80\x8b", "\xed\xa0\xbd", "\xed\xb8\x80", "\xf0\x9f\x98\x80",
+        // Stray continuation bytes, truncated sequences and invalid bytes.
+        "\x80", "\xa0", "\xbf\x80", "\xc2",
+        "\xe3\x80",          "\xe2",     "\xf0\x9f\x98", "\xff",     "\xc0\x80",
+    };
+    const well_formed = 28;
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var prng = std.Random.DefaultPrng.init(41);
+    const r = prng.random();
+    for (0..6000) |round| {
+        _ = arena.reset(.retain_capacity);
+        var out: Bytes = .empty;
+        const valid = round % 2 == 0;
+        for (0..r.uintAtMost(usize, if (round % 5 == 0) 60 else 9)) |_|
+            try out.appendSlice(arena.allocator(), pieces[r.uintLessThan(usize, if (valid) well_formed else pieces.len)]);
+        // An exact allocation lets the allocator notice a write past the end.
+        const s = try t.allocator.dupe(u8, out.items);
+        defer t.allocator.free(s);
+        var units: usize = 0;
+        for (s) |c| units += @intFromBool(c & 0xc0 != 0x80);
+        try t.expectEqual(units, len(s));
+        if (valid) {
+            var n: usize = 0;
+            for (s, 0..) |c, i| if (c & 0xc0 != 0x80) {
+                try t.expectEqual(i, offset(s, n));
+                n += 1;
+            };
+            try t.expectEqual(s.len, offset(s, n));
+            for ([_][2]bool{ .{ true, true }, .{ true, false }, .{ false, true } }) |side| {
+                const expected = Reference.trim(s, side[0], side[1]);
+                const actual = trim(s, side[0], side[1]);
+                try t.expectEqualStrings(expected, actual);
+                if (actual.len != 0) try t.expectEqual(expected.ptr, actual.ptr);
+            }
+        }
+        try t.expectEqualSlices(u8, try Reference.fromUtf8(arena.allocator(), s), try fromUtf8(arena.allocator(), s));
+        const lower = try t.allocator.alloc(u8, s.len);
+        defer t.allocator.free(lower);
+        const upper = try t.allocator.alloc(u8, s.len);
+        defer t.allocator.free(upper);
+        asciiToLower(lower, s);
+        asciiToUpper(upper, s);
+        for (s, lower, upper) |c, l, u| {
+            try t.expectEqual(std.ascii.toLower(c), l);
+            try t.expectEqual(std.ascii.toUpper(c), u);
+        }
+        for ([_]u8{ 'a', ' ', 0x80, 0xed, 0xff }) |c| {
+            try t.expectEqual(std.mem.findScalar(u8, s, c), findByte(s, c));
+            try t.expectEqual(std.mem.findScalarLast(u8, s, c), findByteLast(s, c));
+            try t.expectEqual(std.mem.countScalar(u8, s, c), countByte(s, c));
+        }
+        const at = r.uintAtMost(usize, s.len);
+        const needle = s[at..][0..r.uintAtMost(usize, @min(s.len - at, 40))];
+        const start = r.uintAtMost(usize, s.len);
+        try t.expectEqual(std.mem.findPos(u8, s, start, needle), findBytesPos(s, start, needle));
+        try t.expectEqual(std.mem.findLast(u8, s[0..start], needle), findBytesLast(s[0..start], needle));
     }
 }

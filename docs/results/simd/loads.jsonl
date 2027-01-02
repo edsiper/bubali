@@ -1,0 +1,312 @@
+{"app": "acorn", "trial": 0, "engine": "d8", "wall_ns": 41425333, "cpu_us": 78739}
+{"app": "acorn", "trial": 0, "engine": "bubali", "wall_ns": 80737357, "cpu_us": 80571}
+{"app": "acorn", "trial": 0, "engine": "previous", "wall_ns": 79792847, "cpu_us": 79633}
+{"app": "babel", "trial": 0, "engine": "previous", "wall_ns": 191052639, "cpu_us": 190906}
+{"app": "babel", "trial": 0, "engine": "bubali", "wall_ns": 186908896, "cpu_us": 186641}
+{"app": "babel", "trial": 0, "engine": "d8", "wall_ns": 118929643, "cpu_us": 159071}
+{"app": "typescript", "trial": 0, "engine": "previous", "wall_ns": 214168288, "cpu_us": 213836}
+{"app": "typescript", "trial": 0, "engine": "d8", "wall_ns": 121408006, "cpu_us": 174439}
+{"app": "typescript", "trial": 0, "engine": "bubali", "wall_ns": 211652845, "cpu_us": 211446}
+{"app": "lodash", "trial": 0, "engine": "previous", "wall_ns": 12357703, "cpu_us": 12214}
+{"app": "lodash", "trial": 0, "engine": "bubali", "wall_ns": 20441899, "cpu_us": 10733}
+{"app": "lodash", "trial": 0, "engine": "d8", "wall_ns": 17771466, "cpu_us": 20811}
+{"app": "lodash", "trial": 1, "engine": "d8", "wall_ns": 15439878, "cpu_us": 17518}
+{"app": "lodash", "trial": 1, "engine": "bubali", "wall_ns": 10407860, "cpu_us": 10330}
+{"app": "lodash", "trial": 1, "engine": "previous", "wall_ns": 11210944, "cpu_us": 11128}
+{"app": "acorn", "trial": 1, "engine": "previous", "wall_ns": 68366870, "cpu_us": 68259}
+{"app": "acorn", "trial": 1, "engine": "bubali", "wall_ns": 67521676, "cpu_us": 67371}
+{"app": "acorn", "trial": 1, "engine": "d8", "wall_ns": 33362256, "cpu_us": 65083}
+{"app": "babel", "trial": 1, "engine": "d8", "wall_ns": 115958185, "cpu_us": 157126}
+{"app": "babel", "trial": 1, "engine": "bubali", "wall_ns": 188073537, "cpu_us": 187682}
+{"app": "babel", "trial": 1, "engine": "previous", "wall_ns": 190415646, "cpu_us": 190092}
+{"app": "typescript", "trial": 1, "engine": "previous", "wall_ns": 213833270, "cpu_us": 213555}
+{"app": "typescript", "trial": 1, "engine": "bubali", "wall_ns": 210836566, "cpu_us": 210594}
+{"app": "typescript", "trial": 1, "engine": "d8", "wall_ns": 122338579, "cpu_us": 176728}
+{"app": "typescript", "trial": 2, "engine": "bubali", "wall_ns": 212993297, "cpu_us": 212495}
+{"app": "typescript", "trial": 2, "engine": "previous", "wall_ns": 214764405, "cpu_us": 214550}
+{"app": "typescript", "trial": 2, "engine": "d8", "wall_ns": 123711321, "cpu_us": 177323}
+{"app": "lodash", "trial": 2, "engine": "d8", "wall_ns": 16696552, "cpu_us": 18141}
+{"app": "lodash", "trial": 2, "engine": "bubali", "wall_ns": 10523366, "cpu_us": 10428}
+{"app": "lodash", "trial": 2, "engine": "previous", "wall_ns": 11046667, "cpu_us": 10988}
+{"app": "acorn", "trial": 2, "engine": "bubali", "wall_ns": 67975196, "cpu_us": 67897}
+{"app": "acorn", "trial": 2, "engine": "previous", "wall_ns": 67538718, "cpu_us": 67452}
+{"app": "acorn", "trial": 2, "engine": "d8", "wall_ns": 33518589, "cpu_us": 63876}
+{"app": "babel", "trial": 2, "engine": "previous", "wall_ns": 188999362, "cpu_us": 188840}
+{"app": "babel", "trial": 2, "engine": "d8", "wall_ns": 116271692, "cpu_us": 158767}
+{"app": "babel", "trial": 2, "engine": "bubali", "wall_ns": 187825453, "cpu_us": 187396}
+{"app": "typescript", "trial": 3, "engine": "bubali", "wall_ns": 210926615, "cpu_us": 210691}
+{"app": "typescript", "trial": 3, "engine": "previous", "wall_ns": 213779259, "cpu_us": 213479}
+{"app": "typescript", "trial": 3, "engine": "d8", "wall_ns": 121305714, "cpu_us": 175012}
+{"app": "acorn", "trial": 3, "engine": "previous", "wall_ns": 68600387, "cpu_us": 68440}
+{"app": "acorn", "trial": 3, "engine": "bubali", "wall_ns": 68331614, "cpu_us": 68140}
+{"app": "acorn", "trial": 3, "engine": "d8", "wall_ns": 31305413, "cpu_us": 63993}
+{"app": "lodash", "trial": 3, "engine": "bubali", "wall_ns": 10489283, "cpu_us": 10383}
+{"app": "lodash", "trial": 3, "engine": "d8", "wall_ns": 16451233, "cpu_us": 18001}
+{"app": "lodash", "trial": 3, "engine": "previous", "wall_ns": 11202008, "cpu_us": 11111}
+{"app": "babel", "trial": 3, "engine": "d8", "wall_ns": 116262034, "cpu_us": 153563}
+{"app": "babel", "trial": 3, "engine": "previous", "wall_ns": 190241299, "cpu_us": 189716}
+{"app": "babel", "trial": 3, "engine": "bubali", "wall_ns": 187033058, "cpu_us": 186759}
+{"app": "typescript", "trial": 4, "engine": "d8", "wall_ns": 121504787, "cpu_us": 171514}
+{"app": "typescript", "trial": 4, "engine": "previous", "wall_ns": 213879838, "cpu_us": 213657}
+{"app": "typescript", "trial": 4, "engine": "bubali", "wall_ns": 211100521, "cpu_us": 210843}
+{"app": "lodash", "trial": 4, "engine": "previous", "wall_ns": 11416249, "cpu_us": 11174}
+{"app": "lodash", "trial": 4, "engine": "d8", "wall_ns": 18258849, "cpu_us": 20977}
+{"app": "lodash", "trial": 4, "engine": "bubali", "wall_ns": 10966005, "cpu_us": 10266}
+{"app": "babel", "trial": 4, "engine": "bubali", "wall_ns": 186319101, "cpu_us": 186158}
+{"app": "babel", "trial": 4, "engine": "d8", "wall_ns": 114971527, "cpu_us": 156531}
+{"app": "babel", "trial": 4, "engine": "previous", "wall_ns": 188961372, "cpu_us": 188759}
+{"app": "acorn", "trial": 4, "engine": "previous", "wall_ns": 70112851, "cpu_us": 69914}
+{"app": "acorn", "trial": 4, "engine": "bubali", "wall_ns": 68166034, "cpu_us": 67972}
+{"app": "acorn", "trial": 4, "engine": "d8", "wall_ns": 32841971, "cpu_us": 64013}
+{"app": "typescript", "trial": 5, "engine": "d8", "wall_ns": 122322669, "cpu_us": 174016}
+{"app": "typescript", "trial": 5, "engine": "bubali", "wall_ns": 211093988, "cpu_us": 210866}
+{"app": "typescript", "trial": 5, "engine": "previous", "wall_ns": 214599706, "cpu_us": 213991}
+{"app": "babel", "trial": 5, "engine": "previous", "wall_ns": 189628010, "cpu_us": 189326}
+{"app": "babel", "trial": 5, "engine": "d8", "wall_ns": 115471163, "cpu_us": 155733}
+{"app": "babel", "trial": 5, "engine": "bubali", "wall_ns": 187304027, "cpu_us": 187091}
+{"app": "lodash", "trial": 5, "engine": "previous", "wall_ns": 11202338, "cpu_us": 10985}
+{"app": "lodash", "trial": 5, "engine": "d8", "wall_ns": 16974382, "cpu_us": 21065}
+{"app": "lodash", "trial": 5, "engine": "bubali", "wall_ns": 10396419, "cpu_us": 10327}
+{"app": "acorn", "trial": 5, "engine": "bubali", "wall_ns": 67682958, "cpu_us": 67596}
+{"app": "acorn", "trial": 5, "engine": "previous", "wall_ns": 67827199, "cpu_us": 67699}
+{"app": "acorn", "trial": 5, "engine": "d8", "wall_ns": 33208608, "cpu_us": 65938}
+{"app": "babel", "trial": 6, "engine": "d8", "wall_ns": 115103214, "cpu_us": 156312}
+{"app": "babel", "trial": 6, "engine": "previous", "wall_ns": 189126180, "cpu_us": 188750}
+{"app": "babel", "trial": 6, "engine": "bubali", "wall_ns": 187619828, "cpu_us": 187339}
+{"app": "typescript", "trial": 6, "engine": "d8", "wall_ns": 124537359, "cpu_us": 178247}
+{"app": "typescript", "trial": 6, "engine": "bubali", "wall_ns": 210756576, "cpu_us": 210552}
+{"app": "typescript", "trial": 6, "engine": "previous", "wall_ns": 213527107, "cpu_us": 213214}
+{"app": "acorn", "trial": 6, "engine": "bubali", "wall_ns": 71277793, "cpu_us": 71093}
+{"app": "acorn", "trial": 6, "engine": "previous", "wall_ns": 68274988, "cpu_us": 68031}
+{"app": "acorn", "trial": 6, "engine": "d8", "wall_ns": 32680950, "cpu_us": 63390}
+{"app": "lodash", "trial": 6, "engine": "previous", "wall_ns": 11496369, "cpu_us": 11388}
+{"app": "lodash", "trial": 6, "engine": "d8", "wall_ns": 16752607, "cpu_us": 18935}
+{"app": "lodash", "trial": 6, "engine": "bubali", "wall_ns": 10323872, "cpu_us": 10248}
+{"app": "babel", "trial": 7, "engine": "d8", "wall_ns": 117293597, "cpu_us": 158275}
+{"app": "babel", "trial": 7, "engine": "previous", "wall_ns": 189593014, "cpu_us": 188370}
+{"app": "babel", "trial": 7, "engine": "bubali", "wall_ns": 186490301, "cpu_us": 186241}
+{"app": "acorn", "trial": 7, "engine": "bubali", "wall_ns": 69210280, "cpu_us": 69045}
+{"app": "acorn", "trial": 7, "engine": "d8", "wall_ns": 32471428, "cpu_us": 62935}
+{"app": "acorn", "trial": 7, "engine": "previous", "wall_ns": 68648979, "cpu_us": 68468}
+{"app": "lodash", "trial": 7, "engine": "bubali", "wall_ns": 10864776, "cpu_us": 10726}
+{"app": "lodash", "trial": 7, "engine": "previous", "wall_ns": 11985395, "cpu_us": 11898}
+{"app": "lodash", "trial": 7, "engine": "d8", "wall_ns": 17170139, "cpu_us": 18933}
+{"app": "typescript", "trial": 7, "engine": "previous", "wall_ns": 213887662, "cpu_us": 213718}
+{"app": "typescript", "trial": 7, "engine": "d8", "wall_ns": 124542849, "cpu_us": 177337}
+{"app": "typescript", "trial": 7, "engine": "bubali", "wall_ns": 211164341, "cpu_us": 210927}
+{"app": "babel", "trial": 8, "engine": "bubali", "wall_ns": 187939987, "cpu_us": 187722}
+{"app": "babel", "trial": 8, "engine": "d8", "wall_ns": 116383342, "cpu_us": 156858}
+{"app": "babel", "trial": 8, "engine": "previous", "wall_ns": 190537554, "cpu_us": 190348}
+{"app": "typescript", "trial": 8, "engine": "bubali", "wall_ns": 210624268, "cpu_us": 210223}
+{"app": "typescript", "trial": 8, "engine": "previous", "wall_ns": 213340567, "cpu_us": 213139}
+{"app": "typescript", "trial": 8, "engine": "d8", "wall_ns": 121307087, "cpu_us": 177019}
+{"app": "acorn", "trial": 8, "engine": "bubali", "wall_ns": 69922033, "cpu_us": 69740}
+{"app": "acorn", "trial": 8, "engine": "d8", "wall_ns": 32188728, "cpu_us": 63876}
+{"app": "acorn", "trial": 8, "engine": "previous", "wall_ns": 68290907, "cpu_us": 68153}
+{"app": "lodash", "trial": 8, "engine": "previous", "wall_ns": 12192824, "cpu_us": 12060}
+{"app": "lodash", "trial": 8, "engine": "d8", "wall_ns": 16977358, "cpu_us": 19774}
+{"app": "lodash", "trial": 8, "engine": "bubali", "wall_ns": 10371431, "cpu_us": 10302}
+{"app": "babel", "trial": 9, "engine": "previous", "wall_ns": 189698934, "cpu_us": 189621}
+{"app": "babel", "trial": 9, "engine": "d8", "wall_ns": 117342589, "cpu_us": 160240}
+{"app": "babel", "trial": 9, "engine": "bubali", "wall_ns": 186845988, "cpu_us": 186611}
+{"app": "lodash", "trial": 9, "engine": "previous", "wall_ns": 11857135, "cpu_us": 11639}
+{"app": "lodash", "trial": 9, "engine": "bubali", "wall_ns": 11267711, "cpu_us": 11124}
+{"app": "lodash", "trial": 9, "engine": "d8", "wall_ns": 16441564, "cpu_us": 19057}
+{"app": "typescript", "trial": 9, "engine": "bubali", "wall_ns": 209905030, "cpu_us": 209745}
+{"app": "typescript", "trial": 9, "engine": "previous", "wall_ns": 213582150, "cpu_us": 213309}
+{"app": "typescript", "trial": 9, "engine": "d8", "wall_ns": 120627263, "cpu_us": 173391}
+{"app": "acorn", "trial": 9, "engine": "bubali", "wall_ns": 69072963, "cpu_us": 68894}
+{"app": "acorn", "trial": 9, "engine": "previous", "wall_ns": 68408468, "cpu_us": 68208}
+{"app": "acorn", "trial": 9, "engine": "d8", "wall_ns": 33500245, "cpu_us": 64414}
+{"app": "acorn", "trial": 10, "engine": "d8", "wall_ns": 31992500, "cpu_us": 61050}
+{"app": "acorn", "trial": 10, "engine": "previous", "wall_ns": 68921138, "cpu_us": 68784}
+{"app": "acorn", "trial": 10, "engine": "bubali", "wall_ns": 68456468, "cpu_us": 68276}
+{"app": "typescript", "trial": 10, "engine": "d8", "wall_ns": 124075563, "cpu_us": 173938}
+{"app": "typescript", "trial": 10, "engine": "bubali", "wall_ns": 211395312, "cpu_us": 211171}
+{"app": "typescript", "trial": 10, "engine": "previous", "wall_ns": 214985950, "cpu_us": 214665}
+{"app": "lodash", "trial": 10, "engine": "d8", "wall_ns": 18961366, "cpu_us": 20737}
+{"app": "lodash", "trial": 10, "engine": "previous", "wall_ns": 11367337, "cpu_us": 11251}
+{"app": "lodash", "trial": 10, "engine": "bubali", "wall_ns": 10750763, "cpu_us": 10666}
+{"app": "babel", "trial": 10, "engine": "d8", "wall_ns": 118437761, "cpu_us": 156864}
+{"app": "babel", "trial": 10, "engine": "bubali", "wall_ns": 187663389, "cpu_us": 187448}
+{"app": "babel", "trial": 10, "engine": "previous", "wall_ns": 189100773, "cpu_us": 188652}
+{"app": "lodash", "trial": 11, "engine": "d8", "wall_ns": 18631216, "cpu_us": 21961}
+{"app": "lodash", "trial": 11, "engine": "bubali", "wall_ns": 10296351, "cpu_us": 10205}
+{"app": "lodash", "trial": 11, "engine": "previous", "wall_ns": 11076673, "cpu_us": 11002}
+{"app": "typescript", "trial": 11, "engine": "bubali", "wall_ns": 210252361, "cpu_us": 210086}
+{"app": "typescript", "trial": 11, "engine": "previous", "wall_ns": 215184392, "cpu_us": 214914}
+{"app": "typescript", "trial": 11, "engine": "d8", "wall_ns": 125564003, "cpu_us": 179140}
+{"app": "babel", "trial": 11, "engine": "d8", "wall_ns": 118351600, "cpu_us": 160198}
+{"app": "babel", "trial": 11, "engine": "previous", "wall_ns": 189436682, "cpu_us": 189220}
+{"app": "babel", "trial": 11, "engine": "bubali", "wall_ns": 187405176, "cpu_us": 186756}
+{"app": "acorn", "trial": 11, "engine": "d8", "wall_ns": 34885069, "cpu_us": 65456}
+{"app": "acorn", "trial": 11, "engine": "bubali", "wall_ns": 68800452, "cpu_us": 68652}
+{"app": "acorn", "trial": 11, "engine": "previous", "wall_ns": 69558342, "cpu_us": 69443}
+{"app": "typescript", "trial": 12, "engine": "bubali", "wall_ns": 210399017, "cpu_us": 210191}
+{"app": "typescript", "trial": 12, "engine": "previous", "wall_ns": 213413604, "cpu_us": 213166}
+{"app": "typescript", "trial": 12, "engine": "d8", "wall_ns": 121931827, "cpu_us": 174835}
+{"app": "lodash", "trial": 12, "engine": "bubali", "wall_ns": 10726607, "cpu_us": 10588}
+{"app": "lodash", "trial": 12, "engine": "d8", "wall_ns": 15890000, "cpu_us": 18157}
+{"app": "lodash", "trial": 12, "engine": "previous", "wall_ns": 11440915, "cpu_us": 10973}
+{"app": "babel", "trial": 12, "engine": "previous", "wall_ns": 188748934, "cpu_us": 188602}
+{"app": "babel", "trial": 12, "engine": "d8", "wall_ns": 118627637, "cpu_us": 159778}
+{"app": "babel", "trial": 12, "engine": "bubali", "wall_ns": 186810321, "cpu_us": 186585}
+{"app": "acorn", "trial": 12, "engine": "bubali", "wall_ns": 69503439, "cpu_us": 69277}
+{"app": "acorn", "trial": 12, "engine": "previous", "wall_ns": 68228250, "cpu_us": 68003}
+{"app": "acorn", "trial": 12, "engine": "d8", "wall_ns": 32598886, "cpu_us": 62468}
+{"app": "typescript", "trial": 13, "engine": "previous", "wall_ns": 213853818, "cpu_us": 213682}
+{"app": "typescript", "trial": 13, "engine": "d8", "wall_ns": 125544656, "cpu_us": 175819}
+{"app": "typescript", "trial": 13, "engine": "bubali", "wall_ns": 210595434, "cpu_us": 210246}
+{"app": "lodash", "trial": 13, "engine": "bubali", "wall_ns": 10742507, "cpu_us": 10545}
+{"app": "lodash", "trial": 13, "engine": "d8", "wall_ns": 19110014, "cpu_us": 21258}
+{"app": "lodash", "trial": 13, "engine": "previous", "wall_ns": 11736038, "cpu_us": 11059}
+{"app": "babel", "trial": 13, "engine": "bubali", "wall_ns": 187750223, "cpu_us": 187635}
+{"app": "babel", "trial": 13, "engine": "d8", "wall_ns": 119007237, "cpu_us": 161644}
+{"app": "babel", "trial": 13, "engine": "previous", "wall_ns": 188884237, "cpu_us": 188672}
+{"app": "acorn", "trial": 13, "engine": "bubali", "wall_ns": 68325743, "cpu_us": 68104}
+{"app": "acorn", "trial": 13, "engine": "previous", "wall_ns": 67807682, "cpu_us": 67638}
+{"app": "acorn", "trial": 13, "engine": "d8", "wall_ns": 33442257, "cpu_us": 64203}
+{"app": "acorn", "trial": 14, "engine": "previous", "wall_ns": 68710013, "cpu_us": 68572}
+{"app": "acorn", "trial": 14, "engine": "d8", "wall_ns": 33271005, "cpu_us": 64480}
+{"app": "acorn", "trial": 14, "engine": "bubali", "wall_ns": 68521970, "cpu_us": 68375}
+{"app": "babel", "trial": 14, "engine": "bubali", "wall_ns": 186202733, "cpu_us": 185837}
+{"app": "babel", "trial": 14, "engine": "previous", "wall_ns": 188874198, "cpu_us": 188641}
+{"app": "babel", "trial": 14, "engine": "d8", "wall_ns": 116867439, "cpu_us": 159564}
+{"app": "typescript", "trial": 14, "engine": "bubali", "wall_ns": 210644756, "cpu_us": 210441}
+{"app": "typescript", "trial": 14, "engine": "d8", "wall_ns": 121438713, "cpu_us": 174259}
+{"app": "typescript", "trial": 14, "engine": "previous", "wall_ns": 214996641, "cpu_us": 213624}
+{"app": "lodash", "trial": 14, "engine": "bubali", "wall_ns": 11141935, "cpu_us": 11008}
+{"app": "lodash", "trial": 14, "engine": "d8", "wall_ns": 18249132, "cpu_us": 20706}
+{"app": "lodash", "trial": 14, "engine": "previous", "wall_ns": 11200164, "cpu_us": 11121}
+{"app": "babel", "trial": 15, "engine": "previous", "wall_ns": 188956402, "cpu_us": 188820}
+{"app": "babel", "trial": 15, "engine": "d8", "wall_ns": 118494427, "cpu_us": 158984}
+{"app": "babel", "trial": 15, "engine": "bubali", "wall_ns": 187882941, "cpu_us": 187668}
+{"app": "acorn", "trial": 15, "engine": "bubali", "wall_ns": 70682378, "cpu_us": 70404}
+{"app": "acorn", "trial": 15, "engine": "d8", "wall_ns": 33903700, "cpu_us": 64327}
+{"app": "acorn", "trial": 15, "engine": "previous", "wall_ns": 68789311, "cpu_us": 68631}
+{"app": "lodash", "trial": 15, "engine": "bubali", "wall_ns": 10453496, "cpu_us": 10324}
+{"app": "lodash", "trial": 15, "engine": "previous", "wall_ns": 11156492, "cpu_us": 11104}
+{"app": "lodash", "trial": 15, "engine": "d8", "wall_ns": 17245531, "cpu_us": 19628}
+{"app": "typescript", "trial": 15, "engine": "bubali", "wall_ns": 211446269, "cpu_us": 210708}
+{"app": "typescript", "trial": 15, "engine": "d8", "wall_ns": 122900191, "cpu_us": 177457}
+{"app": "typescript", "trial": 15, "engine": "previous", "wall_ns": 214931769, "cpu_us": 214681}
+{"app": "lodash", "trial": 16, "engine": "d8", "wall_ns": 17693239, "cpu_us": 20631}
+{"app": "lodash", "trial": 16, "engine": "bubali", "wall_ns": 10986414, "cpu_us": 10362}
+{"app": "lodash", "trial": 16, "engine": "previous", "wall_ns": 11048289, "cpu_us": 10970}
+{"app": "typescript", "trial": 16, "engine": "bubali", "wall_ns": 210977870, "cpu_us": 210857}
+{"app": "typescript", "trial": 16, "engine": "previous", "wall_ns": 213672900, "cpu_us": 213403}
+{"app": "typescript", "trial": 16, "engine": "d8", "wall_ns": 121764374, "cpu_us": 175808}
+{"app": "acorn", "trial": 16, "engine": "previous", "wall_ns": 69607986, "cpu_us": 68472}
+{"app": "acorn", "trial": 16, "engine": "d8", "wall_ns": 34255870, "cpu_us": 64249}
+{"app": "acorn", "trial": 16, "engine": "bubali", "wall_ns": 68919024, "cpu_us": 68769}
+{"app": "babel", "trial": 16, "engine": "bubali", "wall_ns": 185691675, "cpu_us": 185493}
+{"app": "babel", "trial": 16, "engine": "previous", "wall_ns": 190744632, "cpu_us": 190540}
+{"app": "babel", "trial": 16, "engine": "d8", "wall_ns": 118950642, "cpu_us": 158723}
+{"app": "typescript", "trial": 17, "engine": "previous", "wall_ns": 213998991, "cpu_us": 213744}
+{"app": "typescript", "trial": 17, "engine": "bubali", "wall_ns": 212828147, "cpu_us": 212568}
+{"app": "typescript", "trial": 17, "engine": "d8", "wall_ns": 121704632, "cpu_us": 177342}
+{"app": "babel", "trial": 17, "engine": "previous", "wall_ns": 189289186, "cpu_us": 189078}
+{"app": "babel", "trial": 17, "engine": "d8", "wall_ns": 117676715, "cpu_us": 158300}
+{"app": "babel", "trial": 17, "engine": "bubali", "wall_ns": 187878252, "cpu_us": 187693}
+{"app": "acorn", "trial": 17, "engine": "d8", "wall_ns": 33511145, "cpu_us": 65109}
+{"app": "acorn", "trial": 17, "engine": "bubali", "wall_ns": 69029802, "cpu_us": 68828}
+{"app": "acorn", "trial": 17, "engine": "previous", "wall_ns": 69612123, "cpu_us": 69410}
+{"app": "lodash", "trial": 17, "engine": "d8", "wall_ns": 16665444, "cpu_us": 20598}
+{"app": "lodash", "trial": 17, "engine": "previous", "wall_ns": 10447624, "cpu_us": 10366}
+{"app": "lodash", "trial": 17, "engine": "bubali", "wall_ns": 9939753, "cpu_us": 9900}
+{"app": "typescript", "trial": 18, "engine": "d8", "wall_ns": 120663110, "cpu_us": 174470}
+{"app": "typescript", "trial": 18, "engine": "previous", "wall_ns": 214089941, "cpu_us": 213757}
+{"app": "typescript", "trial": 18, "engine": "bubali", "wall_ns": 211964168, "cpu_us": 211698}
+{"app": "babel", "trial": 18, "engine": "bubali", "wall_ns": 189663977, "cpu_us": 189437}
+{"app": "babel", "trial": 18, "engine": "previous", "wall_ns": 188938639, "cpu_us": 188629}
+{"app": "babel", "trial": 18, "engine": "d8", "wall_ns": 119382641, "cpu_us": 158362}
+{"app": "lodash", "trial": 18, "engine": "bubali", "wall_ns": 10730774, "cpu_us": 10608}
+{"app": "lodash", "trial": 18, "engine": "d8", "wall_ns": 16170186, "cpu_us": 17855}
+{"app": "lodash", "trial": 18, "engine": "previous", "wall_ns": 11052458, "cpu_us": 10978}
+{"app": "acorn", "trial": 18, "engine": "bubali", "wall_ns": 68002938, "cpu_us": 67907}
+{"app": "acorn", "trial": 18, "engine": "d8", "wall_ns": 31394519, "cpu_us": 64366}
+{"app": "acorn", "trial": 18, "engine": "previous", "wall_ns": 68442612, "cpu_us": 68198}
+{"app": "babel", "trial": 19, "engine": "bubali", "wall_ns": 189529916, "cpu_us": 189356}
+{"app": "babel", "trial": 19, "engine": "previous", "wall_ns": 189329210, "cpu_us": 189098}
+{"app": "babel", "trial": 19, "engine": "d8", "wall_ns": 119288064, "cpu_us": 160167}
+{"app": "lodash", "trial": 19, "engine": "previous", "wall_ns": 11538889, "cpu_us": 11416}
+{"app": "lodash", "trial": 19, "engine": "d8", "wall_ns": 16042667, "cpu_us": 18612}
+{"app": "lodash", "trial": 19, "engine": "bubali", "wall_ns": 10237831, "cpu_us": 10148}
+{"app": "acorn", "trial": 19, "engine": "bubali", "wall_ns": 67671588, "cpu_us": 67586}
+{"app": "acorn", "trial": 19, "engine": "d8", "wall_ns": 32942780, "cpu_us": 63354}
+{"app": "acorn", "trial": 19, "engine": "previous", "wall_ns": 68786216, "cpu_us": 68632}
+{"app": "typescript", "trial": 19, "engine": "d8", "wall_ns": 123160920, "cpu_us": 178257}
+{"app": "typescript", "trial": 19, "engine": "previous", "wall_ns": 215601132, "cpu_us": 214128}
+{"app": "typescript", "trial": 19, "engine": "bubali", "wall_ns": 211800121, "cpu_us": 211515}
+{"app": "babel", "trial": 0, "engine": "d8", "rss_kib": 52940, "anon_kib": 27340, "maxrss_kib": 52724}
+{"app": "babel", "trial": 0, "engine": "bubali", "rss_kib": 46648, "anon_kib": 41192, "maxrss_kib": 45948}
+{"app": "babel", "trial": 0, "engine": "previous", "rss_kib": 46688, "anon_kib": 41184, "maxrss_kib": 46396}
+{"app": "lodash", "trial": 0, "engine": "d8", "rss_kib": 35816, "anon_kib": 10952, "maxrss_kib": 35068}
+{"app": "lodash", "trial": 0, "engine": "previous", "rss_kib": 11232, "anon_kib": 5600, "maxrss_kib": 10816}
+{"app": "lodash", "trial": 0, "engine": "bubali", "rss_kib": 11212, "anon_kib": 5684, "maxrss_kib": 10996}
+{"app": "typescript", "trial": 0, "engine": "d8", "rss_kib": 65568, "anon_kib": 39784, "maxrss_kib": 65672}
+{"app": "typescript", "trial": 0, "engine": "bubali", "rss_kib": 61636, "anon_kib": 56120, "maxrss_kib": 61244}
+{"app": "typescript", "trial": 0, "engine": "previous", "rss_kib": 61648, "anon_kib": 56016, "maxrss_kib": 61132}
+{"app": "acorn", "trial": 0, "engine": "previous", "rss_kib": 20312, "anon_kib": 14808, "maxrss_kib": 19572}
+{"app": "acorn", "trial": 0, "engine": "bubali", "rss_kib": 20112, "anon_kib": 14784, "maxrss_kib": 19956}
+{"app": "acorn", "trial": 0, "engine": "d8", "rss_kib": 43772, "anon_kib": 19392, "maxrss_kib": 42820}
+{"app": "babel", "trial": 1, "engine": "d8", "rss_kib": 53276, "anon_kib": 27288, "maxrss_kib": 52984}
+{"app": "babel", "trial": 1, "engine": "bubali", "rss_kib": 46688, "anon_kib": 41176, "maxrss_kib": 46276}
+{"app": "babel", "trial": 1, "engine": "previous", "rss_kib": 46680, "anon_kib": 41176, "maxrss_kib": 46276}
+{"app": "acorn", "trial": 1, "engine": "previous", "rss_kib": 20300, "anon_kib": 14796, "maxrss_kib": 19816}
+{"app": "acorn", "trial": 1, "engine": "bubali", "rss_kib": 20188, "anon_kib": 14800, "maxrss_kib": 19908}
+{"app": "acorn", "trial": 1, "engine": "d8", "rss_kib": 43368, "anon_kib": 19000, "maxrss_kib": 42684}
+{"app": "lodash", "trial": 1, "engine": "previous", "rss_kib": 11244, "anon_kib": 5612, "maxrss_kib": 11184}
+{"app": "lodash", "trial": 1, "engine": "bubali", "rss_kib": 11232, "anon_kib": 5704, "maxrss_kib": 11032}
+{"app": "lodash", "trial": 1, "engine": "d8", "rss_kib": 35740, "anon_kib": 10912, "maxrss_kib": 35092}
+{"app": "typescript", "trial": 1, "engine": "d8", "rss_kib": 65924, "anon_kib": 40380, "maxrss_kib": 66592}
+{"app": "typescript", "trial": 1, "engine": "previous", "rss_kib": 61756, "anon_kib": 56124, "maxrss_kib": 61364}
+{"app": "typescript", "trial": 1, "engine": "bubali", "rss_kib": 61596, "anon_kib": 56052, "maxrss_kib": 61272}
+{"app": "lodash", "trial": 2, "engine": "previous", "rss_kib": 11348, "anon_kib": 5716, "maxrss_kib": 11196}
+{"app": "lodash", "trial": 2, "engine": "bubali", "rss_kib": 11124, "anon_kib": 5596, "maxrss_kib": 11012}
+{"app": "lodash", "trial": 2, "engine": "d8", "rss_kib": 35184, "anon_kib": 11004, "maxrss_kib": 34512}
+{"app": "acorn", "trial": 2, "engine": "bubali", "rss_kib": 20112, "anon_kib": 14784, "maxrss_kib": 19644}
+{"app": "acorn", "trial": 2, "engine": "previous", "rss_kib": 20172, "anon_kib": 14796, "maxrss_kib": 19572}
+{"app": "acorn", "trial": 2, "engine": "d8", "rss_kib": 43012, "anon_kib": 18504, "maxrss_kib": 42576}
+{"app": "babel", "trial": 2, "engine": "bubali", "rss_kib": 46688, "anon_kib": 41184, "maxrss_kib": 46248}
+{"app": "babel", "trial": 2, "engine": "previous", "rss_kib": 46684, "anon_kib": 41180, "maxrss_kib": 46304}
+{"app": "babel", "trial": 2, "engine": "d8", "rss_kib": 53684, "anon_kib": 27736, "maxrss_kib": 52884}
+{"app": "typescript", "trial": 2, "engine": "d8", "rss_kib": 66240, "anon_kib": 40672, "maxrss_kib": 66252}
+{"app": "typescript", "trial": 2, "engine": "bubali", "rss_kib": 61600, "anon_kib": 56024, "maxrss_kib": 61500}
+{"app": "typescript", "trial": 2, "engine": "previous", "rss_kib": 61588, "anon_kib": 56084, "maxrss_kib": 61356}
+{"app": "typescript", "trial": 3, "engine": "bubali", "rss_kib": 61592, "anon_kib": 56016, "maxrss_kib": 61496}
+{"app": "typescript", "trial": 3, "engine": "previous", "rss_kib": 61624, "anon_kib": 56120, "maxrss_kib": 61152}
+{"app": "typescript", "trial": 3, "engine": "d8", "rss_kib": 66528, "anon_kib": 40776, "maxrss_kib": 65408}
+{"app": "lodash", "trial": 3, "engine": "bubali", "rss_kib": 11208, "anon_kib": 5680, "maxrss_kib": 11016}
+{"app": "lodash", "trial": 3, "engine": "previous", "rss_kib": 11360, "anon_kib": 5728, "maxrss_kib": 11192}
+{"app": "lodash", "trial": 3, "engine": "d8", "rss_kib": 35388, "anon_kib": 10796, "maxrss_kib": 34284}
+{"app": "acorn", "trial": 3, "engine": "bubali", "rss_kib": 20184, "anon_kib": 14796, "maxrss_kib": 19896}
+{"app": "acorn", "trial": 3, "engine": "previous", "rss_kib": 20164, "anon_kib": 14788, "maxrss_kib": 19560}
+{"app": "acorn", "trial": 3, "engine": "d8", "rss_kib": 42912, "anon_kib": 18428, "maxrss_kib": 42268}
+{"app": "babel", "trial": 3, "engine": "d8", "rss_kib": 53004, "anon_kib": 27336, "maxrss_kib": 52796}
+{"app": "babel", "trial": 3, "engine": "bubali", "rss_kib": 46632, "anon_kib": 41176, "maxrss_kib": 46112}
+{"app": "babel", "trial": 3, "engine": "previous", "rss_kib": 46736, "anon_kib": 41172, "maxrss_kib": 46320}
+{"app": "acorn", "trial": 4, "engine": "bubali", "rss_kib": 20176, "anon_kib": 14788, "maxrss_kib": 19892}
+{"app": "acorn", "trial": 4, "engine": "previous", "rss_kib": 20168, "anon_kib": 14792, "maxrss_kib": 19828}
+{"app": "acorn", "trial": 4, "engine": "d8", "rss_kib": 43192, "anon_kib": 18780, "maxrss_kib": 42540}
+{"app": "babel", "trial": 4, "engine": "previous", "rss_kib": 46680, "anon_kib": 41176, "maxrss_kib": 46144}
+{"app": "babel", "trial": 4, "engine": "bubali", "rss_kib": 46684, "anon_kib": 41180, "maxrss_kib": 46176}
+{"app": "babel", "trial": 4, "engine": "d8", "rss_kib": 53432, "anon_kib": 27788, "maxrss_kib": 53096}
+{"app": "lodash", "trial": 4, "engine": "bubali", "rss_kib": 11204, "anon_kib": 5676, "maxrss_kib": 11012}
+{"app": "lodash", "trial": 4, "engine": "previous", "rss_kib": 11432, "anon_kib": 5736, "maxrss_kib": 10840}
+{"app": "lodash", "trial": 4, "engine": "d8", "rss_kib": 35760, "anon_kib": 10896, "maxrss_kib": 34556}
+{"app": "typescript", "trial": 4, "engine": "d8", "rss_kib": 65928, "anon_kib": 40716, "maxrss_kib": 65100}
+{"app": "typescript", "trial": 4, "engine": "bubali", "rss_kib": 61604, "anon_kib": 56028, "maxrss_kib": 61504}
+{"app": "typescript", "trial": 4, "engine": "previous", "rss_kib": 61616, "anon_kib": 56112, "maxrss_kib": 61232}
+{"app": "lodash", "trial": 5, "engine": "bubali", "rss_kib": 11200, "anon_kib": 5672, "maxrss_kib": 11020}
+{"app": "lodash", "trial": 5, "engine": "d8", "rss_kib": 35432, "anon_kib": 10988, "maxrss_kib": 34712}
+{"app": "lodash", "trial": 5, "engine": "previous", "rss_kib": 11336, "anon_kib": 5704, "maxrss_kib": 11008}
+{"app": "babel", "trial": 5, "engine": "previous", "rss_kib": 46744, "anon_kib": 41180, "maxrss_kib": 46220}
+{"app": "babel", "trial": 5, "engine": "d8", "rss_kib": 53216, "anon_kib": 27552, "maxrss_kib": 52536}
+{"app": "babel", "trial": 5, "engine": "bubali", "rss_kib": 46640, "anon_kib": 41184, "maxrss_kib": 46056}
+{"app": "acorn", "trial": 5, "engine": "d8", "rss_kib": 43464, "anon_kib": 18884, "maxrss_kib": 42792}
+{"app": "acorn", "trial": 5, "engine": "bubali", "rss_kib": 20116, "anon_kib": 14788, "maxrss_kib": 19900}
+{"app": "acorn", "trial": 5, "engine": "previous", "rss_kib": 20300, "anon_kib": 14796, "maxrss_kib": 19816}
+{"app": "typescript", "trial": 5, "engine": "bubali", "rss_kib": 61576, "anon_kib": 56060, "maxrss_kib": 61484}
+{"app": "typescript", "trial": 5, "engine": "d8", "rss_kib": 67336, "anon_kib": 41368, "maxrss_kib": 66316}
+{"app": "typescript", "trial": 5, "engine": "previous", "rss_kib": 61648, "anon_kib": 56016, "maxrss_kib": 61360}

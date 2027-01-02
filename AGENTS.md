@@ -107,6 +107,11 @@ timing, so reproduce tier bugs with the default settings too.
   Internal CESU-8 byte offsets can differ from JS indices. The x86-64 object
   guard subtracts the highest NaN tag to recover the address. Check both
   native backends and `src/snapshot/format.zig` when changing tags.
+- The block helpers in `src/text.zig`, `json.zig` and `lexer.zig` may not read
+  past a slice. Pass `text.offset` a slice that starts at a character. Trim
+  from the right by decoding whole characters. Compare short inputs as well
+  as long ones when changing a block width, and run
+  [text blocks](tests/text-blocks.js).
 - Prototype walks use live revisions to validate links. Always retire a
   revision before installing a new link. A shape alone cannot prove a
   prototype chain. Exercise [guarded dispatch](tests/guarded-dispatch.js)

@@ -172,18 +172,20 @@ const Record = struct {
 /// surrogates, whose first byte is ED. Never read beyond the slice,
 /// even on the last iteration at the end of a mapped input.
 fn normalRun(s: Name, comptime writing: bool) usize {
-    const width = text.simd_width;
-    const Vector = @Vector(width, u8);
-    const Mask = @Int(.unsigned, width);
     var i: usize = 0;
-    while (s.len - i >= width) : (i += width) {
-        const bytes: Vector = s[i..][0..width].*;
-        const controls: Mask = @bitCast(bytes < @as(Vector, @splat(32)));
-        const quote_mask: Mask = @bitCast(bytes == @as(Vector, @splat('"')));
-        const slash_mask: Mask = @bitCast(bytes == @as(Vector, @splat('\\')));
-        const surrogate: Mask = if (writing) @bitCast(bytes == @as(Vector, @splat(0xed))) else 0;
-        const mask = controls | quote_mask | slash_mask | surrogate;
-        if (mask != 0) return i + if (@import("builtin").cpu.arch.endian() == .little) @as(usize, @ctz(mask)) else @as(usize, @clz(mask));
+    // Keys and most values are shorter than the widest vector.
+    inline for (if (text.simd_width > 16) .{ text.simd_width, 16 } else .{16}) |width| {
+        const Vector = @Vector(width, u8);
+        const Mask = @Int(.unsigned, width);
+        while (s.len - i >= width) : (i += width) {
+            const bytes: Vector = s[i..][0..width].*;
+            const controls: Mask = @bitCast(bytes < @as(Vector, @splat(32)));
+            const quote_mask: Mask = @bitCast(bytes == @as(Vector, @splat('"')));
+            const slash_mask: Mask = @bitCast(bytes == @as(Vector, @splat('\\')));
+            const surrogate: Mask = if (writing) @bitCast(bytes == @as(Vector, @splat(0xed))) else 0;
+            const mask = controls | quote_mask | slash_mask | surrogate;
+            if (mask != 0) return i + if (@import("builtin").cpu.arch.endian() == .little) @as(usize, @ctz(mask)) else @as(usize, @clz(mask));
+        }
     }
     while (i < s.len) : (i += 1) {
         const c = s[i];
@@ -250,38 +252,9 @@ const Parser = struct {
         return true;
     }
 
-    noinline fn skipLongWhitespace(p: *Parser) void {
-        const V16 = @Vector(16, u8);
-        while (p.src.len - p.i >= 16) {
-            const v: V16 = p.src[p.i..][0..16].*;
-            const ws: u16 = @as(u16, @bitCast(v == @as(V16, @splat(' ')))) |
-                @as(u16, @bitCast(v == @as(V16, @splat('\t')))) |
-                @as(u16, @bitCast(v == @as(V16, @splat('\n')))) |
-                @as(u16, @bitCast(v == @as(V16, @splat('\r'))));
-            const non_ws: u16 = ~ws;
-            if (non_ws != 0) {
-                p.i += if (@import("builtin").cpu.arch.endian() == .little) @ctz(non_ws) else @clz(non_ws);
-                return;
-            }
-            p.i += 16;
-        }
-        while (p.i < p.src.len) switch (p.src[p.i]) {
+    fn skip(p: *Parser) void {
+        while (true) switch (p.peek()) {
             '\r', '\n', ' ', '\t' => p.i += 1,
-            else => return,
-        };
-    }
-
-    inline fn skip(p: *Parser) void {
-        var run: usize = 0;
-        while (p.i < p.src.len) switch (p.src[p.i]) {
-            '\r', '\n', ' ', '\t' => {
-                p.i += 1;
-                run += 1;
-                if (run == 8 and p.src.len - p.i >= 16) {
-                    p.skipLongWhitespace();
-                    return;
-                }
-            },
             else => return,
         };
     }
