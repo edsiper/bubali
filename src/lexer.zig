@@ -104,6 +104,18 @@ pub const Lexer = struct {
             switch (self.src[self.i]) {
                 ' ', '\t', 11, 12 => {
                     self.i += 1;
+                    while (self.src.len - self.i >= 16) {
+                        const V16 = @Vector(16, u8);
+                        const v: V16 = self.src[self.i..][0..16].*;
+                        const sp: u16 = @bitCast(v == @as(V16, @splat(' ')));
+                        const tb: u16 = @bitCast(v == @as(V16, @splat('\t')));
+                        const other: u16 = ~(sp | tb);
+                        if (other != 0) {
+                            self.i += if (@import("builtin").cpu.arch.endian() == .little) @ctz(other) else @clz(other);
+                            break;
+                        }
+                        self.i += 16;
+                    }
                     continue;
                 },
                 '\r', '\n', '/', '<', '-', '#', 128...255 => {},
@@ -117,6 +129,18 @@ pub const Lexer = struct {
                     ((first or previous != self.line) and std.mem.startsWith(u8, self.src[self.i..], "-->")))))
             {
                 const start = self.i;
+                while (self.src.len - self.i >= 16) {
+                    const V16 = @Vector(16, u8);
+                    const v: V16 = self.src[self.i..][0..16].*;
+                    const mask: u16 = @as(u16, @bitCast(v == @as(V16, @splat('\r')))) |
+                        @as(u16, @bitCast(v == @as(V16, @splat('\n')))) |
+                        @as(u16, @bitCast(v >= @as(V16, @splat(128))));
+                    if (mask != 0) {
+                        self.i += if (@import("builtin").cpu.arch.endian() == .little) @ctz(mask) else @clz(mask);
+                        break;
+                    }
+                    self.i += 16;
+                }
                 while (self.i < self.src.len and !text.isLine(self.point())) _ = self.advance();
                 const comment = self.src[start..self.i];
                 if (comment.len > 3 and self.src[start] == '/' and (comment[2] == '#' or comment[2] == '@') and std.ascii.isWhitespace(comment[3])) {
@@ -129,7 +153,23 @@ pub const Lexer = struct {
                 }
             } else if (self.at(0) == '/' and self.at(1) == '*') {
                 self.i += 2;
-                while (self.i < self.src.len and !(self.at(0) == '*' and self.at(1) == '/')) _ = self.advance();
+                while (self.i < self.src.len and !(self.at(0) == '*' and self.at(1) == '/')) {
+                    while (self.src.len - self.i >= 16) {
+                        const V16 = @Vector(16, u8);
+                        const v: V16 = self.src[self.i..][0..16].*;
+                        const mask: u16 = @as(u16, @bitCast(v == @as(V16, @splat('*')))) |
+                            @as(u16, @bitCast(v == @as(V16, @splat('\r')))) |
+                            @as(u16, @bitCast(v == @as(V16, @splat('\n')))) |
+                            @as(u16, @bitCast(v >= @as(V16, @splat(128))));
+                        if (mask != 0) {
+                            self.i += if (@import("builtin").cpu.arch.endian() == .little) @ctz(mask) else @clz(mask);
+                            break;
+                        }
+                        self.i += 16;
+                    }
+                    if (self.i >= self.src.len or (self.at(0) == '*' and self.at(1) == '/')) break;
+                    _ = self.advance();
+                }
                 if (self.i == self.src.len) return self.fail("Unterminated block comment");
                 self.i += 2;
             } else break;
@@ -269,6 +309,21 @@ pub const Lexer = struct {
         // identifier, borrow the source until an escape, a line break or
         // a non-ASCII character requires decoding into a separate buffer.
         const start = self.i;
+        while (self.src.len - self.i >= 16) {
+            const V16 = @Vector(16, u8);
+            const v: V16 = self.src[self.i..][0..16].*;
+            var mask: u16 = @as(u16, @bitCast(v == @as(V16, @splat(delimiter)))) |
+                @as(u16, @bitCast(v == @as(V16, @splat('\\')))) |
+                @as(u16, @bitCast(v == @as(V16, @splat('\r')))) |
+                @as(u16, @bitCast(v == @as(V16, @splat('\n')))) |
+                @as(u16, @bitCast(v >= @as(V16, @splat(128))));
+            if (template) mask |= @as(u16, @bitCast(v == @as(V16, @splat('$'))));
+            if (mask != 0) {
+                self.i += if (@import("builtin").cpu.arch.endian() == .little) @ctz(mask) else @clz(mask);
+                break;
+            }
+            self.i += 16;
+        }
         while (self.i < self.src.len) : (self.i += 1) {
             const c = self.src[self.i];
             if (c == delimiter) {
